@@ -392,7 +392,8 @@ class PlaybackService : MediaSessionService() {
                 val speedIsNormal = kotlin.math.abs(player.playbackParameters.speed - 1f) < 0.001f
                 // Alguns DACs/drivers não mixam duas AudioTracks; não sobreponha áudio USB.
                 // O preview é verificado novamente quando a faixa/timer progride.
-                val canPrepare = allowed && !usbConnected && crossfadeDuration > 0L && player.isPlaying &&
+                // Com "parar ao fim da música" armado (timer de sono) não há crossfade: a música termina e pausa.
+                val canPrepare = allowed && !SleepTimer.stopAtEndArmed && !usbConnected && crossfadeDuration > 0L && player.isPlaying &&
                     speedIsNormal && currentItem != null && nextItem != null &&
                     !isDsfMediaItem(currentItem) && !isDsfMediaItem(nextItem)
 
@@ -909,11 +910,18 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                // Pausou na virada da música por causa do timer ("parar após essa música"): terminou.
+                if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM &&
+                    SleepTimer.stopAtEndArmed
+                ) {
+                    SleepTimer.onStoppedAtEnd()
+                }
                 scheduleScrobbleNotificationVisibility(effectivelyPlaying(player))
                 scrobbleTick.value++
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                SleepTimer.onTransition(reason)
                 currentTrackIsDsf = isDsfMediaItem(mediaItem)
                 android.util.Log.i(
                     "PlaybackService",
@@ -1244,6 +1252,10 @@ class PlaybackService : MediaSessionService() {
                             lastLocalReloadMs = now
                             val track = try { resolveTrack(id) } catch (_: Exception) { null }
                             if (track != null) {
+                                // Tema "Dinâmico (capa)": recalcula as cores só quando a capa muda.
+                                if (prefs.getString(LyricsPopupOverlay.KEY_THEME, null) == LyricsPopupOverlay.PopupTheme.COVER.id) {
+                                    withContext(Dispatchers.IO) { LyricsPopupOverlay.updateCoverColors(track.artPath) }
+                                }
                                 val local = withContext(Dispatchers.IO) {
                                     LyricsExtractor.load(applicationContext, track)
                                 }
@@ -1349,7 +1361,7 @@ class PlaybackService : MediaSessionService() {
                                     .takeIf { it >= 0 }
                             val mainLine = mainIdx?.let { cachedLines[it] }
                             // Letra sem sincronização (nenhuma linha com timestamp): o popup não aparece, nem o expressivo.
-                            if (mainLine == null || mainLine.text.isBlank() || cachedLines.none { it.timeMs >= 0L }) {
+                            if (mainLine == null || (mainLine.text.isBlank() && mainLine.stageEffect == com.tolete.player.data.LyricStageEffect.NONE) || cachedLines.none { it.timeMs >= 0L }) {
                                 LyricsPopupOverlay.hide()
                             } else if (
                                 prefs.getBoolean(LyricsPopupOverlay.KEY_EXPRESSIVE, false) &&
@@ -1361,7 +1373,7 @@ class PlaybackService : MediaSessionService() {
                                     wbwValue
                                 }
                             ) {
-                                // Letras Expressivas: tela cheia, só palavras (sem tradução). O popup simples some.
+                                // Letras Expressivas: tela cheia. Tradução opcional (KEY_EXPRESSIVE_SHOW_TR).
                                 val themeId = prefs.getString(LyricsPopupOverlay.KEY_THEME, LyricsPopupOverlay.PopupTheme.DYNAMIC.id)
                                     ?: LyricsPopupOverlay.PopupTheme.DYNAMIC.id
                                 val themeColors = LyricsPopupOverlay.themeTextColors(themeId, prefs)
@@ -1369,8 +1381,25 @@ class PlaybackService : MediaSessionService() {
                                 val primary = if (isDyn) prefs.getInt("lyrics_primary_color", 0xFFFFFFFF.toInt()) else themeColors.first
                                 val secondary = if (isDyn) prefs.getInt("lyrics_secondary_color", 0x66FFFFFF) else themeColors.second
                                 val mainTf = LyricsPopupOverlay.resolveTypeface(applicationContext, prefs.getString("lyrics_font_path", null))
-                                val mainBorderColor = prefs.getInt("lyrics_border_color", 0xFF000000.toInt())
-                                val mainBorderWidth = prefs.getFloat("lyrics_border_width", 0f)
+                                val coverOv = LyricsPopupOverlay.coverBorder(prefs)
+                            val mainBorderColor = coverOv?.first ?: prefs.getInt("lyrics_border_color", 0xFF000000.toInt())
+                                val mainBorderWidth = coverOv?.second ?: prefs.getFloat("lyrics_border_width", 0f)
+                                // Outras linhas comuns ainda ativas (mesmo tempo / sobreposição)
+                                val extraMains = cachedLines.filterIndexed { i, it ->
+                                    i != mainIdx &&
+                                        !it.isTranslation && !it.isBackground &&
+                                        it.timeMs >= 0L && it.timeMs <= position &&
+                                        // Só junto da principal se o fim dele vier explicitamente depois do início dela.
+                                        it.endMs > it.timeMs && mainLine != null && it.endMs > mainLine.timeMs &&
+                                        position <= it.endMs &&
+                                        (it.text.isNotBlank() || it.stageEffect != com.tolete.player.data.LyricStageEffect.NONE)
+                                }
+                                val trLine = if (prefs.getBoolean(LyricsPopupOverlay.KEY_EXPRESSIVE_SHOW_TR, false) && mainIdx != null) {
+                                    // Tradução ligada à principal pela ordem (mesma regra do Now Playing)
+                                    var j = mainIdx + 1
+                                    while (j < cachedLines.size && cachedLines[j].isBackground && !cachedLines[j].isTranslation) j++
+                                    cachedLines.getOrNull(j)?.takeIf { it.isTranslation }
+                                } else null
                                 LyricsPopupOverlay.hideSimple()
                                 LyricsPopupOverlay.showExpressive(applicationContext)
                                 LyricsPopupOverlay.updateExpressive(
@@ -1394,8 +1423,14 @@ class PlaybackService : MediaSessionService() {
                                         emphasisTypeface = LyricsPopupOverlay.resolveTypeface(applicationContext, prefs.getString(LyricsPopupOverlay.KEY_EMPHASIS_FONT, null)) ?: mainTf,
                                         borderColor = mainBorderColor,
                                         borderWidthDp = mainBorderWidth,
-                                        backingBorderColor = prefs.getInt("lyrics_backing_border_color", mainBorderColor),
-                                        backingBorderWidthDp = prefs.getFloat("lyrics_backing_border_width", mainBorderWidth)
+                                        backingBorderColor = (coverOv?.first ?: prefs.getInt("lyrics_backing_border_color", mainBorderColor)),
+                                        backingBorderWidthDp = (coverOv?.second ?: prefs.getFloat("lyrics_backing_border_width", mainBorderWidth)),
+                                        translation = trLine.takeIf { prefs.getBoolean("lyrics_expressive_translation", true) },
+                                        translationColor = if (isDyn) prefs.getInt("lyrics_translation_color", 0xFFB0BEC5.toInt()) else themeColors.third,
+                                        translationTypeface = LyricsPopupOverlay.resolveTypeface(applicationContext, prefs.getString("lyrics_translation_font_path", null)) ?: mainTf,
+                                        translationBorderColor = (coverOv?.first ?: prefs.getInt("lyrics_translation_border_color", mainBorderColor)),
+                                        translationBorderWidthDp = (coverOv?.second ?: prefs.getFloat("lyrics_translation_border_width", mainBorderWidth)),
+                                        extraMains = extraMains
                                     )
                                 )
                                 if (!lastNotifShown) {
@@ -1425,8 +1460,21 @@ class PlaybackService : MediaSessionService() {
                             val bgTf = LyricsPopupOverlay.resolveTypeface(applicationContext, prefs.getString("lyrics_backing_font_path", null))
                                 ?: mainTf
 
-                            val mainBorderColor = prefs.getInt("lyrics_border_color", 0xFF000000.toInt())
-                            val mainBorderWidth = prefs.getFloat("lyrics_border_width", 0f)
+                            val coverOv = LyricsPopupOverlay.coverBorder(prefs)
+                            val mainBorderColor = coverOv?.first ?: prefs.getInt("lyrics_border_color", 0xFF000000.toInt())
+                            val mainBorderWidth = coverOv?.second ?: prefs.getFloat("lyrics_border_width", 0f)
+                            // Efeito de linha inteira em tela cheia atrás da caixa do popup.
+                            run {
+                                val sl = mainLine?.takeIf { it.stageEffect != com.tolete.player.data.LyricStageEffect.NONE }
+                                if (sl != null) {
+                                    LyricsPopupOverlay.updateStageFx(
+                                        applicationContext, sl.stageEffect, "${sl.timeMs}|${sl.text}",
+                                        (position - sl.timeMs).coerceAtLeast(0L)
+                                    )
+                                } else {
+                                    LyricsPopupOverlay.hideStageFx()
+                                }
+                            }
                             LyricsPopupOverlay.show(applicationContext)
                             LyricsPopupOverlay.applyChrome(applicationContext)
                             LyricsPopupOverlay.updateFrame(
@@ -1453,10 +1501,10 @@ class PlaybackService : MediaSessionService() {
                                     backingTypeface = bgTf,
                                     borderColor = mainBorderColor,
                                     borderWidthDp = mainBorderWidth,
-                                    backingBorderColor = prefs.getInt("lyrics_backing_border_color", mainBorderColor),
-                                    backingBorderWidthDp = prefs.getFloat("lyrics_backing_border_width", mainBorderWidth),
-                                    translationBorderColor = prefs.getInt("lyrics_translation_border_color", mainBorderColor),
-                                    translationBorderWidthDp = prefs.getFloat("lyrics_translation_border_width", mainBorderWidth),
+                                    backingBorderColor = (coverOv?.first ?: prefs.getInt("lyrics_backing_border_color", mainBorderColor)),
+                                    backingBorderWidthDp = (coverOv?.second ?: prefs.getFloat("lyrics_backing_border_width", mainBorderWidth)),
+                                    translationBorderColor = (coverOv?.first ?: prefs.getInt("lyrics_translation_border_color", mainBorderColor)),
+                                    translationBorderWidthDp = (coverOv?.second ?: prefs.getFloat("lyrics_translation_border_width", mainBorderWidth)),
                                     emphasisTypeface = LyricsPopupOverlay.resolveTypeface(applicationContext, prefs.getString(LyricsPopupOverlay.KEY_EMPHASIS_FONT, null))
                                         ?: mainTf
                                 )
@@ -1563,6 +1611,13 @@ class PlaybackService : MediaSessionService() {
         cancelEndFade()
         cancelCrossfade(player, restoreMainVolume = true)
         try { player.volume = 1f } catch (_: Throwable) { }
+        // Timer de sono: a última música da fila acabou com o "parar ao fim" armado -> só pausa.
+        if (SleepTimer.stopAtEndArmed || SleepTimer.recentlyStopped()) {
+            SleepTimer.onStoppedAtEnd()
+            player.pause()
+            player.seekTo(0L)
+            return
+        }
         when (player.repeatMode) {
             Player.REPEAT_MODE_ONE -> {
                 player.seekTo(0L)

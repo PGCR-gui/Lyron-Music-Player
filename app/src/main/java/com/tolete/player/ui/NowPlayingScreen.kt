@@ -139,6 +139,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.graphics.nativeCanvas
@@ -146,6 +148,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -165,6 +169,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -201,6 +206,7 @@ import coil.request.ImageRequest
 import com.tolete.player.R
 import com.tolete.player.data.LyricLine
 import com.tolete.player.data.LyricAnimation
+import com.tolete.player.data.LyricStageEffect
 import com.tolete.player.data.LyricsEmbedder
 import com.tolete.player.data.LyricsExtractor
 import com.tolete.player.data.Track
@@ -307,7 +313,7 @@ private fun OutlinedLyricText(
     )
 }
 
-/** Uma palavra do karaokê com contorno (mesmo Paint STROKE + FILL do popup). */
+/** Uma palavra do karaokê com contorno (mesmo Paint STROKE + FILL do popup) e efeitos de pintura. */
 @Composable
 private fun OutlinedWordText(
     text: String,
@@ -320,7 +326,16 @@ private fun OutlinedWordText(
     italic: Boolean,
     lineHeightMul: Float,
     shadow: androidx.compose.ui.graphics.Shadow?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Sombra longa (extrusão diagonal): comprimento em px e cor. 0 = desligada. */
+    extrudePx: Float = 0f,
+    extrudeColor: Color = Color.Transparent,
+    /**
+     * Efeito "digitar": só os primeiros [revealChars] caracteres aparecem, mas o espaço da palavra
+     * inteira já é reservado — assim a linha não encolhe/cresce (antes o texto era cortado e a
+     * largura mudava a cada letra). -1 = mostra tudo.
+     */
+    revealChars: Int = -1
 ) {
     val tf = rememberLyricTypeface(fontFamily, fontWeight, italic)
     val density = LocalDensity.current
@@ -335,21 +350,44 @@ private fun OutlinedWordText(
                 val nc = c.nativeCanvas
                 paint.textSize = sizePx
                 paint.typeface = tf
+                val clipped = revealChars in 0 until text.length
+                if (clipped) {
+                    val revealX = paint.measureText(text, 0, revealChars)
+                    nc.save()
+                    nc.clipRect(-sizePx, -sizePx * 2f, revealX + strokePx * 0.5f, holder.baseline + sizePx * 2f)
+                }
+                // Sombra longa: cópias deslocadas na diagonal, da mais distante para a mais próxima.
+                if (extrudePx > 0.5f && extrudeColor.alpha > 0.01f) {
+                    val steps = (extrudePx / 1.5f).toInt().coerceIn(2, 18)
+                    paint.style = android.graphics.Paint.Style.FILL
+                    paint.strokeWidth = 0f
+                    paint.color = extrudeColor.toArgb()
+                    for (i in steps downTo 1) {
+                        val d = extrudePx * i / steps
+                        nc.drawText(text, d * 0.6f, holder.baseline + d * 0.8f, paint)
+                    }
+                }
                 if (strokePx > 0f) {
                     paint.style = android.graphics.Paint.Style.STROKE
                     paint.strokeWidth = strokePx
                     paint.strokeJoin = android.graphics.Paint.Join.ROUND
                     paint.color = borderColor.copy(alpha = borderColor.alpha * color.alpha).toArgb()
+                    // Com contorno, a sombra/brilho vai no traço (o preenchimento fica nítido por cima).
+                    if (shadow != null && shadow.blurRadius > 0f) {
+                        paint.setShadowLayer(shadow.blurRadius, shadow.offset.x, shadow.offset.y, shadow.color.toArgb())
+                    }
                     nc.drawText(text, 0f, holder.baseline, paint)
+                    if (shadow != null) paint.clearShadowLayer()
                 }
                 paint.style = android.graphics.Paint.Style.FILL
                 paint.strokeWidth = 0f
                 paint.color = color.toArgb()
-                if (shadow != null) {
+                if (shadow != null && strokePx <= 0f && shadow.blurRadius > 0f) {
                     paint.setShadowLayer(shadow.blurRadius, shadow.offset.x, shadow.offset.y, shadow.color.toArgb())
                 }
                 nc.drawText(text, 0f, holder.baseline, paint)
                 if (shadow != null) paint.clearShadowLayer()
+                if (clipped) nc.restore()
             }
         },
         measurePolicy = { _, constraints ->
@@ -474,11 +512,111 @@ private fun technicalInfo(t: Track): List<String> = buildList {
 }
 
 /** O parser já grava em endMs o prazo de 1,5 s do backing vocal; não somar outra janela. */
+/**
+ * Índices (principal, backing, tradução) das linhas ativas em [pos]; -1 = nenhuma.
+ * A tradução ({tr}) é ligada à linha principal pela ORDEM das linhas, nunca por tempo.
+ * Sem alocações: roda a cada quadro dentro de um derivedStateOf.
+ */
+/**
+ * Índices ativos: principais sobrepostas + backing + tradução.
+ * Várias linhas "comuns" com o mesmo tempo (ou que ainda não expiraram) ficam ativas juntas.
+ */
+private data class ActiveLineSet(
+    val mainIndices: List<Int>,
+    val bgIdx: Int,
+    val trIdx: Int
+)
+
+private fun isMainLineVisible(line: LyricLine, positionMs: Long): Boolean {
+    if (line.timeMs < 0 || positionMs < line.timeMs) return false
+    val parsedEnd = line.endMs.takeIf { it > line.timeMs }
+    var lastTimedWord = -1L
+    for (w in line.words) if (w.timeMs > lastTimedWord) lastTimedWord = w.timeMs
+    val expiration = parsedEnd
+        ?: ((if (lastTimedWord >= 0L) lastTimedWord else line.timeMs).coerceAtLeast(0L) + 2_200L)
+    return positionMs <= expiration
+}
+
+private fun computeActiveLineIndices(synced: List<LyricLine>, pos: Long): ActiveLineSet {
+    if (synced.isEmpty()) return ActiveLineSet(emptyList(), -1, -1)
+    val mains = mutableListOf<Int>()
+    var lastBgIdx = -1
+    var lastStartedMain = -1
+    for (i in synced.indices) {
+        val l = synced[i]
+        if (l.timeMs > pos) break
+        when {
+            l.isTranslation -> Unit
+            l.isBackground -> {
+                if (isBackingLineVisible(l, pos)) lastBgIdx = i
+            }
+            else -> lastStartedMain = i
+        }
+    }
+    // Só a linha mais recente fica sozinha na tela. Uma linha anterior só aparece junto se o tempo FINAL
+    // dela vier explicitamente DEPOIS do início da mais recente (sobreposição declarada na letra).
+    if (lastStartedMain >= 0) {
+        val newest = synced[lastStartedMain]
+        for (i in 0 until lastStartedMain) {
+            val l = synced[i]
+            if (l.isTranslation || l.isBackground) continue
+            if (l.endMs > l.timeMs && l.endMs > newest.timeMs && pos <= l.endMs) mains += i
+        }
+        mains += lastStartedMain
+    }
+    val primaryMain = mains.lastOrNull() ?: -1
+    val trIdx = if (primaryMain >= 0) pairedTranslationIndex(synced, primaryMain) else -1
+    return ActiveLineSet(mains, lastBgIdx, trIdx)
+}
+
 private fun isBackingLineVisible(line: LyricLine, positionMs: Long): Boolean {
     val parsedEnd = line.endMs.takeIf { it > line.timeMs }
-    val lastTimedWord = line.words.mapNotNull { it.timeMs.takeIf { time -> time >= 0L } }.maxOrNull()
-    val expiration = parsedEnd ?: ((lastTimedWord ?: line.timeMs).coerceAtLeast(0L) + 1_500L)
+    // Maior tempo de palavra sem alocar listas (roda a cada quadro).
+    var lastTimedWord = -1L
+    for (w in line.words) if (w.timeMs > lastTimedWord) lastTimedWord = w.timeMs
+    val expiration = parsedEnd ?: ((if (lastTimedWord >= 0L) lastTimedWord else line.timeMs).coerceAtLeast(0L) + 1_500L)
     return positionMs <= expiration
+}
+
+/**
+ * Para efeitos de tela cheia iguais em linhas consecutivas, devolve o início do bloco
+ * (primeira linha do run) para manter a animação contínua sem reiniciar.
+ */
+private data class ContinuousStageRun(
+    val effect: LyricStageEffect,
+    val startTimeMs: Long,
+    val key: String
+)
+
+private fun continuousStageRun(
+    lines: List<LyricLine>,
+    activeIndex: Int
+): ContinuousStageRun? {
+    if (activeIndex !in lines.indices) return null
+    val effect = lines[activeIndex].stageEffect
+    if (effect == LyricStageEffect.NONE) return null
+    var startIdx = activeIndex
+    while (startIdx > 0) {
+        val prev = lines[startIdx - 1]
+        if (prev.isTranslation || prev.isBackground) {
+            startIdx--
+            continue
+        }
+        if (prev.stageEffect != effect) break
+        startIdx--
+    }
+    // Pula traduções/backing no início do run
+    while (startIdx < activeIndex &&
+        (lines[startIdx].isTranslation || lines[startIdx].isBackground)
+    ) {
+        startIdx++
+    }
+    val startLine = lines[startIdx]
+    return ContinuousStageRun(
+        effect = effect,
+        startTimeMs = startLine.timeMs,
+        key = "${effect.name}|${startLine.timeMs}"
+    )
 }
 
 private fun codecDrawableRes(codec: String?): Int? {
@@ -590,7 +728,7 @@ fun NowPlayingScreen(
     seekWaveformTheme: WaveformTheme = WaveformTheme.BARS,
     liveWaveformEnabled: Boolean = false,
     liveWaveformFps: Int = 30,
-    immersiveNowPlaying: Boolean = true,
+    immersiveNowPlaying: Boolean = false,
     getPlaybackSpeed: () -> Float = { 1f },
     onPlaybackSpeed: (Float) -> Unit = {},
     lyricsEmphasisFontPath: String? = null,
@@ -658,7 +796,7 @@ fun NowPlayingScreen(
 
     var showEqualizer by remember { mutableStateOf(false) }
     var showSleepTimer by remember { mutableStateOf(false) }
-    var sleepJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val sleepState by com.tolete.player.SleepTimer.state.collectAsState()
     var lyrics by remember { mutableStateOf<List<LyricLine>>(emptyList()) }
     // Animação de coração grande sobre a capa (favoritar / desfavoritar)
     var heartBurst by remember { mutableStateOf<Boolean?>(null) } // true = fav, false = unfav, null = idle
@@ -672,12 +810,6 @@ fun NowPlayingScreen(
     ) {
         val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
         if (granted) onLyricsPopupEnabledChange(true)
-    }
-    var sleepMinutes by remember {
-        mutableIntStateOf(
-            context.getSharedPreferences("tolete", android.content.Context.MODE_PRIVATE)
-                .getInt("sleep_timer_min", 0)
-        )
     }
     var milkPresetFavorites by remember {
         mutableStateOf(
@@ -920,39 +1052,22 @@ fun NowPlayingScreen(
     // A tradução ({tr}) é ligada à linha principal pela ORDEM das linhas (a tradução logo depois,
     // ou logo antes no mesmo instante), nunca por comparação de tempo — assim ela sempre aparece
     // junto da principal e jamais ocupa o lugar dela.
-    val activeLines = remember(synced, position / 50) {
-        if (synced.isEmpty()) Triple<LyricLine?, LyricLine?, LyricLine?>(null, null, null)
-        else {
-            var mainIdx = -1
-            var lastBg: LyricLine? = null
-            var lastTr: LyricLine? = null
-            for (i in synced.indices) {
-                val l = synced[i]
-                if (l.timeMs > position) break
-                when {
-                    l.isTranslation -> lastTr = l
-                    l.isBackground -> lastBg = l
-                    else -> mainIdx = i
-                }
-            }
-            if (mainIdx >= 0) {
-                val main = synced[mainIdx]
-                val trIdx = pairedTranslationIndex(synced, mainIdx)
-                val tr = if (trIdx >= 0) synced[trIdx] else null
-                val latestBg = synced.lastOrNull {
-                    it.isBackground && !it.isTranslation && it.timeMs <= position
-                }
-                val bg = latestBg?.takeIf { isBackingLineVisible(it, position) }
-                Triple<LyricLine?, LyricLine?, LyricLine?>(main, bg, tr)
-            } else {
-                val bg = lastBg?.takeIf { isBackingLineVisible(it, position) }
-                Triple<LyricLine?, LyricLine?, LyricLine?>(null, bg, lastTr)
-            }
+    // A linha ativa usa a posição FINA (a mesma do karaokê) e não a posição "grossa" da UI dividida
+    // por 50 ms: antes a troca de linha podia atrasar dezenas de ms — bem visível em letras rápidas.
+    // O derivedStateOf só invalida a tela quando a linha de fato muda (não a cada quadro).
+    val activeIdxState = remember(synced, isPlaying) {
+        derivedStateOf {
+            val pos = if (isPlaying) lyricsPosition else position
+            computeActiveLineIndices(synced, pos)
         }
     }
-    val activeLine = activeLines.first
-    val activeBgLine = activeLines.second
-    val activeTrLine = activeLines.third
+    val activeSet = activeIdxState.value
+    val activeMainLines = remember(synced, activeSet) {
+        activeSet.mainIndices.mapNotNull { synced.getOrNull(it) }
+    }
+    val activeLine = activeMainLines.lastOrNull()
+    val activeBgLine = synced.getOrNull(activeSet.bgIdx)
+    val activeTrLine = synced.getOrNull(activeSet.trIdx)
 
     val lyricsFont = remember(lyricsFontPath) {
         BuiltInFonts.resolveFamily(lyricsFontPath)
@@ -1017,6 +1132,22 @@ fun NowPlayingScreen(
                     )
                 )
         )
+
+        // Efeito de linha ({fwk} {fir} {trl} {spk} {mix}): tela inteira, atrás de todo o conteúdo,
+        // sempre que a linha ativa tiver efeito. Mesmo efeito em linhas consecutivas continua sem reiniciar.
+        if (!showFullLyrics) {
+            val activeMainIdx = activeSet.mainIndices.lastOrNull() ?: -1
+            val run = continuousStageRun(synced, activeMainIdx)
+            if (run != null) {
+                val pos = if (isPlaying) lyricsPosition else position
+                LyricStageEffectOverlay(
+                    effect = run.effect,
+                    lineKey = run.key,
+                    startOffsetMs = (pos - run.startTimeMs).coerceAtLeast(0L),
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
 
         Column(
             Modifier
@@ -1168,7 +1299,7 @@ fun NowPlayingScreen(
                         LensMenuItem(
                             text = {
                                 Text(
-                                    if (sleepMinutes > 0) "Timer de sono (${sleepMinutes} min)" else "Timer de sono",
+                                    sleepMenuLabel(sleepState),
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             },
@@ -1567,49 +1698,35 @@ fun NowPlayingScreen(
                                 Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                            if (line != null && line.hasSyllableSync) {
-                                SyllableLine(
-                                    line = line,
-                                    position = finePos,
-                                    fontSize = lyricsFontSize.sp,
-                                    fontFamily = lyricsFont,
-                                    primary = Color(lyricsPrimaryColor).copy(alpha = 0.95f),
-                                    secondary = Color(lyricsSecondaryColor),
-                                    borderColor = Color(lyricsBorderColor),
-                                    borderWidth = lyricsBorderWidth,
-                                    emphasisFont = lyricsEmphasisFont,
-                                    isBackground = false,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            } else if (line != null) {
-                            AnimatedContent(
-                                targetState = activeLine?.text.orEmpty(),
-                                transitionSpec = {
-                                    (slideInVertically(
-                                        initialOffsetY = { it / 4 },
-                                        animationSpec = tween(260, easing = FastOutSlowInEasing)
-                                    ) + fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                                        scaleIn(initialScale = 0.94f, animationSpec = tween(260, easing = FastOutSlowInEasing))) togetherWith
-                                        (slideOutVertically(
-                                            targetOffsetY = { -it / 5 },
-                                            animationSpec = tween(200, easing = FastOutSlowInEasing)
-                                        ) + fadeOut(tween(180)) +
-                                            scaleOut(targetScale = 1.02f, animationSpec = tween(200)))
-                                },
-                                label = "lyricLine"
-                            ) { lineText ->
-                                if (lineText.isNotEmpty()) {
-                                    AutoSizeSingleLineLyric(
-                                        text = lineText,
-                                        baseFontSize = lyricsFontSize.sp,
-                                        fontFamily = lyricsFont,
-                                        color = Color(lyricsPrimaryColor).copy(alpha = 0.95f),
-                                        borderColor = Color(lyricsBorderColor),
-                                        borderWidth = lyricsBorderWidth,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
+                            run {
+                                activeMainLines.forEachIndexed { mi, ml ->
+                                    val topPad = if (mi > 0) 6.dp else 0.dp
+                                    if (ml.hasSyllableSync) {
+                                        SyllableLine(
+                                            line = ml,
+                                            position = finePos,
+                                            fontSize = lyricsFontSize.sp,
+                                            fontFamily = lyricsFont,
+                                            primary = Color(lyricsPrimaryColor).copy(alpha = 0.95f),
+                                            secondary = Color(lyricsSecondaryColor),
+                                            borderColor = Color(lyricsBorderColor),
+                                            borderWidth = lyricsBorderWidth,
+                                            emphasisFont = lyricsEmphasisFont,
+                                            isBackground = false,
+                                            modifier = Modifier.fillMaxWidth().padding(top = topPad)
+                                        )
+                                    } else if (ml.text.isNotBlank()) {
+                                        AutoSizeSingleLineLyric(
+                                            text = ml.text,
+                                            baseFontSize = lyricsFontSize.sp,
+                                            fontFamily = lyricsFont,
+                                            color = Color(lyricsPrimaryColor).copy(alpha = 0.95f),
+                                            borderColor = Color(lyricsBorderColor),
+                                            borderWidth = lyricsBorderWidth,
+                                            modifier = Modifier.fillMaxWidth().padding(top = topPad)
+                                        )
+                                    }
                                 }
-                            }
                             }
                             // Tradução e backing simultâneos (primeiro plano = principal)
                             activeTrLine?.takeIf { it.text.isNotBlank() }?.let { trLine ->
@@ -2038,7 +2155,8 @@ fun NowPlayingScreen(
                                     borderColor = lyricsBorderColor,
                                     borderWidth = lyricsBorderWidth,
                                     translationColor = lyricsTranslationColor,
-                                    emphasisFontPath = lyricsEmphasisFontPath
+                                    emphasisFontPath = lyricsEmphasisFontPath,
+                                    fontSizeSp = lyricsFontSize
                                 )
                             )
                         )
@@ -2063,22 +2181,18 @@ fun NowPlayingScreen(
 
         if (showSleepTimer) {
             SleepTimerDialog(
-                currentMinutes = sleepMinutes,
+                state = sleepState,
                 onDismiss = { showSleepTimer = false },
-                onSet = { mins ->
-                    sleepMinutes = mins
-                    context.getSharedPreferences("tolete", android.content.Context.MODE_PRIVATE)
-                        .edit().putInt("sleep_timer_min", mins).apply()
-                    sleepJob?.cancel()
-                    if (mins > 0) {
-                        sleepJob = scope.launch {
-                            kotlinx.coroutines.delay(mins * 60_000L)
-                            onToggle() // pausa se estiver tocando
-                            sleepMinutes = 0
-                            context.getSharedPreferences("tolete", android.content.Context.MODE_PRIVATE)
-                                .edit().putInt("sleep_timer_min", 0).apply()
-                        }
-                    }
+                onStartTime = { mins, finishLast, fade ->
+                    com.tolete.player.SleepTimer.startTime(mins, finishLast, fade)
+                    showSleepTimer = false
+                },
+                onStartSongs = { count, fade ->
+                    com.tolete.player.SleepTimer.startSongs(count, fade)
+                    showSleepTimer = false
+                },
+                onCancelTimer = {
+                    com.tolete.player.SleepTimer.cancel()
                     showSleepTimer = false
                 }
             )
@@ -2099,6 +2213,8 @@ fun NowPlayingScreen(
                 isFavorite = isFavoriteCheck,
                 pinnedIds = pinnedQueueIds,
                 onTogglePin = onTogglePinQueue,
+                stopAfterId = sleepState.stopAfterId,
+                onStopAfter = { t -> com.tolete.player.SleepTimer.toggleStopAfter(t.id) },
             )
         }
 
@@ -3272,6 +3388,124 @@ private fun SeekBar(
     }
 }
 
+/**
+ * Pílula de vidro vertical do lado direito de cada música da fila (no lugar das duas listras).
+ * Fica mais larga e brilhante enquanto a música está sendo arrastada.
+ */
+@Composable
+private fun QueueDragPill(active: Boolean, accent: Color, modifier: Modifier = Modifier) {
+    val k by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 450f),
+        label = "queuePill"
+    )
+    val shape = RoundedCornerShape(50)
+    // Área de toque generosa; a pílula em si é pequena.
+    Box(modifier.width(44.dp).height(52.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .width((12f + 6f * k).dp)
+                .height((30f + 12f * k).dp)
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(0.30f + 0.12f * k),
+                            accent.copy(0.10f + 0.10f * k),
+                            Color.White.copy(0.08f + 0.06f * k)
+                        )
+                    )
+                )
+                .border(
+                    1.dp,
+                    Brush.verticalGradient(listOf(Color.White.copy(0.85f), Color.White.copy(0.20f))),
+                    shape
+                )
+        ) {
+            // Brilho especular no topo, como a lente dos menus.
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 3.dp)
+                    .width(4.dp)
+                    .height(7.dp)
+                    .clip(shape)
+                    .background(Color.White.copy(0.55f))
+            )
+        }
+    }
+}
+
+/** Linha arrastada: cápsula de vidro com brilho e borda luminosa, no estilo da lente dos menus de contexto. */
+@Composable
+private fun QueueGhostRow(
+    track: Track,
+    isCurrent: Boolean,
+    appColors: AppColors,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(50)
+    Box(modifier.padding(horizontal = 6.dp, vertical = 3.dp)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .shadow(16.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(0.30f), Color.White.copy(0.12f), Color.White.copy(0.20f))
+                    )
+                )
+                .background(appColors.gradientBottom.copy(alpha = 0.35f))
+                .border(
+                    1.5.dp,
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(0.95f), Color.White.copy(0.25f), Color.White.copy(0.60f))
+                    ),
+                    shape
+                )
+        )
+        // Brilho especular na borda de cima.
+        Box(
+            Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 3.dp)
+                .fillMaxWidth(0.62f)
+                .height(2.dp)
+                .clip(shape)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(Color.Transparent, Color.White.copy(0.85f), Color.Transparent)
+                    )
+                )
+        )
+        Row(
+            Modifier.fillMaxSize().padding(start = 16.dp, end = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ArtImage(path = track.artPath, size = 44.dp)
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(
+                    track.title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isCurrent) appColors.accent else Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    track.artist,
+                    fontSize = 12.sp,
+                    color = Color.White.copy(0.7f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            QueueDragPill(active = true, accent = appColors.accent)
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun QueueSheet(
@@ -3288,7 +3522,11 @@ internal fun QueueSheet(
     isFavorite: (String) -> Boolean = { false },
     pinnedIds: Set<String> = emptySet(),
     onTogglePin: (Track) -> Unit = {},
+    /** Música da fila depois da qual o player para (timer "parar após essa música"). */
+    stopAfterId: String? = null,
+    onStopAfter: (Track) -> Unit = {},
 ) {
+    val queueHaptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val order = remember { mutableStateListOf<Track>().apply { addAll(queue) } }
     LaunchedEffect(queue) {
@@ -3298,7 +3536,14 @@ internal fun QueueSheet(
         }
     }
     var draggingId by remember { mutableStateOf<String?>(null) }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    // Arrasto: a linha arrastada é desenhada numa camada ACIMA da lista ("fantasma"), então continua
+    // acompanhando o dedo mesmo quando a lista rola e a linha original sai da tela.
+    var fingerY by remember { mutableFloatStateOf(0f) }        // dedo, em coordenadas da lista (pode passar das bordas)
+    var ghostTop by remember { mutableFloatStateOf(0f) }       // topo do fantasma (dedo - ponto de pegada)
+    var dragSize by remember { mutableIntStateOf(0) }          // altura da linha arrastada (px)
+    var dragOriginIndex by remember { mutableIntStateOf(0) }   // índice dela na lista ao começar
+    var dragGrab by remember { mutableFloatStateOf(0f) }       // onde dentro da linha o dedo pegou
+    var viewportH by remember { mutableIntStateOf(0) }
     var dropTargetId by remember { mutableStateOf<String?>(null) }   // linha sobre a qual o item vai ficar
     var dropAfter by remember { mutableStateOf(false) }              // true = indicador abaixo da linha alvo
     var menuForIndex by remember { mutableStateOf<Int?>(null) }
@@ -3383,18 +3628,24 @@ internal fun QueueSheet(
         val dragScope = rememberCoroutineScope()
         val autoScrollJob = remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
-        /** Recalcula a posição de destino usando as alturas/offsets reais das linhas visíveis. */
+        fun clampedGhostTop(): Float =
+            ghostTop.coerceIn(0f, kotlin.math.max(0f, viewportH - dragSize.toFloat()))
+
+        /** Recalcula o destino pelo CENTRO do fantasma (já limitado à área visível da lista). */
         fun updateDropTarget() {
-            val id = draggingId ?: return
+            if (draggingId == null) return
             val infos = listState.layoutInfo.visibleItemsInfo
-            val me = infos.firstOrNull { it.key == id } ?: return
-            val center = me.offset + me.size / 2f + dragOffsetY
+            if (infos.isEmpty()) return
+            val center = clampedGhostTop() + dragSize / 2f
             val target = infos.firstOrNull { center >= it.offset && center < it.offset + it.size }
-                ?: if (center < (infos.firstOrNull()?.offset ?: 0)) infos.firstOrNull() else infos.lastOrNull()
-            if (target == null) return
-            dropTargetId = target.key as? String
+                ?: if (center < infos.first().offset) infos.first() else infos.last()
+            val newTargetId = target.key as? String
+            if (newTargetId != dropTargetId) {
+                queueHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+            dropTargetId = newTargetId
             // alvo abaixo da origem => item fica depois dele (indicador embaixo); acima => antes (indicador em cima)
-            dropAfter = target.index > me.index
+            dropAfter = target.index > dragOriginIndex
         }
 
         fun stopDrag() {
@@ -3402,7 +3653,6 @@ internal fun QueueSheet(
             autoScrollJob.value = null
             draggingId = null
             dropTargetId = null
-            dragOffsetY = 0f
         }
 
         fun finishDrag() {
@@ -3428,30 +3678,23 @@ internal fun QueueSheet(
             stopDrag()
         }
 
-        /** Rolagem automática quando o item arrastado chega perto das bordas da lista. */
+        /**
+         * Rolagem automática: quanto mais o dedo se aproxima (ou ultrapassa) da borda de cima/baixo,
+         * mais rápido a lista rola. Funciona mesmo com o dedo fora da área da lista.
+         */
         fun startAutoScroll() {
             autoScrollJob.value?.cancel()
             autoScrollJob.value = dragScope.launch {
                 while (draggingId != null) {
-                    val id = draggingId
-                    val info = listState.layoutInfo
-                    val me = info.visibleItemsInfo.firstOrNull { it.key == id }
-                    if (me != null) {
-                        val top = me.offset + dragOffsetY
-                        val bottom = top + me.size
-                        val edge = me.size * 0.9f
-                        val viewportEnd = info.viewportEndOffset - info.afterContentPadding
-                        val delta = when {
-                            top < info.viewportStartOffset + edge -> -18f
-                            bottom > viewportEnd - edge -> 18f
-                            else -> 0f
-                        }
-                        if (delta != 0f) {
-                            val consumed = listState.scrollBy(delta)
-                            // mantém o item sob o dedo enquanto a lista rola
-                            dragOffsetY += consumed
-                            updateDropTarget()
-                        }
+                    val zone = (viewportH * 0.18f).coerceAtLeast(120f)
+                    val delta = when {
+                        fingerY < zone -> -(((zone - fingerY) / zone).coerceIn(0f, 2.4f) * 34f)
+                        fingerY > viewportH - zone -> (((fingerY - (viewportH - zone)) / zone).coerceIn(0f, 2.4f) * 34f)
+                        else -> 0f
+                    }
+                    if (delta != 0f) {
+                        listState.scrollBy(delta)
+                        updateDropTarget()
                     }
                     kotlinx.coroutines.delay(16)
                 }
@@ -3465,10 +3708,57 @@ internal fun QueueSheet(
                 listState.scrollToItem(idx.coerceAtMost((order.size - 1).coerceAtLeast(0)))
             }
         }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .onSizeChanged { viewportH = it.height }
+                // Arrasto pela PÍLULA (faixa da direita): começa depois de um pequeno movimento vertical e
+                // segue o dedo mesmo fora da lista. Tocar fora da pílula continua funcionando normal.
+                .pointerInput(selectionMode, filtered.size) {
+                    if (selectionMode) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val pillZone = size.width - 62.dp.toPx()
+                        if (down.position.x < pillZone) return@awaitEachGesture
+                        val info = listState.layoutInfo.visibleItemsInfo
+                            .firstOrNull { down.position.y >= it.offset && down.position.y < it.offset + it.size }
+                            ?: return@awaitEachGesture
+                        val id = info.key as? String ?: return@awaitEachGesture
+                        down.consume()
+                        var started = false
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                if (started) finishDrag()
+                                break
+                            }
+                            if (!started && kotlin.math.abs(change.position.y - down.position.y) > viewConfiguration.touchSlop) {
+                                started = true
+                                draggingId = id
+                                dragSize = info.size
+                                dragOriginIndex = info.index
+                                dragGrab = down.position.y - info.offset
+                                dropTargetId = null
+                                queueHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                startAutoScroll()
+                            }
+                            if (started) {
+                                change.consume()
+                                fingerY = change.position.y
+                                ghostTop = fingerY - dragGrab
+                                updateDropTarget()
+                            }
+                        }
+                        if (started && draggingId != null) stopDrag()   // gesto cancelado
+                    }
+                }
+        ) {
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(bottom = 32.dp),
-            modifier = Modifier.fillMaxWidth().weight(1f)
+            modifier = Modifier.fillMaxSize()
         ) {
             itemsIndexed(filtered, key = { _, t -> t.id }) { index, track ->
                 val realIndex = order.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
@@ -3481,16 +3771,8 @@ internal fun QueueSheet(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .graphicsLayer {
-                                if (isDragging) {
-                                    translationY = dragOffsetY
-                                    alpha = 0.92f
-                                    scaleX = 1.03f
-                                    scaleY = 1.03f
-                                    shadowElevation = 16f
-                                }
-                            }
-                            .zIndex(if (isDragging) 1f else 0f)
+                            // A linha original fica esmaecida onde estava; quem acompanha o dedo é o "fantasma".
+                            .graphicsLayer { alpha = if (isDragging) 0.25f else 1f }
                             .then(
                                 when {
                                     selected -> Modifier
@@ -3568,32 +3850,18 @@ internal fun QueueSheet(
                                 modifier = Modifier.padding(end = 6.dp).size(18.dp)
                             )
                         }
-                        if (!selectionMode) {
+                        if (track.id == stopAfterId) {
                             Icon(
-                                Icons.Rounded.DragHandle,
-                                contentDescription = "Arrastar",
-                                tint = Color.White.copy(0.45f),
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .pointerInput(track.id) {
-                                        detectDragGestures(
-                                            onDragStart = {
-                                                draggingId = track.id
-                                                dragOffsetY = 0f
-                                                dropTargetId = null
-                                                updateDropTarget()
-                                                startAutoScroll()
-                                            },
-                                            onDrag = { change, amount ->
-                                                change.consume()
-                                                dragOffsetY += amount.y
-                                                updateDropTarget()
-                                            },
-                                            onDragEnd = { finishDrag() },
-                                            onDragCancel = { stopDrag() }
-                                        )
-                                    }
+                                androidx.compose.material.icons.Icons.Rounded.Timer,
+                                contentDescription = "Para após esta música",
+                                tint = appColors.accent,
+                                modifier = Modifier.padding(end = 6.dp).size(18.dp)
                             )
+                        }
+                        if (!selectionMode) {
+                            // Pílula de vidro (a mesma linguagem dos menus de contexto): arrastar a pílula
+                            // move SÓ esta música e a posição dela na fila.
+                            QueueDragPill(active = isDragging, accent = appColors.accent)
                         }
                     }
                     // Indicador de onde a música vai ficar ao soltar
@@ -3645,6 +3913,27 @@ internal fun QueueSheet(
                                 onRemoveFromQueue(realIndex)
                             }
                         )
+                        val stopsHere = track.id == stopAfterId
+                        LensMenuItem(
+                            text = {
+                                Text(
+                                    if (stopsHere) "Cancelar parada após essa música" else "Parar após essa música",
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    androidx.compose.material.icons.Icons.Rounded.Timer,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            },
+                            onClick = {
+                                menuForIndex = null
+                                selectedIds = emptySet()
+                                onStopAfter(track)
+                            }
+                        )
                         val pinned = track.id in pinnedIds
                         LensMenuItem(
                             text = { Text(if (pinned) "Desafixar" else "Fixar", color = MaterialTheme.colorScheme.onSurface) },
@@ -3688,6 +3977,23 @@ internal fun QueueSheet(
                 }
             }
         }
+        // Fantasma da música arrastada: pílula de vidro larga (como a lente dos menus), acima da lista.
+        val ghostId = draggingId
+        if (ghostId != null) {
+            val ghostTrack = order.firstOrNull { it.id == ghostId }
+            if (ghostTrack != null) {
+                QueueGhostRow(
+                    track = ghostTrack,
+                    isCurrent = ghostTrack.id == currentId,
+                    appColors = appColors,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(with(androidx.compose.ui.platform.LocalDensity.current) { dragSize.toDp() })
+                        .graphicsLayer { translationY = clampedGhostTop() }
+                )
+            }
+        }
+        } // Box da lista
 
         if (showSelectionMenu && selectionMode) {
             val selectedTracks = order.filter { it.id in selectedIds }
@@ -4192,6 +4498,17 @@ internal fun FullscreenLyrics(
                 )
         )
 
+        // Efeito de linha ({fwk} {fir} {trl} {spk} {mix}) da linha ativa, atrás da letra.
+        // Mesmo efeito em linhas consecutivas continua sem reiniciar.
+        continuousStageRun(lyrics, activeIndex)?.let { run ->
+            LyricStageEffectOverlay(
+                effect = run.effect,
+                lineKey = run.key,
+                startOffsetMs = (position - run.startTimeMs).coerceAtLeast(0L),
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
         Column(Modifier.fillMaxSize()) {
             Row(
                 Modifier
@@ -4427,6 +4744,386 @@ internal fun FullscreenLyrics(
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Efeitos de palavra (karaokê). Compartilhado entre o Now Playing e a pré-visualização do editor.
+// ---------------------------------------------------------------------------------------------
+
+private const val FX_TYP_CHAR_MS = 55L
+private const val FX_FLA_MS = 520f
+private const val FX_SHD_MS = 2300f
+private const val FX_ECO_RINGS = 4
+private const val FX_ECO_STAGGER_MS = 220f
+private const val FX_ECO_LIFE_MS = 900f
+
+/** Onda triangular 0→1→0 (período 2 em x). */
+private fun fxTri(x: Float): Float {
+    val m = ((x % 2f) + 2f) % 2f
+    return if (m <= 1f) m else 2f - m
+}
+
+/**
+ * Tempo (ms) a partir do qual o efeito deixa de mudar visualmente; -1 = contínuo (nunca para).
+ * Serve para "congelar" o parâmetro de tempo da palavra e o Compose poder PULAR a recomposição
+ * das palavras que já terminaram o efeito (só a palavra ativa recompõe a cada quadro).
+ */
+internal fun lyricFxSettleMs(animation: LyricAnimation, textLen: Int): Long = when (animation) {
+    LyricAnimation.FLA -> FX_FLA_MS.toLong() + 40L
+    LyricAnimation.SHD -> FX_SHD_MS.toLong() + 40L
+    LyricAnimation.ECO -> (FX_ECO_STAGGER_MS * (FX_ECO_RINGS - 1) + FX_ECO_LIFE_MS).toLong() + 40L
+    LyricAnimation.TYP -> textLen * FX_TYP_CHAR_MS + 120L
+    LyricAnimation.ZOU, LyricAnimation.ZIN -> 320L
+    LyricAnimation.STT, LyricAnimation.SQH, LyricAnimation.SLI -> 300L
+    LyricAnimation.VIB -> 460L
+    LyricAnimation.DED -> 1300L
+    LyricAnimation.BLE -> 1800L
+    LyricAnimation.BUR -> 1600L
+    LyricAnimation.DES, LyricAnimation.FRZ, LyricAnimation.NONE -> 0L
+    else -> -1L // GLO, POP, WAV, RNB: contínuos
+}
+
+/** Uma palavra do karaokê. Parâmetros primitivos → o Compose pula palavras que não mudaram. */
+@Composable
+internal fun KaraokeWord(
+    text: String,
+    leadingSpace: String,
+    animation: LyricAnimation,
+    fullyActive: Boolean,
+    isCurrent: Boolean,
+    wordProgress: Float,
+    effectStarted: Boolean,
+    animElapsed: Long,
+    isTranslation: Boolean,
+    isBackground: Boolean,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    fontFamily: FontFamily?,
+    emphasisFont: FontFamily?,
+    primary: Color,
+    secondary: Color,
+    borderColor: Color,
+    borderWidth: Float
+) {
+    val dp = LocalDensity.current.density
+    val hasFx = animation != LyricAnimation.NONE
+    val dimSecondary = secondary.copy(alpha = if (isBackground) 0.48f else 0.58f)
+    val activePrimary = if (isBackground) primary.copy(alpha = 0.88f) else primary
+    val elF = animElapsed.toFloat()
+
+    val isDes = animation == LyricAnimation.DES && effectStarted
+    val isPop = animation == LyricAnimation.POP && effectStarted
+    val isVib = animation == LyricAnimation.VIB && effectStarted && animElapsed < 450L
+    val isWav = animation == LyricAnimation.WAV && effectStarted
+    val isEco = animation == LyricAnimation.ECO && effectStarted
+    val isSli = animation == LyricAnimation.SLI && effectStarted
+    val isZou = animation == LyricAnimation.ZOU && effectStarted
+    val isZin = animation == LyricAnimation.ZIN && effectStarted
+    val isShd = animation == LyricAnimation.SHD && effectStarted
+    val isTyp = animation == LyricAnimation.TYP && effectStarted
+    val isStt = animation == LyricAnimation.STT && effectStarted
+    val isSqh = animation == LyricAnimation.SQH && effectStarted
+    val isAlt = animation == LyricAnimation.ALT && effectStarted
+    val isDed = animation == LyricAnimation.DED && effectStarted
+    val isBle = animation == LyricAnimation.BLE && effectStarted
+    val isBur = animation == LyricAnimation.BUR && effectStarted
+
+    // Flash: clarão com brilho (halo) que pisca duas vezes enquanto some. Antes era só uma mistura
+    // de cor com branco por 220 ms — invisível com letra branca.
+    val flash = if (animation == LyricAnimation.FLA && effectStarted && elF < FX_FLA_MS) {
+        val decay = 1f - elF / FX_FLA_MS
+        (decay * (0.72f + 0.28f * kotlin.math.cos(elF / 140f * 2f * Math.PI.toFloat()))).coerceIn(0f, 1f)
+    } else 0f
+
+    val baseColor = when {
+        isTranslation && !hasFx -> activePrimary
+        animation == LyricAnimation.RNB && effectStarted ->
+            Color(android.graphics.Color.HSVToColor(floatArrayOf((elF / 12f) % 360f, 0.85f, 1f)))
+        animation == LyricAnimation.GLO && effectStarted ->
+            androidx.compose.ui.graphics.lerp(primary, secondary, fxTri(elF / 460f))
+        flash > 0f ->
+            androidx.compose.ui.graphics.lerp(activePrimary, Color(0xFFFFF1C2), (flash * 0.9f).coerceIn(0f, 1f))
+        animation == LyricAnimation.FRZ && effectStarted -> activePrimary
+        fullyActive -> activePrimary
+        isCurrent -> androidx.compose.ui.graphics.lerp(dimSecondary, activePrimary, wordProgress)
+        else -> dimSecondary
+    }
+
+    // {ble} tinge de vermelho-sangue e {bur} de brasa (e mantém a cor até o fim da linha).
+    val color = when {
+        isBle -> androidx.compose.ui.graphics.lerp(
+            baseColor, Color(0xFFD32F2F),
+            0.35f + 0.45f * (elF / 900f).coerceIn(0f, 1f)
+        )
+        isBur -> androidx.compose.ui.graphics.lerp(
+            baseColor,
+            if (elF > 1600f) Color(0xFFFFB066)
+            else androidx.compose.ui.graphics.lerp(Color(0xFFFF8A1F), Color(0xFFFFD34D), 0.5f + 0.5f * sin(elF / 70f)),
+            0.45f + 0.35f * (elF / 400f).coerceIn(0f, 1f)
+        )
+        else -> baseColor
+    }
+
+    val dedAlpha = if (isDed) {
+        when {
+            animElapsed < 1000L -> 1f
+            animElapsed < 1200L -> 1f - ((animElapsed - 1000L).toFloat() / 200f)
+            else -> 0f
+        }
+    } else 1f
+
+    val zoomScale = when {
+        isZou -> {
+            val k = (elF / 300f).coerceIn(0f, 1f)
+            1.55f - 0.55f * (1f - (1f - k) * (1f - k))
+        }
+        isZin -> {
+            val k = (elF / 300f).coerceIn(0f, 1f)
+            0.55f + 0.45f * (1f - (1f - k) * (1f - k))
+        }
+        else -> 1f
+    } * (1f + 0.10f * flash)
+    val stretchK = if (isStt || isSqh) {
+        val k = (elF / 280f).coerceIn(0f, 1f)
+        1f - (1f - k) * (1f - k)
+    } else 0f
+    // {alt}: alterna continuamente entre {stt} (estreito/alto) e {sqh} (largo/baixo).
+    val altW = if (isAlt) sin(elF / 180f) * (elF / 160f).coerceIn(0f, 1f) else 0f
+    val scaleXEff = when {
+        isStt -> 1f + (0.62f - 1f) * stretchK
+        isSqh -> 1f + (1.42f - 1f) * stretchK
+        isAlt -> 1f + 0.42f * altW
+        else -> zoomScale
+    }
+    val scaleYEff = when {
+        isStt -> 1f + (1.42f - 1f) * stretchK
+        isSqh -> 1f + (0.62f - 1f) * stretchK
+        isAlt -> 1f - 0.42f * altW
+        else -> zoomScale
+    }
+    val desFontMul = if (isDes) 1.24f else 1f
+    val slideY = if (isSli) {
+        val k = (elF / 280f).coerceIn(0f, 1f)
+        val e = 1f - (1f - k) * (1f - k)
+        (1f - e) * 14f
+    } else 0f
+    val shakeT = fxTri(elF / 110f)
+
+    val wordLayer = Modifier.graphicsLayer {
+        alpha = dedAlpha
+        scaleX = scaleXEff
+        scaleY = scaleYEff
+        var ty = slideY.dp.toPx()
+        if (isWav) ty += (sin((elF / 160f) * 2f * Math.PI.toFloat()) * 2.8f).dp.toPx()
+        if (isPop) {
+            val phase = shakeT * 2f * Math.PI.toFloat()
+            translationX = (sin(phase) * 2.4f).dp.toPx()
+            ty += (sin(phase * 2f) * 1.1f).dp.toPx()
+        } else if (isVib) {
+            val phase = shakeT * 2f * Math.PI.toFloat()
+            translationX = (sin(phase) * 1.1f).dp.toPx()
+            ty += (sin(phase * 1.7f) * 0.7f).dp.toPx()
+        } else {
+            translationX = 0f
+        }
+        translationY = ty
+    }
+    val wordWeight = when {
+        animation == LyricAnimation.FRZ && effectStarted ->
+            if (isBackground) FontWeight.SemiBold else FontWeight.Bold
+        fullyActive || (isCurrent && wordProgress > 0.15f) ->
+            if (isBackground) FontWeight.SemiBold else FontWeight.Bold
+        else -> FontWeight.Normal
+    }
+    val wordFamily = if (isDes) emphasisFont ?: fontFamily else fontFamily
+    val italic = isBackground || isTranslation
+    val fontStyle = if (italic) androidx.compose.ui.text.font.FontStyle.Italic
+    else androidx.compose.ui.text.font.FontStyle.Normal
+
+    // Sombra: extrusão diagonal longa que surge de supetão, assenta e some. Antes era uma sombra
+    // da própria cor do texto (invisível) com poucos pixels.
+    var extrudePx = 0f
+    var extrudeColor = Color.Transparent
+    var shadow: androidx.compose.ui.graphics.Shadow? = null
+    if (isShd && elF < FX_SHD_MS) {
+        val surge = (elF / 120f).coerceIn(0f, 1f)
+        val settle = (elF / 450f).coerceIn(0f, 1f)
+        val out = if (elF > 1900f) ((elF - 1900f) / 400f).coerceIn(0f, 1f) else 0f
+        val k = surge * (1f - out)
+        extrudePx = (15f - 7f * settle) * k * dp
+        extrudeColor = androidx.compose.ui.graphics.lerp(primary, Color.Black, 0.55f).copy(alpha = 0.9f * k)
+        shadow = androidx.compose.ui.graphics.Shadow(
+            color = Color.Black.copy(alpha = 0.6f * k),
+            offset = androidx.compose.ui.geometry.Offset(extrudePx * 0.6f, extrudePx * 0.8f),
+            blurRadius = 7f * dp * k
+        )
+    } else if (flash > 0.02f) {
+        shadow = androidx.compose.ui.graphics.Shadow(
+            color = Color(0xFFFFD36B).copy(alpha = flash),
+            offset = androidx.compose.ui.geometry.Offset.Zero,
+            blurRadius = (6f + 22f * flash) * dp
+        )
+    }
+    // Sangrar / queimar: desenhado por cima da palavra pelo motor compartilhado (LyricFxPainter), sem
+    // mudar o layout (nada de Canvas com fillMaxWidth, que alargava a palavra e quebrava a linha).
+    val fxPainter = if (isBle || isBur) remember { com.tolete.player.LyricFxPainter() } else null
+    val fxSeed = text.hashCode()
+    val fxModifier = if (fxPainter != null) {
+        Modifier.drawWithContent {
+            drawContent()
+            drawIntoCanvas { cv ->
+                if (isBle) fxPainter.drawBleed(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
+                else fxPainter.drawBurn(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
+            }
+        }
+    } else Modifier
+    val revealChars = if (isTyp && text.isNotEmpty()) {
+        leadingSpace.length + ((elF / FX_TYP_CHAR_MS).toInt() + 1).coerceIn(1, text.length)
+    } else -1
+    val needsPaint = borderWidth > 0f || shadow != null || revealChars >= 0 || extrudePx > 0f ||
+        isShd || animation == LyricAnimation.FLA || animation == LyricAnimation.TYP
+
+    Box(modifier = fxModifier) {
+        // Eco: anéis fantasmas que se expandem e somem, um após o outro (sem ocupar espaço no layout).
+        if (isEco) {
+            for (e in 0 until FX_ECO_RINGS) {
+                val k = (elF - e * FX_ECO_STAGGER_MS) / FX_ECO_LIFE_MS
+                if (k < 0f || k > 1f) continue
+                val fade = (1f - k)
+                val ringAlpha = 0.55f * fade * fade
+                val ringScale = 1f + 0.5f * k
+                Text(
+                    text = leadingSpace + text,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = ringAlpha * dedAlpha
+                        scaleX = ringScale * scaleXEff
+                        scaleY = ringScale * scaleYEff
+                    },
+                    color = activePrimary,
+                    fontSize = fontSize,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = fontFamily,
+                    fontStyle = fontStyle,
+                    lineHeight = (fontSize.value * 1.32f).sp,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+        if (needsPaint) {
+            OutlinedWordText(
+                text = leadingSpace + text,
+                color = color,
+                borderColor = borderColor,
+                borderWidthDp = borderWidth,
+                fontSize = fontSize * desFontMul,
+                fontFamily = wordFamily,
+                fontWeight = wordWeight,
+                italic = italic,
+                lineHeightMul = 1.32f,
+                shadow = shadow,
+                modifier = wordLayer,
+                extrudePx = extrudePx,
+                extrudeColor = extrudeColor,
+                revealChars = revealChars
+            )
+        } else {
+            Text(
+                text = leadingSpace + text,
+                modifier = wordLayer,
+                color = color,
+                fontSize = fontSize * desFontMul,
+                fontWeight = wordWeight,
+                fontFamily = wordFamily,
+                fontStyle = fontStyle,
+                lineHeight = (fontSize.value * 1.32f * desFontMul).sp,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+/**
+ * Pré-visualização de um efeito em loop (usada no editor de letras). Simula o karaokê da palavra:
+ * pequena pausa, a palavra começa a ser cantada (preenchimento) e o efeito dispara.
+ */
+@Composable
+internal fun LyricFxPreview(
+    animation: LyricAnimation,
+    sampleText: String,
+    primary: Color,
+    secondary: Color,
+    borderColor: Color = Color.Black,
+    borderWidth: Float = 0f,
+    fontSize: androidx.compose.ui.unit.TextUnit = 30.sp,
+    modifier: Modifier = Modifier
+) {
+    val text = sampleText.ifBlank { "Exemplo" }.take(28)
+    val settle = lyricFxSettleMs(animation, text.length)
+    val cycleMs = (if (settle < 0L) 2600L else maxOf(settle + 900L, 2000L)).coerceAtMost(5000L)
+    val preRoll = 350L
+    var t by remember(animation, text) { mutableLongStateOf(0L) }
+    LaunchedEffect(animation, text) {
+        val start = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            t = ((now - start) / 1_000_000L) % cycleMs
+        }
+    }
+    val started = t >= preRoll
+    val raw = (t - preRoll).coerceAtLeast(0L)
+    val elapsed = if (!started) 0L else if (settle < 0L) raw else minOf(raw, settle)
+    val fill = ((raw) / 600f).coerceIn(0f, 1f)
+    Box(modifier.fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+        KaraokeWord(
+            text = text,
+            leadingSpace = "",
+            animation = animation,
+            fullyActive = false,
+            isCurrent = true,
+            wordProgress = if (started) fill * fill * (3f - 2f * fill) else 0f,
+            effectStarted = started && animation != LyricAnimation.NONE,
+            animElapsed = elapsed,
+            isTranslation = false,
+            isBackground = false,
+            fontSize = fontSize,
+            fontFamily = null,
+            emphasisFont = null,
+            primary = primary,
+            secondary = secondary,
+            borderColor = borderColor,
+            borderWidth = borderWidth
+        )
+    }
+}
+
+/**
+ * Efeito de linha em tela cheia ({fwk} {fir} {trl} {spk} {mix}). Procedural (sem texturas) e
+ * desenhado pelo mesmo motor ([LyricFxPainter]) do popup e das Letras Expressivas.
+ * [startOffsetMs] = quanto da linha já passou quando o efeito entra (ex.: ao buscar no meio da linha).
+ */
+@Composable
+internal fun LyricStageEffectOverlay(
+    effect: LyricStageEffect,
+    lineKey: String,
+    modifier: Modifier = Modifier,
+    startOffsetMs: Long = 0L
+) {
+    val painter = remember { com.tolete.player.LyricFxPainter() }
+    val seed = remember(lineKey) { lineKey.hashCode() }
+    var tMs by remember(lineKey, effect) { mutableLongStateOf(startOffsetMs) }
+    LaunchedEffect(lineKey, effect) {
+        val start = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            tMs = startOffsetMs + (now - start) / 1_000_000L
+        }
+    }
+    val density = LocalDensity.current.density
+    Canvas(modifier = modifier) {
+        val t = tMs
+        drawIntoCanvas { cv ->
+            painter.drawStage(cv.nativeCanvas, effect, size.width, size.height, t, seed, density, 1f)
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SyllableLine(
@@ -4443,9 +5140,10 @@ private fun SyllableLine(
     isBackground: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val words = line.words
     var activeWordIdx = -1
-    for (i in line.words.indices) {
-        val timeMs = line.words[i].timeMs
+    for (i in words.indices) {
+        val timeMs = words[i].timeMs
         if (timeMs >= 0L) {
             if (position >= timeMs) activeWordIdx = i else break
         }
@@ -4453,16 +5151,17 @@ private fun SyllableLine(
     val wordProgress = if (activeWordIdx < 0) {
         0f
     } else {
-        val current = line.words[activeWordIdx]
-        val nextTimedWord = line.words.drop(activeWordIdx + 1).firstOrNull {
-            it.timeMs > current.timeMs
+        val current = words[activeWordIdx]
+        // Próxima palavra com tempo maior (sem criar listas a cada quadro).
+        var nextTimed = -1L
+        for (j in activeWordIdx + 1 until words.size) {
+            val t = words[j].timeMs
+            if (t > current.timeMs) { nextTimed = t; break }
         }
         // Preferência: endMs já calculado no parse/save → próximo timestamp de palavra → fim da linha.
-        // Sem hard-cap agressivo de 800 ms: letras manuais (espaçamento maior) e baixadas
-        // passam a preencher no ritmo real da sincronização, o que deixa o karaokê bem mais suave.
         val candidateEnd = when {
             current.endMs > current.timeMs -> current.endMs
-            nextTimedWord != null && nextTimedWord.timeMs > current.timeMs -> nextTimedWord.timeMs
+            nextTimed > current.timeMs -> nextTimed
             line.endMs > current.timeMs -> line.endMs
             else -> current.timeMs + 1_200L
         }
@@ -4474,34 +5173,12 @@ private fun SyllableLine(
         linear * linear * (3f - 2f * linear)
     }
 
-    val effects = rememberInfiniteTransition(label = "lyricWordEffects")
-    val effectPhase by effects.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 460, easing = LinearEasing),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
-        ),
-        label = "lyricWordEffectPhase"
-    )
-    val shakePhase by effects.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 110, easing = LinearEasing),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
-        ),
-        label = "lyricWordShakePhase"
-    )
-
-    val dimSecondary = secondary.copy(alpha = if (isBackground) 0.48f else 0.58f)
-    val activePrimary = if (isBackground) primary.copy(alpha = 0.88f) else primary
     FlowRow(
         modifier = modifier,
         horizontalArrangement = Arrangement.Center,
         verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
-        line.words.forEachIndexed { index, word ->
+        words.forEachIndexed { index, word ->
             val hasFx = word.animation != LyricAnimation.NONE
             // Tradução: sem karaokê palavra-a-palavra — só palavras com efeito animam no tempo delas
             val fullyActive = if (isTranslation) false else index < activeWordIdx
@@ -4516,185 +5193,41 @@ private fun SyllableLine(
                 line.timeMs >= 0L -> line.timeMs
                 else -> -1L
             }
-            val animElapsed = if (animStartMs >= 0L) (position - animStartMs).coerceAtLeast(0L) else 0L
-            val animElapsedF = animElapsed.toFloat()
-
-            val rainbowColor = if (word.animation == LyricAnimation.RNB && effectStarted) {
-                val hue = ((animElapsedF / 12f) % 360f)
-                Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, 0.85f, 1f)))
-            } else null
-            val flashBoost = if (word.animation == LyricAnimation.FLA && effectStarted && animElapsed < 220L) {
-                1f - (animElapsedF / 220f)
-            } else 0f
-            val color = when {
-                isTranslation && !hasFx -> activePrimary
-                rainbowColor != null -> rainbowColor
-                word.animation == LyricAnimation.GLO && effectStarted ->
-                    androidx.compose.ui.graphics.lerp(primary, secondary, effectPhase)
-                word.animation == LyricAnimation.FLA && effectStarted && flashBoost > 0f ->
-                    androidx.compose.ui.graphics.lerp(activePrimary, Color.White, flashBoost * 0.85f)
-                word.animation == LyricAnimation.FRZ && effectStarted -> activePrimary
-                fullyActive -> activePrimary
-                isCurrent -> androidx.compose.ui.graphics.lerp(dimSecondary, activePrimary, wordProgress)
-                else -> dimSecondary
+            val rawElapsed = if (animStartMs >= 0L) (position - animStartMs).coerceAtLeast(0L) else 0L
+            // Congela o tempo quando o efeito já terminou: parâmetros iguais → Compose pula a palavra.
+            val settle = lyricFxSettleMs(word.animation, word.text.length)
+            val animElapsed = when {
+                !effectStarted -> 0L
+                settle < 0L -> rawElapsed
+                else -> minOf(rawElapsed, settle)
             }
-
-            val isDes = word.animation == LyricAnimation.DES && effectStarted
-            val isShaking = word.animation == LyricAnimation.POP && effectStarted
-            val isVib = word.animation == LyricAnimation.VIB && effectStarted && animElapsed < 450L
-            val isWav = word.animation == LyricAnimation.WAV && effectStarted
-            val isEco = word.animation == LyricAnimation.ECO && effectStarted
-            val isSli = word.animation == LyricAnimation.SLI && effectStarted
-            val isZou = word.animation == LyricAnimation.ZOU && effectStarted
-            val isZin = word.animation == LyricAnimation.ZIN && effectStarted
-            val isShd = word.animation == LyricAnimation.SHD && effectStarted
-            val isTyp = word.animation == LyricAnimation.TYP && effectStarted
-
-            val isDed = word.animation == LyricAnimation.DED && effectStarted
-            // Mesmo tempo na letra e na tradução (1s)
-            val dedDelayMs = 1000L
-            val dedAlpha = if (isDed && animStartMs >= 0L) {
-                when {
-                    animElapsed < dedDelayMs -> 1f
-                    animElapsed < dedDelayMs + 200L -> 1f - ((animElapsed - dedDelayMs).toFloat() / 200f)
-                    else -> 0f
-                }
-            } else 1f
-
-            // Zoom só via graphicsLayer (não mexe no layout). DES só via fontSize (reserva espaço).
-            val zoomScale = when {
-                isZou -> {
-                    val k = (animElapsedF / 300f).coerceIn(0f, 1f)
-                    1.55f - 0.55f * (1f - (1f - k) * (1f - k))
-                }
-                isZin -> {
-                    val k = (animElapsedF / 300f).coerceIn(0f, 1f)
-                    0.55f + 0.45f * (1f - (1f - k) * (1f - k))
-                }
-                else -> 1f
-            }
-            val desFontMul = if (isDes) 1.24f else 1f
-
-            val slideY = if (isSli) {
-                val k = (animElapsedF / 280f).coerceIn(0f, 1f)
-                val e = 1f - (1f - k) * (1f - k)
-                (1f - e) * 14f
-            } else 0f
-
-            val displayText = if (isTyp && word.text.isNotEmpty()) {
-                val n = word.text.length
-                val chars = ((animElapsedF / 55f).toInt() + 1).coerceIn(0, n)
-                word.text.take(chars)
-            } else word.text
-
             val leadingSpace = if (index > 0 && !word.isSyllable) {
-                val previous = line.words[index - 1].text
+                val previous = words[index - 1].text
                 if (previous.isNotEmpty() && word.text.isNotEmpty() &&
                     !previous.last().isWhitespace() && !word.text.first().isWhitespace() &&
                     !",.;:!?)]}".contains(word.text.first())
                 ) " " else ""
             } else ""
 
-            val shadowStyle = when {
-                isShd && animElapsed < 500L -> {
-                    val k = 1f - (animElapsedF / 500f).coerceIn(0f, 1f)
-                    androidx.compose.ui.text.TextStyle(
-                        shadow = androidx.compose.ui.graphics.Shadow(
-                            color = primary.copy(alpha = 0.55f * k),
-                            offset = androidx.compose.ui.geometry.Offset(4f * k, 6f * k),
-                            blurRadius = 10f * k + borderWidth
-                        )
-                    )
-                }
-                else -> androidx.compose.ui.text.TextStyle.Default
-            }
-
-            val wordLayer = Modifier.graphicsLayer {
-                alpha = dedAlpha
-                scaleX = zoomScale
-                scaleY = zoomScale
-                var ty = slideY.dp.toPx()
-                if (isWav) {
-                    ty += (sin((animElapsedF / 160f) * 2f * Math.PI.toFloat()) * 2.8f).dp.toPx()
-                }
-                if (isShaking) {
-                    val phase = shakePhase * 2f * Math.PI.toFloat()
-                    translationX = (sin(phase) * 2.4f).dp.toPx()
-                    ty += (sin(phase * 2f) * 1.1f).dp.toPx()
-                } else if (isVib) {
-                    val phase = shakePhase * 2f * Math.PI.toFloat()
-                    translationX = (sin(phase) * 1.1f).dp.toPx()
-                    ty += (sin(phase * 1.7f) * 0.7f).dp.toPx()
-                } else {
-                    translationX = 0f
-                }
-                translationY = ty
-            }
-            val wordWeight = when {
-                word.animation == LyricAnimation.FRZ && effectStarted ->
-                    if (isBackground) FontWeight.SemiBold else FontWeight.Bold
-                fullyActive || (isCurrent && wordProgress > 0.15f) ->
-                    if (isBackground) FontWeight.SemiBold else FontWeight.Bold
-                else -> FontWeight.Normal
-            }
-            val wordFamily = if (isDes) emphasisFont ?: fontFamily else fontFamily
-            val wordItalic = if (isBackground || isTranslation)
-                androidx.compose.ui.text.font.FontStyle.Italic
-            else androidx.compose.ui.text.font.FontStyle.Normal
-
-            // Box: eco sobrepõe sem ocupar espaço extra no FlowRow
-            Box {
-                if (isEco) {
-                    val ghostPhase = ((animElapsedF / 180f) % 1f)
-                    Text(
-                        text = leadingSpace + word.text,
-                        modifier = Modifier.graphicsLayer {
-                            alpha = dedAlpha * 0.35f * (1f - ghostPhase * 0.5f)
-                            translationX = 3.2f.dp.toPx()
-                            translationY = (2.2f + ghostPhase * 3f).dp.toPx()
-                            scaleX = zoomScale
-                            scaleY = zoomScale
-                        },
-                        color = color.copy(alpha = (color.alpha * 0.7f).coerceIn(0f, 1f)),
-                        fontSize = fontSize * desFontMul,
-                        fontWeight = FontWeight.Normal,
-                        fontFamily = fontFamily,
-                        fontStyle = if (isBackground || isTranslation)
-                            androidx.compose.ui.text.font.FontStyle.Italic
-                        else androidx.compose.ui.text.font.FontStyle.Normal,
-                        lineHeight = (fontSize.value * 1.32f * desFontMul).sp,
-                        textAlign = TextAlign.Center
-                    )
-                }
-                if (borderWidth > 0f) {
-                    OutlinedWordText(
-                        text = leadingSpace + displayText,
-                        color = color,
-                        borderColor = borderColor,
-                        borderWidthDp = borderWidth,
-                        fontSize = fontSize * desFontMul,
-                        fontFamily = wordFamily,
-                        fontWeight = wordWeight,
-                        italic = isBackground || isTranslation,
-                        lineHeightMul = 1.32f,
-                        shadow = shadowStyle.shadow,
-                        modifier = wordLayer
-                    )
-                } else {
-                    Text(
-                        text = leadingSpace + displayText,
-                        modifier = wordLayer,
-                        color = color,
-                        fontSize = fontSize * desFontMul,
-                        fontWeight = wordWeight,
-                        fontFamily = wordFamily,
-                        fontStyle = wordItalic,
-                        lineHeight = (fontSize.value * 1.32f * desFontMul).sp,
-                        textAlign = TextAlign.Center,
-                        style = shadowStyle
-                    )
-                }
-            }
+            KaraokeWord(
+                text = word.text,
+                leadingSpace = leadingSpace,
+                animation = word.animation,
+                fullyActive = fullyActive,
+                isCurrent = isCurrent,
+                wordProgress = if (isCurrent) wordProgress else 0f,
+                effectStarted = effectStarted,
+                animElapsed = animElapsed,
+                isTranslation = isTranslation,
+                isBackground = isBackground,
+                fontSize = fontSize,
+                fontFamily = fontFamily,
+                emphasisFont = emphasisFont,
+                primary = primary,
+                secondary = secondary,
+                borderColor = borderColor,
+                borderWidth = borderWidth
+            )
         }
     }
 }
@@ -5103,36 +5636,236 @@ private fun PlaybackSpeedDialog(
     )
 }
 
+/** Texto do item "Temporizador" do menu, com o que está ativo. */
+private fun sleepMenuLabel(s: com.tolete.player.SleepTimer.State): String {
+    if (!s.active) return "Temporizador"
+    val parts = mutableListOf<String>()
+    if (s.waitingLast) parts += "fim da música"
+    else if (s.timeEndsAt > 0L) {
+        val ms = (s.timeEndsAt - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        val min = ((ms + 59_999L) / 60_000L).toInt()
+        parts += if (min >= 60) "${min / 60}h${(min % 60).toString().padStart(2, '0')}" else "$min min"
+    }
+    if (s.songsLeft > 0) parts += if (s.songsLeft == 1) "esta música" else "${s.songsLeft} músicas"
+    if (s.stopAfterId != null) parts += "música da fila"
+    return "Temporizador (${parts.joinToString(" · ")})"
+}
+
+/**
+ * Temporizador: o usuário escolhe parar depois de um TEMPO (escrito no teclado, hh:mm) ou depois de uma
+ * quantidade de MÚSICAS. Opções: terminar a última música e/ou baixar o volume aos poucos.
+ */
 @Composable
 private fun SleepTimerDialog(
-    currentMinutes: Int,
+    state: com.tolete.player.SleepTimer.State,
     onDismiss: () -> Unit,
-    onSet: (Int) -> Unit
+    onStartTime: (minutes: Int, finishLast: Boolean, fadeOut: Boolean) -> Unit,
+    onStartSongs: (count: Int, fadeOut: Boolean) -> Unit,
+    onCancelTimer: () -> Unit
 ) {
-    val options = listOf(0, 5, 10, 15, 30, 45, 60)
+    val pal = menuPalette(LocalAppColors.current)
+    var byTime by remember { mutableStateOf(true) }
+    var hours by remember { mutableStateOf("") }
+    var minutes by remember { mutableStateOf("") }
+    var songs by remember { mutableStateOf("") }
+    var finishLast by remember { mutableStateOf(true) }
+    var fadeOut by remember { mutableStateOf(false) }
+    val minutesFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val songsFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(byTime) {
+        kotlinx.coroutines.delay(150)
+        try { if (byTime) minutesFocus.requestFocus() else songsFocus.requestFocus() } catch (_: Throwable) { }
+    }
+
+    val totalMinutes = (hours.toIntOrNull() ?: 0) * 60 + (minutes.toIntOrNull() ?: 0)
+    val songCount = songs.toIntOrNull() ?: 0
+    val valid = if (byTime) totalMinutes > 0 else songCount > 0
+
+    @Composable
+    fun NumberBox(
+        value: String,
+        onChange: (String) -> Unit,
+        hint: String,
+        maxLen: Int,
+        modifier: Modifier = Modifier,
+        done: Boolean = false
+    ) {
+        var focused by remember { mutableStateOf(false) }
+        val shape = RoundedCornerShape(16.dp)
+        androidx.compose.foundation.text.BasicTextField(
+            value = value,
+            onValueChange = { v -> onChange(v.filter { it.isDigit() }.take(maxLen)) },
+            singleLine = true,
+            textStyle = androidx.compose.ui.text.TextStyle(
+                color = pal.content,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center
+            ),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(pal.accent),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                imeAction = androidx.compose.ui.text.input.ImeAction.Done
+            ),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = {
+                if (done && valid) {
+                    if (byTime) onStartTime(totalMinutes, finishLast, fadeOut) else onStartSongs(songCount, fadeOut)
+                }
+            }),
+            modifier = modifier
+                .height(64.dp)
+                .onFocusChanged { focused = it.isFocused },
+            decorationBox = { inner ->
+                // Caixa de vidro: véu claro translúcido + borda que acende no foco.
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clip(shape)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(pal.content.copy(0.12f), pal.content.copy(0.04f))
+                            )
+                        )
+                        .border(
+                            if (focused) 2.dp else 1.dp,
+                            if (focused) pal.accent else pal.content.copy(0.28f),
+                            shape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (value.isEmpty()) {
+                        Text(hint, color = pal.muted.copy(0.7f), fontSize = 22.sp, textAlign = TextAlign.Center)
+                    }
+                    inner()
+                }
+            }
+        )
+    }
+
     AppAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Timer de sono") },
+        title = {
+            Text(
+                if (byTime) "Pare após o tempo hh:mm" else "Pare após quantas músicas",
+                color = pal.content
+            )
+        },
         text = {
             Column {
-                options.forEach { m ->
-                    val label = if (m == 0) "Desligado" else "$m minutos"
+                // Tempo | Músicas
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(50))
+                        .background(pal.content.copy(0.08f))
+                        .padding(3.dp)
+                ) {
+                    listOf(true to "Tempo", false to "Músicas").forEach { (mode, label) ->
+                        val sel = byTime == mode
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(50))
+                                .background(if (sel) pal.accent.copy(0.30f) else Color.Transparent)
+                                .clickable { byTime = mode }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                label,
+                                color = if (sel) pal.content else pal.muted,
+                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                                fontSize = 14.sp
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                if (byTime) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        NumberBox(hours, { hours = it }, "hh", 2, Modifier.width(84.dp))
+                        Text(
+                            ":",
+                            color = pal.content,
+                            fontSize = 26.sp,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
+                        NumberBox(
+                            minutes, { minutes = it }, "mm", 2,
+                            Modifier.width(84.dp).focusRequester(minutesFocus), done = true
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    SleepCheckRow("Reproduzir a última música até o final", finishLast, pal) { finishLast = it }
+                } else {
+                    NumberBox(
+                        songs, { songs = it }, "0", 3,
+                        Modifier.width(120.dp).focusRequester(songsFocus), done = true
+                    )
+                    Spacer(Modifier.height(4.dp))
                     Text(
-                        text = label,
-                        color = if (m == currentMinutes) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                        fontSize = 16.sp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSet(m) }
-                            .padding(vertical = 12.dp)
+                        "A música que está tocando conta como a primeira.",
+                        color = pal.muted,
+                        fontSize = 12.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+                SleepCheckRow("Diminuir gradualmente o volume da última música", fadeOut, pal) { fadeOut = it }
+                if (state.active) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        sleepMenuLabel(state).replace("Temporizador", "Ativo"),
+                        color = pal.muted,
+                        fontSize = 12.sp
                     )
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancelar")
+            TextButton(
+                enabled = valid,
+                onClick = {
+                    if (byTime) onStartTime(totalMinutes, finishLast, fadeOut)
+                    else onStartSongs(songCount, fadeOut)
+                }
+            ) { Text("Definir temporizador", color = if (valid) pal.accent else pal.muted) }
+        },
+        dismissButton = {
+            Row {
+                if (state.active) {
+                    TextButton(onClick = onCancelTimer) { Text("Desligar", color = MaterialTheme.colorScheme.error) }
+                }
+                TextButton(onClick = onDismiss) { Text("Voltar", color = pal.accent) }
             }
         }
     )
+}
+
+@Composable
+private fun SleepCheckRow(
+    label: String,
+    checked: Boolean,
+    pal: MenuPalette,
+    onChange: (Boolean) -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onChange(!checked) }
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        androidx.compose.material3.Checkbox(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = androidx.compose.material3.CheckboxDefaults.colors(
+                checkedColor = pal.accent,
+                uncheckedColor = pal.content.copy(0.5f),
+                checkmarkColor = readableOn(pal.accent)
+            )
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(label, color = pal.content, fontSize = 14.sp, modifier = Modifier.weight(1f))
+    }
 }

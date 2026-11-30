@@ -285,13 +285,19 @@ object LyricsExtractor {
         return null
     }
 
+    // Regexes compiladas UMA vez (antes eram recompiladas a cada chamada — e uma delas a cada linha).
+    // Line timestamp: [mm:ss.xx] or [mm:ss.xxx]
+    private val lineRegex = Regex("""\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?](.*)""")
+    // Word/syllable timestamp inside line (eLRC): <mm:ss.xx>
+    private val wordRegex = Regex("""<(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?>""")
+    private val headerTagRegex = Regex("""^\[[A-Za-z#]{1,12}:[^\]]*]$""")
+    private val extraTimestampRegex = Regex("""^\s*\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?]""")
+    private val lineTypeMarkerRegex = Regex("^\\s*\\{(tr|bg|fwk|fir|trl|spk|mix|rai|sno|pet)\\}", RegexOption.IGNORE_CASE)
+    /** Prefixos de cantor (v1:, v2:, V3: …) que algumas fontes embutem no texto da letra. */
+    private val singerMarkerRegex = Regex("""^\s*v\d+\s*:\s*""", RegexOption.IGNORE_CASE)
+    private val whitespaceRegex = Regex("\\s+")
+
     fun parseLrcText(text: String): List<LyricLine> {
-        // Line timestamp: [mm:ss.xx] or [mm:ss.xxx]
-        val lineRegex = Regex("""\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?](.*)""")
-        // Word/syllable timestamp inside line (eLRC): <mm:ss.xx>
-        val wordRegex = Regex("""<(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?>""")
-        val headerTagRegex = Regex("""^\[[A-Za-z#]{1,12}:[^\]]*]$""")
-        val extraTimestampRegex = Regex("""^\s*\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?]""")
         val lines = mutableListOf<LyricLine>()
         val rawLines = text.lines()
         for (raw in rawLines) {
@@ -316,15 +322,25 @@ object LyricsExtractor {
             // Marcadores de tipo de linha vêm antes da primeira palavra, logo após o timestamp.
             var isTranslation = false
             var isBackground = false
-            val lineTypeMarker = Regex("^\\s*\\{(tr|bg)\\}", RegexOption.IGNORE_CASE)
+            var stageEffect = LyricStageEffect.NONE
             while (true) {
-                val marker = lineTypeMarker.find(lyricPart) ?: break
+                val marker = lineTypeMarkerRegex.find(lyricPart) ?: break
                 when (marker.groupValues[1].lowercase()) {
                     "tr" -> isTranslation = true
                     "bg" -> isBackground = true
+                    "fwk" -> stageEffect = LyricStageEffect.FIREWORKS
+                    "fir" -> stageEffect = LyricStageEffect.FIRE
+                    "trl" -> stageEffect = LyricStageEffect.TRAILS
+                    "spk" -> stageEffect = LyricStageEffect.SPARKS
+                    "mix" -> stageEffect = LyricStageEffect.MIX
+                    "rai" -> stageEffect = LyricStageEffect.RAIN
+                    "sno" -> stageEffect = LyricStageEffect.SNOW
+                    "pet" -> stageEffect = LyricStageEffect.PETALS
                 }
                 lyricPart = lyricPart.substring(marker.range.last + 1)
             }
+            // Marcadores de cantor (v1:, v2:, v3:…) comuns em letras baixadas — não fazem parte da letra.
+            lyricPart = singerMarkerRegex.replace(lyricPart, "")
             val words = mutableListOf<LyricWord>()
             // Entidades HTML (&apos;, &quot;, &amp;...) só são convertidas aqui, depois de separar
             // timestamps e marcadores, para que um "&lt;" não vire uma tag <mm:ss> falsa.
@@ -362,13 +378,14 @@ object LyricsExtractor {
             val plainText = LyricsFormat.unescapeHtml(
                 lyricPart.replace(wordRegex, "").replace(wordMarkerRegex, "")
             ).trim()
-            if (plainText.isNotEmpty() || words.isNotEmpty()) {
+            if (plainText.isNotEmpty() || words.isNotEmpty() || stageEffect != LyricStageEffect.NONE) {
                 val built = LyricLine(
                     timeMs = time,
                     text = if (plainText.isNotEmpty()) plainText else words.joinToString("") { it.text },
                     words = words,
                     isTranslation = isTranslation,
-                    isBackground = isBackground
+                    isBackground = isBackground,
+                    stageEffect = stageEffect
                 )
                 lines.add(built)
                 for (extraTime in extraTimes) {
@@ -406,8 +423,12 @@ object LyricsExtractor {
                 if (current.timeMs < 0L) continue
                 // Preserva endMs definido manualmente (ex.: fim da última palavra no editor).
                 if (current.endMs > current.timeMs) continue
-                val nextTimed = words.drop(i + 1).firstOrNull { it.timeMs > current.timeMs }
-                val end = nextTimed?.timeMs ?: -1L
+                // Próxima palavra com tempo maior (varredura simples, sem criar listas).
+                var end = -1L
+                for (j in i + 1 until words.size) {
+                    val t = words[j].timeMs
+                    if (t > current.timeMs) { end = t; break }
+                }
                 if (end > current.timeMs) {
                     words[i] = current.copy(endMs = end)
                 }
@@ -423,10 +444,16 @@ object LyricsExtractor {
      * mas um novo BG encerra o anterior imediatamente.
      */
     private fun inferLineEnds(lines: List<LyricLine>): List<LyricLine> = lines.mapIndexed { index, line ->
-        val nextLineTime = lines.drop(index + 1).firstOrNull { it.timeMs > line.timeMs }?.timeMs
-        val nextBackgroundTime = if (line.isBackground) {
-            lines.drop(index + 1).firstOrNull { it.isBackground && it.timeMs > line.timeMs }?.timeMs
-        } else null
+        var nextLineTime: Long? = null
+        var nextBackgroundTime: Long? = null
+        for (j in index + 1 until lines.size) {
+            val other = lines[j]
+            if (nextLineTime == null && other.timeMs > line.timeMs) nextLineTime = other.timeMs
+            if (line.isBackground && nextBackgroundTime == null && other.isBackground && other.timeMs > line.timeMs) {
+                nextBackgroundTime = other.timeMs
+            }
+            if (nextLineTime != null && (!line.isBackground || nextBackgroundTime != null)) break
+        }
         if (line.isBackground) {
             val lastTimedWord = line.words.mapNotNull { it.timeMs.takeIf { time -> time >= 0 } }.maxOrNull()
             val fallbackEnd = ((lastTimedWord ?: line.timeMs).coerceAtLeast(0L)) + 1_500L
@@ -438,7 +465,7 @@ object LyricsExtractor {
     }
 
     /** {nt} = "no time": a palavra seguinte NÃO tem tempo (sincronização parcial palavra por palavra). */
-    private val wordMarkerRegex = Regex("\\{(sil|nt|glo|pop|des|ded|eco|zou|zin|sli|typ|fla|vib|rnb|frz|shd|wav)\\}", RegexOption.IGNORE_CASE)
+    private val wordMarkerRegex = Regex("\\{(sil|nt|glo|pop|des|ded|eco|zou|zin|sli|typ|fla|vib|rnb|frz|shd|wav|stt|sqh|ble|bur|alt)\\}", RegexOption.IGNORE_CASE)
 
     /** Converte um trecho e seus marcadores em palavras, sem criar timestamps artificiais. */
     private fun appendWordSegment(words: MutableList<LyricWord>, raw: String, timeMs: Long) {
@@ -450,7 +477,7 @@ object LyricsExtractor {
         fun appendChunk(chunk: String) {
             val trimmed = LyricsFormat.unescapeHtml(chunk).trim()
             val pieces = if (markers.isEmpty()) listOf(trimmed).filter { it.isNotEmpty() }
-            else trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            else trimmed.split(whitespaceRegex).filter { it.isNotEmpty() }
             pieces.forEach { piece ->
                 words.add(
                     LyricWord(
@@ -484,6 +511,11 @@ object LyricsExtractor {
                 "frz" -> if (words.isNotEmpty()) words[words.lastIndex] = words.last().copy(animation = LyricAnimation.FRZ)
                 "shd" -> if (words.isNotEmpty()) words[words.lastIndex] = words.last().copy(animation = LyricAnimation.SHD)
                 "wav" -> if (words.isNotEmpty()) words[words.lastIndex] = words.last().copy(animation = LyricAnimation.WAV)
+                "stt" -> if (words.isNotEmpty()) words[words.lastIndex] = words.last().copy(animation = LyricAnimation.STT)
+                "sqh" -> if (words.isNotEmpty()) words[words.lastIndex] = words.last().copy(animation = LyricAnimation.SQH)
+                "alt" -> if (words.isNotEmpty()) words[words.lastIndex] = words.last().copy(animation = LyricAnimation.ALT)
+                "ble" -> if (words.isNotEmpty()) words[words.lastIndex] = words.last().copy(animation = LyricAnimation.BLE)
+                "bur" -> if (words.isNotEmpty()) words[words.lastIndex] = words.last().copy(animation = LyricAnimation.BUR)
             }
             cursor = match.range.last + 1
         }

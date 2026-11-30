@@ -12,7 +12,9 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.ColorUtils
+import com.tolete.player.LyricFxPainter
 import com.tolete.player.data.LyricAnimation
+import com.tolete.player.data.LyricStageEffect
 import com.tolete.player.data.LyricLine
 import com.tolete.player.data.Track
 import com.tolete.player.ui.BuiltInFonts
@@ -33,7 +35,12 @@ data class LyricsVideoStyle(
     val borderWidth: Float = 0f,
     val translationColor: Int = 0xFFB0BEC5.toInt(),
     /** Fonte usada nas palavras com efeito {des}; null = mesma da letra. */
-    val emphasisFontPath: String? = null
+    val emphasisFontPath: String? = null,
+    /**
+     * Tamanho da fonte da letra (sp) configurado no app. Serve para a borda do vídeo ficar com a
+     * MESMA proporção em relação à letra que no Now Playing (a fonte do vídeo é fixa em 58 unidades).
+     */
+    val fontSizeSp: Float = 22f
 )
 
 /**
@@ -94,6 +101,9 @@ class LyricsFrameRenderer(
     private val dim = (style.secondaryColor and 0x00FFFFFF) or (0x94 shl 24)
 
     private val baseSize = 58f
+
+    /** Unidades de vídeo por dp do Now Playing (a letra é 58 unidades aqui e [LyricsVideoStyle.fontSizeSp] sp lá). */
+    private val borderScale = baseSize / style.fontSizeSp.coerceAtLeast(1f)
     private val TRANSLATION_SIZE_MUL = 0.88f
     private val lineGap = 44f
     private val rowFactor = 1.28f
@@ -112,9 +122,9 @@ class LyricsFrameRenderer(
     private val DED_FADE_MS = 200f
     private val ZOOM_MS = 300f
     private val SLI_MS = 280f
-    private val FLA_MS = 220f
+    private val FLA_MS = 520f
     private val VIB_MS = 450f
-    private val SHD_MS = 500f
+    private val SHD_MS = 2300f
     private val TYP_CHAR_MS = 55f
     private val VIB_DX = 2.6f
     private val VIB_DY = 1.6f
@@ -158,6 +168,16 @@ class LyricsFrameRenderer(
         .sortedBy { it.timeMs }
     private val starts = LongArray(lines.size) { lines[it].timeMs }
 
+    /**
+     * Linhas principais sincronizadas, INCLUINDO as que só têm efeito de linha ({fwk}, {rai}…) e texto
+     * vazio (que ficam de fora de [lines]). Serve para saber qual efeito de linha está ativo em cada instante.
+     */
+    private val stageTimeline: List<LyricLine> = rawLines
+        .filter { it.timeMs >= 0 && !it.isTranslation && !it.isBackground && (it.text.isNotBlank() || it.stageEffect != LyricStageEffect.NONE) }
+        .sortedBy { it.timeMs }
+    private val hasStageFx: Boolean = stageTimeline.any { it.stageEffect != LyricStageEffect.NONE }
+    private val fx = LyricFxPainter()
+
     private val measure = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = lyricTypeface
         isSubpixelText = true
@@ -197,12 +217,38 @@ class LyricsFrameRenderer(
     fun render(tMs: Long): Bitmap {
         if (transparentBackground) frame.eraseColor(0)
         canvas.drawBitmap(staticLayer, 0f, 0f, null)
+        // Efeito de linha inteira ({fwk} {fir} {trl} {spk} {rai} {sno} {pet} {mix}): tela cheia, atrás da letra.
+        if (hasStageFx) drawStageFx(canvas, tMs)
         canvas.save()
         canvas.scale(scale, scale)
         drawLyrics(canvas, tMs)
         drawProgress(canvas, tMs)
         canvas.restore()
         return frame
+    }
+
+    /** Desenha (em pixels, sem a escala de projeto) o efeito da linha principal ativa, com saída suave de 400 ms. */
+    private fun drawStageFx(c: Canvas, tMs: Long) {
+        var current = -1      // última linha principal que já começou
+        var withFx = -1       // última linha principal COM efeito que já começou
+        for (i in stageTimeline.indices) {
+            val l = stageTimeline[i]
+            if (l.timeMs > tMs) break
+            current = i
+            if (l.stageEffect != LyricStageEffect.NONE) withFx = i
+        }
+        if (withFx < 0) return
+        val line = stageTimeline[withFx]
+        val alpha = if (current == withFx) 1f
+        else (1f - (tMs - stageTimeline[current].timeMs) / 400f).coerceIn(0f, 1f)
+        if (alpha <= 0.01f) return
+        // Densidade equivalente a um celular (~390dp na menor dimensão) para os efeitos terem o mesmo tamanho.
+        val density = min(width, height) / 390f
+        fx.drawStage(
+            c, line.stageEffect, width.toFloat(), height.toFloat(),
+            (tMs - line.timeMs).coerceAtLeast(0L),
+            "${line.timeMs}|${line.text}".hashCode(), density, alpha
+        )
     }
 
     fun close() {
@@ -305,7 +351,7 @@ class LyricsFrameRenderer(
             measure.typeface = face
             fillPaint.textSize = lay.size * sizeMul
             strokePaint.textSize = lay.size * sizeMul
-            strokePaint.strokeWidth = style.borderWidth * 2f
+            strokePaint.strokeWidth = style.borderWidth * 2f * borderScale
             val lineAlpha = if (isTr) alpha * 0.95f else alpha
             // Tradução: cor escolhida só enquanto está no timestamp ativo; senão secundária
             val trColor = (style.translationColor and 0x00FFFFFF) or (0xF2 shl 24)
@@ -414,23 +460,39 @@ class LyricsFrameRenderer(
                 val e = 1f - (1f - k) * (1f - k)
                 c.translate(0f, (1f - e) * 18f)
             }
-            // Zoom in/out em torno do centro do segmento
-            val zScale = when (anim) {
+            // Zoom / stretch em torno do centro do segmento
+            val (sx, sy) = when (anim) {
                 LyricAnimation.ZOU -> {
                     val k = (elapsed / ZOOM_MS).coerceIn(0f, 1f)
-                    1.55f - 0.55f * (1f - (1f - k) * (1f - k))
+                    val s = 1.55f - 0.55f * (1f - (1f - k) * (1f - k))
+                    s to s
                 }
                 LyricAnimation.ZIN -> {
                     val k = (elapsed / ZOOM_MS).coerceIn(0f, 1f)
-                    0.55f + 0.45f * (1f - (1f - k) * (1f - k))
+                    val s = 0.55f + 0.45f * (1f - (1f - k) * (1f - k))
+                    s to s
                 }
-                else -> 1f
+                LyricAnimation.STT -> {
+                    val k = (elapsed / 280f).coerceIn(0f, 1f)
+                    val e = 1f - (1f - k) * (1f - k)
+                    (1f + (0.62f - 1f) * e) to (1f + (1.42f - 1f) * e)
+                }
+                LyricAnimation.SQH -> {
+                    val k = (elapsed / 280f).coerceIn(0f, 1f)
+                    val e = 1f - (1f - k) * (1f - k)
+                    (1f + (1.42f - 1f) * e) to (1f + (0.62f - 1f) * e)
+                }
+                LyricAnimation.ALT -> {
+                    val w = kotlin.math.sin(elapsed / 180f) * (elapsed / 160f).coerceIn(0f, 1f)
+                    (1f + 0.42f * w) to (1f - 0.42f * w)
+                }
+                else -> 1f to 1f
             }
-            if (zScale != 1f) {
+            if (sx != 1f || sy != 1f) {
                 val cx = x + segW / 2f
                 val cy = baseline - fontSize * 0.35f
                 c.translate(cx, cy)
-                c.scale(zScale, zScale)
+                c.scale(sx, sy)
                 c.translate(-cx, -cy)
             }
 
@@ -459,13 +521,18 @@ class LyricsFrameRenderer(
             // Tradução: palavras sem efeito ficam na cor cheia (sem preenchimento de karaokê)
             val trNoKaraoke = lay.line.isTranslation && w.animation == LyricAnimation.NONE
 
-            // Eco ghost
+            // Eco: anéis fantasmas que se expandem e somem, um após o outro (igual ao Now Playing).
             if (anim == LyricAnimation.ECO) {
-                val ghostPhase = (elapsed / 180f) % 1f
-                c.save()
-                c.translate(ECO_DX, ECO_DY + ghostPhase * 4f)
-                drawText(c, text, x, baseline, lit, drawAlpha * 0.32f * (1f - ghostPhase * 0.4f))
-                c.restore()
+                for (e in 0 until 4) {
+                    val k = (elapsed - e * 220f) / 900f
+                    if (k < 0f || k > 1f) continue
+                    val fade = 1f - k
+                    val sc = 1f + 0.5f * k
+                    c.save()
+                    c.scale(sc, sc, x + segW / 2f, baseline - fontSize * 0.35f)
+                    drawText(c, text, x, baseline, lit, drawAlpha * 0.55f * fade * fade)
+                    c.restore()
+                }
             }
 
             when {
@@ -479,30 +546,83 @@ class LyricsFrameRenderer(
                     drawText(c, text, x, baseline, col, drawAlpha)
                 }
                 anim == LyricAnimation.FLA && elapsed < FLA_MS -> {
-                    val boost = 1f - (elapsed / FLA_MS)
-                    val col = ColorUtils.blendARGB(lit, android.graphics.Color.WHITE, boost * 0.85f)
+                    // Clarão com halo, pisca duas vezes enquanto some (igual ao Now Playing).
+                    val decay = 1f - elapsed / FLA_MS
+                    val k = (decay * (0.72f + 0.28f * kotlin.math.cos(elapsed / 140f * 2f * Math.PI.toFloat()))).coerceIn(0f, 1f)
+                    val col = ColorUtils.blendARGB(lit, 0xFFFFF1C2.toInt(), (k * 0.9f).coerceIn(0f, 1f))
+                    val glow = ColorUtils.setAlphaComponent(0xFFFFD36B.toInt(), (255 * k).toInt().coerceIn(0, 255))
+                    val glowR = (6f + 22f * k) * (fontSize / 58f)
+                    strokePaint.setShadowLayer(glowR, 0f, 0f, glow)
+                    fillPaint.setShadowLayer(glowR, 0f, 0f, glow)
                     drawText(c, text, x, baseline, col, drawAlpha)
+                    strokePaint.clearShadowLayer()
+                    fillPaint.clearShadowLayer()
+                }
+                anim == LyricAnimation.BLE || anim == LyricAnimation.BUR -> {
+                    // Cor normal do karaokê, tingida: {ble} vermelho-sangue / {bur} brasa piscando.
+                    val base = if (lin >= 1f) lit
+                    else ColorUtils.blendARGB(localDim, lit, lin * lin * (3f - 2f * lin))
+                    val isBleed = anim == LyricAnimation.BLE
+                    val tint = if (isBleed) {
+                        ColorUtils.blendARGB(base, 0xFFD32F2F.toInt(), 0.35f + 0.45f * (elapsed / 900f).coerceIn(0f, 1f))
+                    } else {
+                        val flick = 0.5f + 0.5f * sin(elapsed / 70f)
+                        val hot = if (elapsed > 1600f) 0xFFFFB066.toInt()
+                        else ColorUtils.blendARGB(0xFFFF8A1F.toInt(), 0xFFFFD34D.toInt(), flick)
+                        ColorUtils.blendARGB(base, hot, 0.45f + 0.35f * (elapsed / 400f).coerceIn(0f, 1f))
+                    }
+                    val glowOn = !isBleed && elapsed < 1600f
+                    if (glowOn) {
+                        val glow = ColorUtils.setAlphaComponent(0xFFFF6A00.toInt(), 200)
+                        val glowR = (5f + 7f * (0.5f + 0.5f * sin(elapsed / 90f))) * (fontSize / 58f)
+                        strokePaint.setShadowLayer(glowR, 0f, 0f, glow)
+                        fillPaint.setShadowLayer(glowR, 0f, 0f, glow)
+                    }
+                    drawText(c, text, x, baseline, tint, drawAlpha)
+                    if (glowOn) {
+                        strokePaint.clearShadowLayer()
+                        fillPaint.clearShadowLayer()
+                    }
+                    // Gotas / chamas por cima da palavra (mesmo motor do Now Playing e dos pop-ups).
+                    val core = text.trim()
+                    if (core.isNotEmpty()) {
+                        val lead = text.length - text.trimStart().length
+                        val leadW = if (lead > 0) fillPaint.measureText(text.substring(0, lead)) else 0f
+                        val coreW = fillPaint.measureText(core)
+                        val fm = fillPaint.fontMetrics
+                        val fxD = fontSize / 21f
+                        val seed = w.text.hashCode() + w.timeMs.toInt()
+                        val l0 = x + leadW
+                        if (isBleed) fx.drawBleed(c, l0, baseline + fm.ascent, l0 + coreW, baseline + fm.descent, elapsed, seed, fxD, drawAlpha)
+                        else fx.drawBurn(c, l0, baseline + fm.ascent, l0 + coreW, baseline + fm.descent, elapsed, seed, fxD, drawAlpha)
+                    }
                 }
                 anim == LyricAnimation.FRZ -> {
                     drawText(c, text, x, baseline, lit, drawAlpha)
                 }
                 anim == LyricAnimation.SHD && elapsed < SHD_MS -> {
-                    val k = 1f - (elapsed / SHD_MS).coerceIn(0f, 1f)
-                    // sombra
-                    val shCol = ColorUtils.setAlphaComponent(lit, (90 * k).toInt().coerceIn(0, 255))
-                    drawText(c, text, x + 3f * k, baseline + 4f * k, shCol, drawAlpha * k)
+                    // Sombra longa: surge de supetão, assenta e some (cópias na diagonal), como no Now Playing.
+                    val surge = (elapsed / 120f).coerceIn(0f, 1f)
+                    val settle = (elapsed / 450f).coerceIn(0f, 1f)
+                    val out = if (elapsed > 1900f) ((elapsed - 1900f) / 400f).coerceIn(0f, 1f) else 0f
+                    val k = surge * (1f - out)
+                    val len = (0.26f - 0.12f * settle) * fontSize * k
+                    val steps = (len / 1.5f).toInt().coerceIn(2, 12)
+                    val dark = ColorUtils.blendARGB(lit, android.graphics.Color.BLACK, 0.55f)
+                    for (i in steps downTo 1) {
+                        val dd = len * i / steps
+                        drawText(c, text, x + dd * 0.6f, baseline + dd * 0.8f, dark, drawAlpha * 0.9f * k)
+                    }
                     drawText(c, text, x, baseline, lit, drawAlpha)
                 }
                 trNoKaraoke -> drawText(c, text, x, baseline, lit, drawAlpha)
                 tMs < w.timeMs -> drawText(c, text, x, baseline, localDim, drawAlpha)
                 lin >= 1f || anim == LyricAnimation.FRZ -> drawText(c, text, x, baseline, lit, drawAlpha)
                 else -> {
-                    val p = 1f - (1f - lin) * (1f - lin)
-                    drawText(c, text, x, baseline, localDim, drawAlpha)
-                    c.save()
-                    c.clipRect(x, baseline - fontSize * 1.3f, x + segW * p, baseline + fontSize * 0.5f)
-                    drawText(c, text, x, baseline, lit, drawAlpha)
-                    c.restore()
+                    // Smoothstep + lerp de cor (mesmo estilo da tela Tocando agora) — melhor em sincronizações rápidas.
+                    val p = lin * lin * (3f - 2f * lin)
+                    val col = ColorUtils.blendARGB(localDim, lit, p)
+                    drawText(c, text, x, baseline, col, drawAlpha)
                 }
             }
             c.restore()

@@ -704,10 +704,44 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             minDurationSec = prefs.getInt(KEY_MIN_DURATION_SEC, 0).coerceIn(0, 50),
             firstLetterOrder = prefs.getBoolean(KEY_FIRST_LETTER_ORDER, false),
             artistAutoFetchMode = prefs.getString(KEY_ARTIST_AUTO_FETCH_MODE, "ON")
-                ?.takeIf { it in setOf("ON", "WIFI_ONLY", "OFF") } ?: "ON"
+                ?.takeIf { it in setOf("ON", "WIFI_ONLY", "OFF") } ?: "ON",
+            ignoreArticles = prefs.getBoolean(KEY_IGNORE_ARTICLES, false),
+            ignoredArticles = prefs.getString(KEY_IGNORED_ARTICLES, null)
+                ?: LibrarySettings.DEFAULT_IGNORED_ARTICLES,
+            artistAlbumSortDefault = prefs.getString(KEY_ARTIST_ALBUM_SORT_DEFAULT, null)
+                ?.takeIf { it in setOf("year", "name") } ?: "year",
+            artistTrackSortDefault = prefs.getString(KEY_ARTIST_TRACK_SORT_DEFAULT, null)
+                ?.takeIf { it in setOf("album", "year", "title", "duration") } ?: "title"
         )
-    )
+    ).also { AlphaSort.configureArticles(it.value.ignoreArticles, it.value.ignoredArticles) }
     val librarySettings: StateFlow<LibrarySettings> = _librarySettings.asStateFlow()
+
+    /** Ignorar artigos (O, A, The…) ao organizar músicas, álbuns e artistas. */
+    fun setIgnoreArticles(enabled: Boolean) {
+        AlphaSort.configureArticles(enabled, _librarySettings.value.ignoredArticles)
+        _librarySettings.update { it.copy(ignoreArticles = enabled) }
+        prefs.edit().putBoolean(KEY_IGNORE_ARTICLES, enabled).apply()
+    }
+
+    fun setIgnoredArticles(value: String) {
+        AlphaSort.configureArticles(_librarySettings.value.ignoreArticles, value)
+        _librarySettings.update { it.copy(ignoredArticles = value) }
+        prefs.edit().putString(KEY_IGNORED_ARTICLES, value).apply()
+    }
+
+    /** Ordem inicial dos álbuns na página do artista ("year" ou "name"). */
+    fun setArtistAlbumSortDefault(value: String) {
+        val v = value.takeIf { it in setOf("year", "name") } ?: "year"
+        _librarySettings.update { it.copy(artistAlbumSortDefault = v) }
+        prefs.edit().putString(KEY_ARTIST_ALBUM_SORT_DEFAULT, v).apply()
+    }
+
+    /** Ordem inicial das músicas na página do artista ("album", "year", "title" ou "duration"). */
+    fun setArtistTrackSortDefault(value: String) {
+        val v = value.takeIf { it in setOf("album", "year", "title", "duration") } ?: "title"
+        _librarySettings.update { it.copy(artistTrackSortDefault = v) }
+        prefs.edit().putString(KEY_ARTIST_TRACK_SORT_DEFAULT, v).apply()
+    }
 
     fun setSplitArtists(enabled: Boolean) {
         _librarySettings.update { it.copy(splitArtists = enabled) }
@@ -958,7 +992,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Modo imersivo na tela Now Playing (esconde barras de status e navegação). */
-    private val _immersiveNowPlaying = MutableStateFlow(prefs.getBoolean(KEY_IMMERSIVE_NOW_PLAYING, true))
+    private val _immersiveNowPlaying = MutableStateFlow(prefs.getBoolean(KEY_IMMERSIVE_NOW_PLAYING, false))
     val immersiveNowPlaying: StateFlow<Boolean> = _immersiveNowPlaying.asStateFlow()
 
     fun setImmersiveNowPlaying(enabled: Boolean) {
@@ -3565,6 +3599,14 @@ private val _firstPlayedAt = MutableStateFlow(
         prefs.edit().putFloat(KEY_LYRICS_TRANSLATION_BORDER_W, v).apply()
     }
 
+    /** Cores das letras (Now Playing e vídeo) tiradas da capa da música tocando. */
+    private val _lyricsCoverDynamic = MutableStateFlow(prefs.getBoolean(KEY_LYRICS_COVER_DYNAMIC, false))
+    val lyricsCoverDynamic: StateFlow<Boolean> = _lyricsCoverDynamic.asStateFlow()
+    fun setLyricsCoverDynamic(on: Boolean) {
+        _lyricsCoverDynamic.value = on
+        prefs.edit().putBoolean(KEY_LYRICS_COVER_DYNAMIC, on).apply()
+    }
+
     private val _lyricsTranslationColor = MutableStateFlow(
         prefs.getInt(KEY_LYRICS_TRANSLATION, 0xFFB0BEC5.toInt())
     )
@@ -4068,6 +4110,7 @@ private val _firstPlayedAt = MutableStateFlow(
         obj.put("shareTextColor", _shareTextColor.value)
         obj.put("shareBrandColor", _shareBrandColor.value)
         obj.put("lyricsPrimary", _lyricsPrimaryColor.value)
+        obj.put("lyricsCoverDynamic", _lyricsCoverDynamic.value)
         obj.put("lyricsSecondary", _lyricsSecondaryColor.value)
         obj.put("lyricsBackingFont", _lyricsBackingFontPath.value)
         obj.put("lyricsBackingPrimary", _lyricsBackingColor.value)
@@ -4110,6 +4153,10 @@ private val _firstPlayedAt = MutableStateFlow(
         obj.put("glassQuality", _glassQuality.value.name)
         obj.put("menuVisualStyle", _menuVisualStyle.value.name)
         obj.put("dynamicDefaultColor", _dynamicDefaultColor.value)
+        obj.put("ignoreArticles", _librarySettings.value.ignoreArticles)
+        obj.put("ignoredArticles", _librarySettings.value.ignoredArticles)
+        obj.put("artistAlbumSortDefault", _librarySettings.value.artistAlbumSortDefault)
+        obj.put("artistTrackSortDefault", _librarySettings.value.artistTrackSortDefault)
         obj.put("groupSort", prefs.getString(KEY_GROUP_SORT, null))
         obj.put("groupOrder", prefs.getString(KEY_GROUP_ORDER, null))
         obj.put("trackSort", prefs.getString(KEY_TRACK_SORT, null))
@@ -4298,6 +4345,7 @@ private val _firstPlayedAt = MutableStateFlow(
             if (obj.has("lyricsBackingPrimary")) setLyricsBackingColor(obj.getInt("lyricsBackingPrimary"))
             if (obj.has("lyricsBackingSecondary")) setLyricsBackingSecondaryColor(obj.getInt("lyricsBackingSecondary"))
             if (obj.has("lyricsBorder")) setLyricsBorderColor(obj.getInt("lyricsBorder"))
+            if (obj.has("lyricsCoverDynamic")) setLyricsCoverDynamic(obj.getBoolean("lyricsCoverDynamic"))
             if (obj.has("lyricsBorderWidth")) setLyricsBorderWidth(obj.getDouble("lyricsBorderWidth").toFloat())
             if (obj.has("lyricsBackingBorder")) setLyricsBackingBorderColor(obj.getInt("lyricsBackingBorder"))
             if (obj.has("lyricsBackingBorderWidth")) setLyricsBackingBorderWidth(obj.getDouble("lyricsBackingBorderWidth").toFloat())
@@ -4350,6 +4398,10 @@ private val _firstPlayedAt = MutableStateFlow(
             if (obj.has("genreSeparators")) setGenreSeparators(obj.getString("genreSeparators"))
             if (obj.has("ignoredFolders")) setIgnoredFolders(obj.getString("ignoredFolders"))
             if (obj.has("minDurationSec")) setMinDurationSec(obj.getInt("minDurationSec"))
+            if (obj.has("ignoredArticles")) setIgnoredArticles(obj.getString("ignoredArticles"))
+            if (obj.has("ignoreArticles")) setIgnoreArticles(obj.getBoolean("ignoreArticles"))
+            if (obj.has("artistAlbumSortDefault")) setArtistAlbumSortDefault(obj.getString("artistAlbumSortDefault"))
+            if (obj.has("artistTrackSortDefault")) setArtistTrackSortDefault(obj.getString("artistTrackSortDefault"))
             if (obj.has("groupSort")) prefs.edit().putString(KEY_GROUP_SORT, obj.optString("groupSort")).apply()
             if (obj.has("groupOrder")) prefs.edit().putString(KEY_GROUP_ORDER, obj.optString("groupOrder")).apply()
             if (obj.has("trackSort")) prefs.edit().putString(KEY_TRACK_SORT, obj.optString("trackSort")).apply()
@@ -4556,6 +4608,10 @@ private val _firstPlayedAt = MutableStateFlow(
         const val KEY_IGNORED_FOLDERS = "ignored_folders"
         const val KEY_MIN_DURATION_SEC = "min_duration_sec"
         const val KEY_FIRST_LETTER_ORDER = "first_letter_order"
+        const val KEY_IGNORE_ARTICLES = "ignore_articles"
+        const val KEY_IGNORED_ARTICLES = "ignored_articles"
+        const val KEY_ARTIST_ALBUM_SORT_DEFAULT = "artist_album_sort_default"
+        const val KEY_ARTIST_TRACK_SORT_DEFAULT = "artist_track_sort_default"
         const val KEY_SEARCH_HISTORY = "library_search_history"
         const val KEY_ARTIST_AUTO_FETCH_MODE = "artist_auto_fetch_mode"
         const val KEY_ALL_FILES = "all_files_mode"
@@ -4584,6 +4640,7 @@ private val _firstPlayedAt = MutableStateFlow(
         private const val PLAY_EVENTS_MAX = 8000
         const val KEY_LYRICS_FONT_SIZE = "lyrics_font_size"
         const val KEY_LYRICS_PRIMARY = "lyrics_primary_color"
+        const val KEY_LYRICS_COVER_DYNAMIC = "lyrics_cover_dynamic"
         const val KEY_LYRICS_SECONDARY = "lyrics_secondary_color"
         const val KEY_LYRICS_BORDER = "lyrics_border_color"
         const val KEY_LYRICS_BORDER_W = "lyrics_border_width"

@@ -69,11 +69,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -91,7 +93,7 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-enum class SettingsPage { NONE, MENU, LIBRARY, FOLDERS, ORGANIZE, APPEARANCE, LYRICS_VIEWER, ABOUT, FONT_CREDITS, CHANGELOG, LICENSES, PLAYER, BACKUP, VISUALIZER, ADVANCED, SCROBBLE, LYRICS_CONTRIBUTIONS }
+enum class SettingsPage { NONE, MENU, LIBRARY, FOLDERS, ORGANIZE, APPEARANCE, LYRICS_VIEWER, LYRICS_EDITOR, ABOUT, FONT_CREDITS, CHANGELOG, LICENSES, PLAYER, BACKUP, VISUALIZER, ADVANCED, SCROBBLE, LYRICS_CONTRIBUTIONS }
 
 internal data class SettingsEntry(
     val icon: ImageVector,
@@ -145,6 +147,10 @@ fun SettingsScreen(
     onPickIgnoredFolder: () -> Unit = {},
     onMinDurationSecChange: (Int) -> Unit = {},
     onFirstLetterOrderChange: (Boolean) -> Unit = {},
+    onIgnoreArticlesChange: (Boolean) -> Unit = {},
+    onIgnoredArticlesChange: (String) -> Unit = {},
+    onArtistAlbumSortDefaultChange: (String) -> Unit = {},
+    onArtistTrackSortDefaultChange: (String) -> Unit = {},
     onArtistAutoFetchModeChange: (String) -> Unit = {},
     lastFmUsername: String? = null,
     onLastFmUsernameChange: (String?) -> Unit = {},
@@ -180,6 +186,8 @@ fun SettingsScreen(
     onLyricsFontSizeChange: (Float) -> Unit = {},
     lyricsPrimaryColor: Int = 0xFFFFFFFF.toInt(),
     onLyricsPrimaryColorChange: (Int) -> Unit = {},
+    lyricsCoverDynamic: Boolean = false,
+    onLyricsCoverDynamicChange: (Boolean) -> Unit = {},
     lyricsSecondaryColor: Int = 0x66FFFFFF.toInt(),
     onLyricsSecondaryColorChange: (Int) -> Unit = {},
     lyricsBorderColor: Int = 0xFF000000.toInt(),
@@ -234,7 +242,7 @@ fun SettingsScreen(
     onLiveWaveformEnabledChange: (Boolean) -> Unit = {},
     liveWaveformFps: Int = 30,
     onLiveWaveformFpsChange: (Int) -> Unit = {},
-    immersiveNowPlaying: Boolean = true,
+    immersiveNowPlaying: Boolean = false,
     onImmersiveNowPlayingChange: (Boolean) -> Unit = {},
     audioOutput: MusicViewModel.AudioOutputBackend = MusicViewModel.AudioOutputBackend.DEFAULT,
     onAudioOutputChange: (MusicViewModel.AudioOutputBackend) -> Unit = {},
@@ -280,6 +288,7 @@ fun SettingsScreen(
         SettingsPage.ORGANIZE -> "Organizar biblioteca"
         SettingsPage.APPEARANCE -> "Aparência"
         SettingsPage.LYRICS_VIEWER -> "Visualizador de legendas"
+        SettingsPage.LYRICS_EDITOR -> "Editor de letras"
         SettingsPage.ABOUT -> "Sobre"
         SettingsPage.FONT_CREDITS -> "Créditos das fontes"
         SettingsPage.CHANGELOG -> "Logs de atualização"
@@ -352,6 +361,10 @@ fun SettingsScreen(
                 onPickIgnoredFolder = onPickIgnoredFolder,
                 onMinDurationSecChange = onMinDurationSecChange,
                 onFirstLetterOrderChange = onFirstLetterOrderChange,
+                onIgnoreArticlesChange = onIgnoreArticlesChange,
+                onIgnoredArticlesChange = onIgnoredArticlesChange,
+                onArtistAlbumSortDefaultChange = onArtistAlbumSortDefaultChange,
+                onArtistTrackSortDefaultChange = onArtistTrackSortDefaultChange,
                 onArtistAutoFetchModeChange = onArtistAutoFetchModeChange,
                 onAllFilesModeChange = onAllFilesModeChange,
                 onRequestAllFilesPermission = onRequestAllFilesPermission,
@@ -458,6 +471,7 @@ fun SettingsScreen(
                 waveformTheme = waveformTheme,
                 onWaveformThemeChange = onWaveformThemeChange
             )
+            SettingsPage.LYRICS_EDITOR -> LyricsEditorSettingsPage(appColors = appColors)
             SettingsPage.LYRICS_VIEWER -> LyricsViewerPage(
                 lyricsFontPath = lyricsFontPath,
                 lyricsTranslationFontPath = lyricsTranslationFontPath,
@@ -487,6 +501,8 @@ fun SettingsScreen(
                 onSelectLyricsEmphasisFont = onSelectLyricsEmphasisFont,
                 onFontSizeChange = onLyricsFontSizeChange,
                 onPrimaryColorChange = onLyricsPrimaryColorChange,
+                lyricsCoverDynamic = lyricsCoverDynamic,
+                onLyricsCoverDynamicChange = onLyricsCoverDynamicChange,
                 onSecondaryColorChange = onLyricsSecondaryColorChange,
                 onBorderColorChange = onLyricsBorderColorChange,
                 onBorderWidthChange = onLyricsBorderWidthChange,
@@ -560,6 +576,11 @@ fun SettingsScreen(
                         "Aparência",
                         themeLabel(themeId)
                     ) { onNavigate(SettingsPage.APPEARANCE) },
+                    SettingsEntry(
+                        Icons.Rounded.Description,
+                        "Editor de letras",
+                        "Sincronização, tags e personalização da tela de edição"
+                    ) { onNavigate(SettingsPage.LYRICS_EDITOR) },
                     SettingsEntry(
                         Icons.Rounded.Folder,
                         "Backup",
@@ -815,8 +836,255 @@ private fun AdvancedPage(
                 tint = Color.White.copy(0.4f)
             )
         }
+
         Spacer(Modifier.height(24.dp))
     }
+}
+
+@Composable
+private fun LyricsEditorSettingsPage(appColors: AppColors) {
+    val context = LocalContext.current
+    val prefs = remember(context) {
+        context.getSharedPreferences("tolete", Context.MODE_PRIVATE)
+    }
+    var syncAdvanceMs by remember {
+        mutableStateOf(prefs.getLong("lyrics_editor_sync_advance_ms", 0L).toString())
+    }
+    var simpleShowTimestamps by remember {
+        mutableStateOf(prefs.getBoolean("lyrics_editor_simple_show_timestamps", false))
+    }
+    var simpleShowEffects by remember {
+        mutableStateOf(prefs.getBoolean("lyrics_editor_simple_show_effects", true))
+    }
+    var showWordFxChips by remember {
+        mutableStateOf(prefs.getBoolean("lyrics_editor_show_word_fx_chips", true))
+    }
+    var autoScrollSync by remember {
+        mutableStateOf(prefs.getBoolean("lyrics_editor_auto_scroll_sync", true))
+    }
+    var keepScreenOn by remember {
+        mutableStateOf(prefs.getBoolean("lyrics_editor_keep_screen_on", true))
+    }
+    var previewHoldMs by remember {
+        mutableStateOf(prefs.getLong("lyrics_editor_fx_preview_ms", 5000L).toString())
+    }
+    var dimInactiveWords by remember {
+        mutableStateOf(prefs.getBoolean("lyrics_editor_dim_inactive_words", true))
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 12.dp)
+    ) {
+        Text(
+            "Sincronização",
+            fontSize = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+        Text(
+            "Adiantamento do relógio (ms)",
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color.White,
+            modifier = Modifier.padding(bottom = 4.dp)
+        )
+        Text(
+            "Valor somado à posição do player ao tocar no relógio. Use negativo para atrasar (ex.: -150).",
+            fontSize = 12.sp,
+            color = Color.White.copy(0.55f),
+            modifier = Modifier.padding(bottom = 10.dp)
+        )
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            BasicTextField(
+                value = syncAdvanceMs,
+                onValueChange = { v ->
+                    if (v.isEmpty() || v == "-" || v.toLongOrNull() != null) {
+                        syncAdvanceMs = v
+                        v.toLongOrNull()?.let {
+                            prefs.edit().putLong("lyrics_editor_sync_advance_ms", it).apply()
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .width(100.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.White.copy(0.10f))
+                    .border(1.dp, Color.White.copy(0.22f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 15.sp),
+                singleLine = true,
+                cursorBrush = SolidColor(Color.White)
+            )
+            Text("ms", color = Color.White.copy(0.5f), fontSize = 13.sp)
+        }
+
+        Spacer(Modifier.height(22.dp))
+        Text(
+            "Aba Simples (tags)",
+            fontSize = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
+            modifier = Modifier.padding(bottom = 10.dp)
+        )
+        EditorToggleRow(
+            title = "Timestamps na aba Simples",
+            subtitle = "Mostra [mm:ss.xx] e <mm:ss.xx> no texto.",
+            checked = simpleShowTimestamps,
+            onChange = {
+                simpleShowTimestamps = it
+                prefs.edit().putBoolean("lyrics_editor_simple_show_timestamps", it).apply()
+            }
+        )
+        EditorToggleRow(
+            title = "Códigos de efeito na aba Simples",
+            subtitle = "Inclui {des}, {ble}, {bur}, {fwk} etc. no texto.",
+            checked = simpleShowEffects,
+            onChange = {
+                simpleShowEffects = it
+                prefs.edit().putBoolean("lyrics_editor_simple_show_effects", it).apply()
+            }
+        )
+
+        Spacer(Modifier.height(14.dp))
+        Text(
+            "Tela de edição",
+            fontSize = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
+            modifier = Modifier.padding(bottom = 10.dp)
+        )
+        EditorToggleRow(
+            title = "Chips de efeito nas palavras",
+            subtitle = "Mostra o botão FX em cada palavra no modo Palavras.",
+            checked = showWordFxChips,
+            onChange = {
+                showWordFxChips = it
+                prefs.edit().putBoolean("lyrics_editor_show_word_fx_chips", it).apply()
+            }
+        )
+        EditorToggleRow(
+            title = "Rolar ao sincronizar",
+            subtitle = "Ao marcar tempo, a lista sobe se o item estiver perto do fim da tela.",
+            checked = autoScrollSync,
+            onChange = {
+                autoScrollSync = it
+                prefs.edit().putBoolean("lyrics_editor_auto_scroll_sync", it).apply()
+            }
+        )
+        EditorToggleRow(
+            title = "Manter tela ligada",
+            subtitle = "Evita que a tela apague enquanto o editor está aberto.",
+            checked = keepScreenOn,
+            onChange = {
+                keepScreenOn = it
+                prefs.edit().putBoolean("lyrics_editor_keep_screen_on", it).apply()
+            }
+        )
+        EditorToggleRow(
+            title = "Escurecer palavras inativas",
+            subtitle = "No modo Palavras, palavras ainda sem tempo ficam mais discretas.",
+            checked = dimInactiveWords,
+            onChange = {
+                dimInactiveWords = it
+                prefs.edit().putBoolean("lyrics_editor_dim_inactive_words", it).apply()
+            }
+        )
+
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Duração do preview de efeito (ms)",
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color.White,
+            modifier = Modifier.padding(bottom = 4.dp)
+        )
+        Text(
+            "Tempo do preview em tela cheia ao segurar um efeito (padrão 5000).",
+            fontSize = 12.sp,
+            color = Color.White.copy(0.55f),
+            modifier = Modifier.padding(bottom = 10.dp)
+        )
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            BasicTextField(
+                value = previewHoldMs,
+                onValueChange = { v ->
+                    if (v.isEmpty() || v.toLongOrNull() != null) {
+                        previewHoldMs = v
+                        v.toLongOrNull()?.coerceIn(1000L, 15_000L)?.let {
+                            prefs.edit().putLong("lyrics_editor_fx_preview_ms", it).apply()
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .width(100.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.White.copy(0.10f))
+                    .border(1.dp, Color.White.copy(0.22f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 15.sp),
+                singleLine = true,
+                cursorBrush = SolidColor(Color.White)
+            )
+            Text("ms", color = Color.White.copy(0.5f), fontSize = 13.sp)
+        }
+
+        Spacer(Modifier.height(22.dp))
+        Text(
+            "Marcadores úteis",
+            fontSize = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+        Text(
+            "Palavra: {ble} sangrar · {bur} queimar · {alt} alternar esticar · {glo} {pop} {des}…\n" +
+                "Linha (tela cheia): {fwk} fogos · {fir} fogo · {trl} rastros · {spk} faíscas · {rai} chuva · {sno} neve · {pet} pétalas · {mix} aleatório\n" +
+                "Tipo: {tr} tradução · {bg} backing",
+            fontSize = 12.sp,
+            color = Color.White.copy(0.6f),
+            modifier = Modifier.padding(bottom = 24.dp)
+        )
+        // appColors reserved for future accent-tinted rows
+        @Suppress("UNUSED_VARIABLE")
+        val _accent = appColors.accent
+    }
+}
+
+@Composable
+private fun EditorToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(0.05f))
+            .clickable { onChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color.White)
+            Text(subtitle, fontSize = 12.sp, color = Color.White.copy(0.55f))
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+    Spacer(Modifier.height(8.dp))
 }
 
 @Composable

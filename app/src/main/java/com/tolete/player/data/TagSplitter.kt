@@ -26,8 +26,23 @@ data class LibrarySettings(
      */
     val firstLetterOrder: Boolean = false,
     /** ON, WIFI_ONLY ou OFF; Ligado preserva o comportamento atual. */
-    val artistAutoFetchMode: String = "ON"
-)
+    val artistAutoFetchMode: String = "ON",
+    /**
+     * Ignorar artigos no começo ao ORGANIZAR músicas, álbuns e artistas ("The Beatles" fica na
+     * letra B). Só afeta a ordenação e o índice lateral; os nomes exibidos não mudam.
+     */
+    val ignoreArticles: Boolean = false,
+    /** Artigos ignorados, separados por vírgula (sem diferenciar maiúsculas/minúsculas). */
+    val ignoredArticles: String = DEFAULT_IGNORED_ARTICLES,
+    /** Ordem inicial dos álbuns na página do artista: "year" ou "name". */
+    val artistAlbumSortDefault: String = "year",
+    /** Ordem inicial das músicas na página do artista: "album", "year", "title" ou "duration". */
+    val artistTrackSortDefault: String = "title"
+) {
+    companion object {
+        const val DEFAULT_IGNORED_ARTICLES = "O, A, OS, AS, The"
+    }
+}
 
 /**
  * Divide um valor de tag (por exemplo, "Artista A; Artista B") em vários nomes.

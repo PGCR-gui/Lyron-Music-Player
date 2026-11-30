@@ -106,7 +106,42 @@ enum class LyricAnimation {
     /** Sombra longa de impacto. */
     SHD,
     /** Onda senoidal vertical. */
-    WAV
+    WAV,
+    /** Aperta na horizontal e estica na vertical. */
+    STT,
+    /** Aperta na vertical e estica na horizontal. */
+    SQH,
+    /** Sangrar: gotas vermelhas escorrendo da palavra. */
+    BLE,
+    /** Queimar: chamas e brasa na palavra. */
+    BUR,
+    /** Alterna continuamente entre esticar vertical ({stt}) e horizontal ({sqh}). */
+    ALT
+}
+
+/**
+ * Efeito de linha (tela cheia) para o modo letras expressivas.
+ * Substitui o texto da linha por partículas/animações espalhadas pela tela.
+ * Marcadores LRC: {fwk} {fir} {trl} {spk} {mix} {rai} {sno} {pet}
+ */
+enum class LyricStageEffect {
+    NONE,
+    /** Fogos de artifício. */
+    FIREWORKS,
+    /** Chamas / fogo. */
+    FIRE,
+    /** Rastros de luz. */
+    TRAILS,
+    /** Faíscas / estrelas. */
+    SPARKS,
+    /** Alterna aleatoriamente entre todos. */
+    MIX,
+    /** Chuva. */
+    RAIN,
+    /** Neve. */
+    SNOW,
+    /** Pétalas ao vento. */
+    PETALS
 }
 
 data class LyricWord(
@@ -130,7 +165,12 @@ data class LyricLine(
     /** True para backing vocals / harmonia / coro. */
     val isBackground: Boolean = false,
     /** True para linha de tradução (marcador {tr}). */
-    val isTranslation: Boolean = false
+    val isTranslation: Boolean = false,
+    /**
+     * Efeito de linha em tela cheia (modo letras expressivas).
+     * Quando diferente de NONE, o texto da linha é omitido e o efeito ocupa a tela.
+     */
+    val stageEffect: LyricStageEffect = LyricStageEffect.NONE
 ) {
     val hasSyllableSync: Boolean get() = words.isNotEmpty()
 }

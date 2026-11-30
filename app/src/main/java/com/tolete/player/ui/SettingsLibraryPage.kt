@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -60,6 +61,10 @@ internal fun LibraryPage(
     onPickIgnoredFolder: () -> Unit = {},
     onMinDurationSecChange: (Int) -> Unit = {},
     onFirstLetterOrderChange: (Boolean) -> Unit = {},
+    onIgnoreArticlesChange: (Boolean) -> Unit = {},
+    onIgnoredArticlesChange: (String) -> Unit = {},
+    onArtistAlbumSortDefaultChange: (String) -> Unit = {},
+    onArtistTrackSortDefaultChange: (String) -> Unit = {},
     onArtistAutoFetchModeChange: (String) -> Unit = {},
     lastFmUsername: String? = null,
     onLastFmUsernameChange: (String?) -> Unit = {},
@@ -142,6 +147,93 @@ internal fun LibraryPage(
                     checked = settings.firstLetterOrder,
                     onCheckedChange = onFirstLetterOrderChange
                 )
+            }
+        }
+
+
+        // Ignorar artigos na organização
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Ignorar artigos na organização", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        "Ao organizar músicas, álbuns e artistas, ignora o artigo no começo: \"The Beatles\" fica na letra B. Os nomes exibidos não mudam.",
+                        fontSize = 13.sp,
+                        color = Color.White.copy(0.55f)
+                    )
+                }
+                Switch(
+                    checked = settings.ignoreArticles,
+                    onCheckedChange = onIgnoreArticlesChange
+                )
+            }
+            if (settings.ignoreArticles) {
+                var articlesText by remember(settings.ignoredArticles) { mutableStateOf(settings.ignoredArticles) }
+                OutlinedTextField(
+                    value = articlesText,
+                    onValueChange = {
+                        articlesText = it
+                        onIgnoredArticlesChange(it)
+                    },
+                    label = { Text("Artigos ignorados (separe por vírgula)") },
+                    placeholder = { Text(LibrarySettings.DEFAULT_IGNORED_ARTICLES) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White.copy(0.9f),
+                        focusedBorderColor = Color(0xFFBB86FC),
+                        unfocusedBorderColor = Color.White.copy(0.35f),
+                        cursorColor = Color(0xFFBB86FC),
+                        focusedLabelColor = Color(0xFFBB86FC),
+                        unfocusedLabelColor = Color.White.copy(0.55f),
+                        focusedContainerColor = Color.White.copy(0.06f),
+                        unfocusedContainerColor = Color.White.copy(0.04f)
+                    )
+                )
+                TextButton(
+                    onClick = {
+                        articlesText = LibrarySettings.DEFAULT_IGNORED_ARTICLES
+                        onIgnoredArticlesChange(LibrarySettings.DEFAULT_IGNORED_ARTICLES)
+                    }
+                ) { Text("Restaurar padrão (${LibrarySettings.DEFAULT_IGNORED_ARTICLES})", fontSize = 12.sp) }
+            }
+        }
+
+        // Ordem inicial na página do artista
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
+            Text("Página do artista: ordem inicial", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(
+                "Como álbuns e músicas aparecem ao abrir um artista. Você ainda pode mudar na própria página.",
+                fontSize = 13.sp,
+                color = Color.White.copy(0.55f),
+                modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)
+            )
+            Text("Organização dos álbuns", fontSize = 13.sp, color = Color.White.copy(0.7f))
+            Row(
+                Modifier.padding(top = 6.dp, bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("year" to "Ano", "name" to "Nome (A–Z)").forEach { (value, label) ->
+                    FilterChip(
+                        selected = settings.artistAlbumSortDefault == value,
+                        onClick = { onArtistAlbumSortDefaultChange(value) },
+                        label = { Text(label, fontSize = 12.sp) }
+                    )
+                }
+            }
+            Text("Organização das músicas", fontSize = 13.sp, color = Color.White.copy(0.7f))
+            Row(
+                Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("title" to "Nome", "album" to "Álbum", "year" to "Ano", "duration" to "Duração").forEach { (value, label) ->
+                    FilterChip(
+                        selected = settings.artistTrackSortDefault == value,
+                        onClick = { onArtistTrackSortDefaultChange(value) },
+                        label = { Text(label, fontSize = 12.sp) }
+                    )
+                }
             }
         }
 

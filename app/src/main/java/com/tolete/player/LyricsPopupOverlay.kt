@@ -3,6 +3,8 @@ package com.tolete.player
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Canvas
+import androidx.palette.graphics.Palette
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
@@ -24,6 +26,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import com.tolete.player.data.LyricAnimation
 import com.tolete.player.data.LyricLine
+import com.tolete.player.data.LyricStageEffect
 import com.tolete.player.data.LyricWord
 import java.io.File
 import java.util.Random
@@ -48,6 +51,8 @@ internal object LyricsPopupOverlay {
     const val KEY_HIDE_ON_NP = "lyrics_popup_hide_on_now_playing"
     /** Letras Expressivas: palavras soltas em posições aleatórias (só para letras palavra por palavra). */
     const val KEY_EXPRESSIVE = "lyrics_popup_expressive"
+    /** Mostrar tradução ({tr}) nas Letras Expressivas. */
+    const val KEY_EXPRESSIVE_SHOW_TR = "lyrics_popup_expressive_show_tr"
     /** Fonte de destaque ({des}), configurada em Aparência. */
     const val KEY_EMPHASIS_FONT = "lyrics_emphasis_font_path"
 
@@ -67,7 +72,9 @@ internal object LyricsPopupOverlay {
     private const val DES_GROW_MS = 160f
 
     enum class PopupTheme(val id: String, val label: String) {
-        DYNAMIC("dynamic", "Tema dinâmico"),
+        DYNAMIC("dynamic", "Padrão"),
+        /** Fundo, letra e borda tirados da capa da música que está tocando. */
+        COVER("cover", "Dinâmico"),
         SUNSET("sunset", "Pôr do sol"),
         OCEAN("ocean", "Oceano"),
         NEON("neon", "Neon"),
@@ -82,6 +89,8 @@ internal object LyricsPopupOverlay {
     private var layoutParams: WindowManager.LayoutParams? = null
     private var expressiveRoot: ExpressiveView? = null
     private var expressiveWm: WindowManager? = null
+    private var stageFxRoot: StageFxView? = null
+    private var stageFxWm: WindowManager? = null
     private var dragStartX = 0
     private var dragStartY = 0
     private var touchStartRawX = 0f
@@ -270,20 +279,94 @@ internal object LyricsPopupOverlay {
             PopupTheme.FOREST.id -> 0xFF0F2418.toInt() to 0xFF163528.toInt()
             PopupTheme.MONO.id -> 0xFF1A1A1A.toInt() to 0xFF2A2A2A.toInt()
             PopupTheme.AURORA.id -> 0xFF0E1B2A.toInt() to 0xFF1A3A3A.toInt()
-            else -> {
-                // Dinâmico: usa cor primária das letras + base escura
-                val primary = prefs.getInt("lyrics_primary_color", 0xFFFFFFFF.toInt())
-                val r = (Color.red(primary) * 0.25f).toInt().coerceIn(10, 80)
-                val g = (Color.green(primary) * 0.25f).toInt().coerceIn(10, 80)
-                val b = (Color.blue(primary) * 0.30f).toInt().coerceIn(15, 90)
-                Color.rgb(r, g, b) to Color.rgb(
-                    (r * 1.3f).toInt().coerceAtMost(100),
-                    (g * 1.2f).toInt().coerceAtMost(100),
-                    (b * 1.4f).toInt().coerceAtMost(120)
-                )
-            }
+            PopupTheme.COVER.id -> coverColors?.let { it.bgA to it.bgB } ?: defaultThemeColors(prefs)
+            else -> defaultThemeColors(prefs)
         }
     }
+
+    /** Tema "Padrão": usa a cor primária das letras (configurada em Aparência) + base escura. */
+    private fun defaultThemeColors(prefs: SharedPreferences): Pair<Int, Int> {
+        val primary = prefs.getInt("lyrics_primary_color", 0xFFFFFFFF.toInt())
+        val r = (Color.red(primary) * 0.25f).toInt().coerceIn(10, 80)
+        val g = (Color.green(primary) * 0.25f).toInt().coerceIn(10, 80)
+        val b = (Color.blue(primary) * 0.30f).toInt().coerceIn(15, 90)
+        return Color.rgb(r, g, b) to Color.rgb(
+            (r * 1.3f).toInt().coerceAtMost(100),
+            (g * 1.2f).toInt().coerceAtMost(100),
+            (b * 1.4f).toInt().coerceAtMost(120)
+        )
+    }
+
+    // ---- Tema "Dinâmico (capa)" ----------------------------------------------------------------
+
+    /** Cores derivadas da capa: fundo (2 tons escuros), letra, tradução e borda. */
+    class CoverColors(
+        val bgA: Int, val bgB: Int,
+        val primary: Int, val secondary: Int, val translation: Int,
+        val border: Int
+    )
+
+    @Volatile private var coverColors: CoverColors? = null
+    @Volatile private var coverKey: String? = null
+
+    /** Cores da capa atual (null se ainda não calculadas / sem capa). */
+    fun currentCoverColors(): CoverColors? = coverColors
+
+    /** Borda do tema da capa (cor, largura em dp) ou null se o tema ativo não é o da capa. */
+    fun coverBorder(prefs: SharedPreferences): Pair<Int, Float>? {
+        val theme = prefs.getString(KEY_THEME, PopupTheme.DYNAMIC.id)
+        if (theme != PopupTheme.COVER.id) return null
+        val c = coverColors ?: return null
+        // Mantém a largura escolhida pelo usuário; se for 0, usa 1,5dp para a borda da capa aparecer.
+        val w = prefs.getFloat("lyrics_border_width", 0f).let { if (it > 0f) it else 1.5f }
+        return c.border to w
+    }
+
+    /** Recalcula as cores quando a capa muda (chamar fora da thread principal). */
+    fun updateCoverColors(artPath: String?) {
+        val key = artPath?.takeIf { it.isNotBlank() }?.let { "$it@${File(it).lastModified()}" }
+        if (key == coverKey) return
+        coverKey = key
+        coverColors = if (key == null) null else computeCoverColors(artPath!!)
+    }
+
+    /** Cores da capa [path] sem mexer no cache do popup (usado pelo Now Playing e pelo vídeo). */
+    fun coverColorsFor(path: String): CoverColors? = computeCoverColors(path)
+
+    private fun tune(argb: Int, sMin: Float = 0f, sMax: Float = 1f, vMin: Float = 0f, vMax: Float = 1f): Int {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(argb, hsv)
+        hsv[1] = hsv[1].coerceIn(sMin, sMax)
+        hsv[2] = hsv[2].coerceIn(vMin, vMax)
+        return Color.HSVToColor(hsv)
+    }
+
+    private fun computeCoverColors(path: String): CoverColors? = try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= 128 && bounds.outHeight / (sample * 2) >= 128) sample *= 2
+        val bmp = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+        if (bmp == null) null else {
+            val pal = Palette.from(bmp).maximumColorCount(24).generate()
+            bmp.recycle()
+            val dominant = pal.getDominantColor(0xFF444455.toInt())
+            val muted = pal.getMutedColor(dominant)
+            val vibrant = pal.getVibrantColor(pal.getLightVibrantColor(muted))
+            val lightVibrant = pal.getLightVibrantColor(vibrant)
+            val darkMuted = pal.getDarkMutedColor(dominant)
+            val darkVibrant = pal.getDarkVibrantColor(darkMuted)
+            val primary = tune(lightVibrant, sMax = 0.30f, vMin = 0.96f)
+            CoverColors(
+                bgA = tune(darkMuted, sMax = 0.85f, vMin = 0.10f, vMax = 0.26f),
+                bgB = tune(darkVibrant, sMax = 0.90f, vMin = 0.14f, vMax = 0.38f),
+                primary = primary,
+                secondary = (primary and 0xFFFFFF) or 0x55000000,
+                translation = tune(vibrant, sMin = 0.35f, vMin = 0.88f),
+                border = tune(darkMuted, sMax = 0.60f, vMax = 0.14f)
+            )
+        }
+    } catch (_: Throwable) { null }
 
     fun themeTextColors(themeId: String, prefs: SharedPreferences): Triple<Int, Int, Int> {
         // primary (linha ativa / karaoke), secondary (linhas inativas), translation
@@ -296,14 +379,18 @@ internal object LyricsPopupOverlay {
             PopupTheme.FOREST.id -> Triple(0xFFE8F5E9.toInt(), 0x554CAF50.toInt(), 0xFFA5D6A7.toInt())
             PopupTheme.MONO.id -> Triple(0xFFFFFFFF.toInt(), 0x44FFFFFF, 0xFFBDBDBD.toInt())
             PopupTheme.AURORA.id -> Triple(0xFFCCFF90.toInt(), 0x4480D8FF.toInt(), 0xFFEA80FC.toInt())
-            else -> {
-                val primary = prefs.getInt("lyrics_primary_color", 0xFFFFFFFF.toInt())
-                // Secondary bem mais apagado que o default antigo (0x66) para contraste
-                val secondary = prefs.getInt("lyrics_secondary_color", 0x44FFFFFF)
-                val translation = prefs.getInt("lyrics_translation_color", 0xFFB0BEC5.toInt())
-                Triple(primary, secondary, translation)
-            }
+            PopupTheme.COVER.id -> coverColors?.let { Triple(it.primary, it.secondary, it.translation) }
+                ?: defaultTextColors(prefs)
+            else -> defaultTextColors(prefs)
         }
+    }
+
+    private fun defaultTextColors(prefs: SharedPreferences): Triple<Int, Int, Int> {
+        val primary = prefs.getInt("lyrics_primary_color", 0xFFFFFFFF.toInt())
+        // Secondary bem mais apagado que o default antigo (0x66) para contraste
+        val secondary = prefs.getInt("lyrics_secondary_color", 0x44FFFFFF)
+        val translation = prefs.getInt("lyrics_translation_color", 0xFFB0BEC5.toInt())
+        return Triple(primary, secondary, translation)
     }
 
     data class PopupFrame(
@@ -363,8 +450,9 @@ internal object LyricsPopupOverlay {
     // ---------------------------------------------------------------------------------------------
 
     /**
-     * Dados de um quadro das Letras Expressivas. Não há linha de tradução aqui de propósito: as
-     * Letras Expressivas nunca exibem traduções ({tr}).
+     * Dados de um quadro das Letras Expressivas.
+     * [extraMains]: outras linhas comuns ativas no mesmo instante (além de [main]).
+     * [translation]: opcional; controlado por [KEY_EXPRESSIVE_SHOW_TR].
      */
     data class ExpressiveFrame(
         /** Identifica a faixa (muda de música = limpa a tela e sorteia tudo de novo). */
@@ -382,7 +470,14 @@ internal object LyricsPopupOverlay {
         val borderColor: Int = 0xFF000000.toInt(),
         val borderWidthDp: Float = 0f,
         val backingBorderColor: Int = borderColor,
-        val backingBorderWidthDp: Float = borderWidthDp
+        val backingBorderWidthDp: Float = borderWidthDp,
+        val translation: LyricLine? = null,
+        val translationColor: Int = 0xFFB0BEC5.toInt(),
+        val translationTypeface: Typeface? = null,
+        val translationBorderColor: Int = borderColor,
+        val translationBorderWidthDp: Float = borderWidthDp,
+        /** Linhas comuns adicionais ativas junto com [main] (mesmo tempo / sobreposição). */
+        val extraMains: List<LyricLine> = emptyList()
     )
 
     /**
@@ -439,8 +534,71 @@ internal object LyricsPopupOverlay {
         hideExpressive()
     }
 
+    /**
+     * Efeito de linha inteira em TELA CHEIA para o popup simples (a caixa do popup é pequena demais).
+     * Janela transparente e sem toque, posta ABAIXO da caixa do popup. [offsetMs] = quanto da linha já passou.
+     */
+    fun updateStageFx(context: Context, effect: LyricStageEffect, key: String, offsetMs: Long) {
+        val existing = stageFxRoot
+        if (existing != null) {
+            existing.setEffect(effect, key, offsetMs)
+            return
+        }
+        val appContext = context.applicationContext
+        val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        val view = StageFxView(appContext)
+        view.setEffect(effect, key, offsetMs)
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        else
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        try {
+            wm.addView(view, params)
+            stageFxRoot = view
+            stageFxWm = wm
+            // A caixa do popup já estava na tela: recoloca por cima do efeito.
+            val box = rootView
+            val boxParams = layoutParams
+            if (box != null && boxParams != null) {
+                try {
+                    windowManager?.removeView(box)
+                    windowManager?.addView(box, boxParams)
+                } catch (_: Throwable) { }
+            }
+        } catch (_: Throwable) {
+            stageFxRoot = null
+            stageFxWm = null
+        }
+    }
+
+    fun hideStageFx() {
+        val view = stageFxRoot ?: return
+        try { stageFxWm?.removeView(view) } catch (_: Throwable) { }
+        view.stop()
+        stageFxRoot = null
+        stageFxWm = null
+    }
+
     /** Esconde só o popup simples (caixa com a linha atual). */
     fun hideSimple() {
+        hideStageFx()
         val view = rootView ?: return
         try { windowManager?.removeView(view) } catch (_: Throwable) { }
         drawView?.stop()
@@ -536,10 +694,46 @@ internal object LyricsPopupOverlay {
         var fadeStartUptime = -1L
         /** Opacidade da pilha no instante em que ela saiu de cena (a saída parte dela, não de 100%). */
         var fadeFromAlpha = 1f
+        /** Efeito de linha inteira ({fwk} {fir} {trl} {spk} {mix}), desenhado atrás das palavras. */
+        var stageEffect: LyricStageEffect = LyricStageEffect.NONE
+        var lineStartMs: Long = 0L
+        var fxSeed: Int = 0
     }
 
     private class XGroup(var text: String, var startMs: Long, var endMs: Long, var anim: LyricAnimation) {
         val syl = ArrayList<XSyl>()
+    }
+
+    /** Janela de tela cheia que só desenha o efeito de linha inteira (usada pelo popup simples). */
+    private class StageFxView(context: Context) : View(context) {
+        private val fx = LyricFxPainter()
+        private val density = resources.displayMetrics.density
+        private var effect = LyricStageEffect.NONE
+        private var key = ""
+        private var seed = 0
+        private var startUptime = 0L
+        private var running = true
+        private var fadeOutFrom = -1L
+
+        fun setEffect(e: LyricStageEffect, k: String, offsetMs: Long) {
+            if (k != key || e != effect) {
+                key = k
+                effect = e
+                seed = k.hashCode()
+                startUptime = SystemClock.uptimeMillis() - offsetMs
+            }
+            if (running) postInvalidateOnAnimation()
+        }
+
+        fun stop() { running = false }
+
+        override fun onDraw(canvas: Canvas) {
+            if (effect != LyricStageEffect.NONE) {
+                val t = (SystemClock.uptimeMillis() - startUptime).coerceAtLeast(0L)
+                fx.drawStage(canvas, effect, width.toFloat(), height.toFloat(), t, seed, density, 1f)
+            }
+            if (running) postInvalidateOnAnimation()
+        }
     }
 
     /**
@@ -552,11 +746,16 @@ internal object LyricsPopupOverlay {
         private var frameUptime = 0L
         private val density = resources.displayMetrics.density
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.LEFT }
+        private val fx = LyricFxPainter()
         private var running = false
         private var lastTrackKey: String? = null
         private var mainStage: XStage? = null
         private var backingStage: XStage? = null
+        private val extraMainStages = ArrayList<XStage>()
         private val leaving = ArrayList<XStage>()
+        private var translationText: String? = null
+        private var translationAnchorY = 0f
+        private var translationSizePx = 0f
 
         private val tick = object : Runnable {
             override fun run() {
@@ -621,7 +820,7 @@ internal object LyricsPopupOverlay {
 
         /** Cria/troca as pilhas quando a linha atual muda (feito no onDraw, quando o tamanho da tela já é conhecido). */
         private fun syncStages(f: ExpressiveFrame) {
-            val m = f.main?.takeIf { it.text.isNotBlank() }
+            val m = f.main?.takeIf { it.text.isNotBlank() || it.stageEffect != LyricStageEffect.NONE }
             val mKey = m?.let { keyOf(it) }
             if (mainStage?.key != mKey) {
                 retire(mainStage)
@@ -633,7 +832,82 @@ internal object LyricsPopupOverlay {
                 retire(backingStage)
                 backingStage = b?.let { buildStage(f, it, true, mainStage?.rects ?: emptyList()) }
             }
+            // Linhas comuns extras (mesmo tempo / conflito)
+            val desiredExtra = f.extraMains.filter { it.text.isNotBlank() || it.stageEffect != LyricStageEffect.NONE }
+            val desiredKeys = desiredExtra.map { keyOf(it) }.toSet()
+            val iter = extraMainStages.iterator()
+            while (iter.hasNext()) {
+                val st = iter.next()
+                if (st.key !in desiredKeys) {
+                    retire(st)
+                    iter.remove()
+                }
+            }
+            val existingKeys = extraMainStages.map { it.key }.toSet()
+            var avoid = (mainStage?.rects ?: emptyList()) + (backingStage?.rects ?: emptyList()) +
+                extraMainStages.flatMap { it.rects }
+            for (line in desiredExtra) {
+                val k = keyOf(line)
+                if (k in existingKeys) continue
+                val st = buildStage(f, line, false, avoid)
+                extraMainStages.add(st)
+                avoid = avoid + st.rects
+            }
+            // Tradução: escolhe a posição (acima / abaixo / topo / base) que NÃO cobre nenhuma palavra.
+            val tr = f.translation?.takeIf { it.text.isNotBlank() }
+            translationText = tr?.text
+            if (tr != null) {
+                var sz = translationBasePx(f)
+                paint.textSize = sz
+                paint.typeface = f.translationTypeface ?: f.mainTypeface ?: Typeface.DEFAULT
+                var tw = paint.measureText(tr.text)
+                val maxW = width - 28f * density
+                if (tw > maxW && tw > 0f) { sz *= maxW / tw; tw = maxW }
+                translationSizePx = sz
+                val all = (mainStage?.rects.orEmpty()) + (backingStage?.rects.orEmpty()) +
+                    extraMainStages.flatMap { it.rects }
+                val x0 = width / 2f - tw / 2f
+                val x1 = width / 2f + tw / 2f
+                val minY = statusBarHeight() + sz
+                val maxY = height - 24f * density
+                if (all.isEmpty()) {
+                    translationAnchorY = height * 0.5f
+                } else {
+                    val topEdge = all.minOf { it.top }
+                    val bottomEdge = all.maxOf { it.bottom }
+                    val midY = (topEdge + bottomEdge) * 0.5f
+                    val above = topEdge - sz * 0.35f
+                    val below = bottomEdge + sz * 1.15f
+                    val cands = if (midY > height * 0.45f) {
+                        listOf(above, below, minY, maxY)
+                    } else {
+                        listOf(below, above, maxY, minY)
+                    }
+                    var bestY = cands.first().coerceIn(minY, maxY)
+                    var bestScore = Float.MAX_VALUE
+                    val box = RectF()
+                    for (c in cands) {
+                        val y = c.coerceIn(minY, maxY)
+                        box.set(x0, y - sz, x1, y + sz * 0.3f)
+                        var sc = 0f
+                        for (r in all) sc += overlapArea(box, r)
+                        // pequena penalidade se foi preciso empurrar para dentro da tela
+                        if (y != c) sc += 1f
+                        if (sc < bestScore) { bestScore = sc; bestY = y }
+                        if (sc <= 0f) break
+                    }
+                    translationAnchorY = bestY
+                }
+            } else {
+                translationAnchorY = height * 0.5f
+            }
         }
+
+        private fun translationBasePx(f: ExpressiveFrame): Float = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP,
+            (f.fontSizeSp - 4f).coerceAtLeast(11f),
+            resources.displayMetrics
+        )
 
         /** Junta sílabas ({sil}) na palavra anterior e resolve os tempos de cada palavra. */
         private fun groupWords(line: LyricLine): List<XGroup> {
@@ -705,7 +979,23 @@ internal object LyricsPopupOverlay {
             return if (w > 0f && h > 0f) w * h else 0f
         }
 
+        /** Monta a pilha de palavras e anexa o efeito de linha inteira (que aparece mesmo sem texto). */
         private fun buildStage(f: ExpressiveFrame, line: LyricLine, isBacking: Boolean, avoid: List<RectF>): XStage {
+            val core = buildStageCore(f, line, isBacking, avoid)
+            if (line.stageEffect == LyricStageEffect.NONE || isBacking) return core
+            // Linha só com efeito (sem palavras) ou com fim curto: o efeito vale até o fim da linha.
+            val effectEnd = when {
+                line.endMs > line.timeMs -> line.endMs
+                else -> line.timeMs + 3500L
+            }
+            val st = XStage(core.key, core.isBacking, core.words, max(core.lineEndMs, effectEnd), core.rects)
+            st.stageEffect = line.stageEffect
+            st.lineStartMs = line.timeMs
+            st.fxSeed = core.key.hashCode()
+            return st
+        }
+
+        private fun buildStageCore(f: ExpressiveFrame, line: LyricLine, isBacking: Boolean, avoid: List<RectF>): XStage {
             val key = keyOf(line)
             val groups = groupWords(line)
             if (groups.isEmpty()) return XStage(key, isBacking, emptyList(), 0L, emptyList())
@@ -772,40 +1062,62 @@ internal object LyricsPopupOverlay {
                 if (total <= availH || scale <= 0.45f || guard++ >= 3) break
                 scale = max(0.45f, scale * availH / total * 0.97f)
             }
-            val squeeze = if (total > availH) availH / total else 1f
 
             var bestScore = Float.MAX_VALUE
             var bestCx = FloatArray(n)
             var bestCy = FloatArray(n)
+            var bestSizes = finalSizes.copyOf()
             var bestRects: List<RectF> = emptyList()
-            val tries = if (avoid.isEmpty()) 1 else 8
-            for (attempt in 0 until tries) {
-                val cx = FloatArray(n)
-                val cy = FloatArray(n)
-                val rects = ArrayList<RectF>(n)
-                var cursor = topInset + rnd.nextFloat() * max(0f, availH - total * squeeze)
-                var left = rnd.nextBoolean()
-                for (i in 0 until n) {
-                    val half = bbW[i] / 2f
-                    val minC = marginX + half
-                    val maxC = screenW - marginX - half
-                    val t = if (left) rnd.nextFloat() * 0.5f else 0.5f + rnd.nextFloat() * 0.5f
-                    cx[i] = if (maxC > minC) minC + (maxC - minC) * t else screenW / 2f
-                    cy[i] = cursor + bbH[i] / 2f
-                    cursor += bbH[i] * 0.9f * squeeze
-                    // Quase sempre alterna esquerda/direita (como no vídeo), mas nem sempre.
-                    left = if (rnd.nextFloat() < 0.8f) !left else left
-                    rects.add(RectF(cx[i] - half, cy[i] - bbH[i] / 2f, cx[i] + half, cy[i] + bbH[i] / 2f))
+            // Folga de 6dp em volta de cada palavra ao medir sobreposição.
+            val pad = 6f * density
+            val tries = if (avoid.isEmpty()) 1 else 48
+            var shrinkRound = 0
+            while (shrinkRound < 3) {
+                if (shrinkRound > 0) {
+                    // Ainda há sobreposição: encolhe as palavras e tenta de novo.
+                    measureAll(scale * (if (shrinkRound == 1) 0.82f else 0.66f))
+                    total = 0f
+                    for (i in 0 until n) total += bbH[i] * 0.9f
                 }
-                var score = 0f
-                for (r in rects) for (a in avoid) score += overlapArea(r, a)
-                if (score < bestScore) {
-                    bestScore = score
-                    bestCx = cx
-                    bestCy = cy
-                    bestRects = rects
+                val sq = if (total > availH) availH / total else 1f
+                for (attempt in 0 until tries) {
+                    val cx = FloatArray(n)
+                    val cy = FloatArray(n)
+                    val rects = ArrayList<RectF>(n)
+                    var cursor = topInset + rnd.nextFloat() * max(0f, availH - total * sq)
+                    var left = rnd.nextBoolean()
+                    for (i in 0 until n) {
+                        val half = bbW[i] / 2f
+                        val minC = marginX + half
+                        val maxC = screenW - marginX - half
+                        val t = if (left) rnd.nextFloat() * 0.5f else 0.5f + rnd.nextFloat() * 0.5f
+                        cx[i] = if (maxC > minC) minC + (maxC - minC) * t else screenW / 2f
+                        cy[i] = cursor + bbH[i] / 2f
+                        // Passo = 100% da altura (antes 90%): palavras da MESMA linha não se encostam.
+                        cursor += bbH[i] * sq
+                        // Quase sempre alterna esquerda/direita (como no vídeo), mas nem sempre.
+                        left = if (rnd.nextFloat() < 0.8f) !left else left
+                        rects.add(RectF(cx[i] - half, cy[i] - bbH[i] / 2f, cx[i] + half, cy[i] + bbH[i] / 2f))
+                    }
+                    var score = 0f
+                    val padded = RectF()
+                    for (r in rects) {
+                        padded.set(r.left - pad, r.top - pad, r.right + pad, r.bottom + pad)
+                        for (a in avoid) score += overlapArea(padded, a)
+                    }
+                    if (score < bestScore) {
+                        bestScore = score
+                        bestCx = cx
+                        bestCy = cy
+                        bestRects = rects
+                        bestSizes = finalSizes.copyOf()
+                    }
+                    if (bestScore <= 0f) break
                 }
+                if (bestScore <= 0f || avoid.isEmpty()) break
+                shrinkRound++
             }
+            for (i in 0 until n) finalSizes[i] = bestSizes[i]
 
             val words = ArrayList<XWord>(n)
             for (i in 0 until n) {
@@ -831,10 +1143,53 @@ internal object LyricsPopupOverlay {
                 val st = iter.next()
                 val k = (nowUp - st.fadeStartUptime) / 220f
                 if (k >= 1f) { iter.remove(); continue }
+                drawStageFx(canvas, st, pos, st.fadeFromAlpha * (1f - k))
                 drawStage(canvas, f, st, pos, st.fadeFromAlpha * (1f - k))
             }
+            // Efeitos de linha inteira primeiro (ficam atrás de todas as palavras).
+            mainStage?.let { drawStageFx(canvas, it, pos, stageAlpha(it, pos)) }
+            for (st in extraMainStages) drawStageFx(canvas, st, pos, stageAlpha(st, pos))
             mainStage?.let { drawStage(canvas, f, it, pos, stageAlpha(it, pos)) }
+            for (st in extraMainStages) drawStage(canvas, f, st, pos, stageAlpha(st, pos))
             backingStage?.let { drawStage(canvas, f, it, pos, stageAlpha(it, pos)) }
+            // Tradução ancorada perto da linha principal (acima ou abaixo conforme posição)
+            val trText = translationText
+            if (trText != null) {
+                val trSize = if (translationSizePx > 0f) translationSizePx else translationBasePx(f)
+                paint.textSize = trSize
+                paint.typeface = f.translationTypeface ?: f.mainTypeface ?: Typeface.DEFAULT
+                paint.textAlign = Paint.Align.CENTER
+                val x = width / 2f
+                val y = translationAnchorY.coerceIn(trSize, height - trSize)
+                // Contorno da tradução (configuração "borda da tradução"), igual ao popup comum.
+                val trStroke = f.translationBorderWidthDp * density * 2f
+                if (trStroke > 0f) {
+                    paint.clearShadowLayer()
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = trStroke
+                    paint.strokeJoin = Paint.Join.ROUND
+                    paint.color = f.translationBorderColor
+                    paint.alpha = (Color.alpha(f.translationBorderColor) * 230 / 255f).toInt().coerceIn(0, 255)
+                    canvas.drawText(trText, x, y, paint)
+                    paint.style = Paint.Style.FILL
+                    paint.strokeWidth = 0f
+                } else {
+                    paint.setShadowLayer(4f * density, 0f, 1.5f * density, Color.argb(170, 0, 0, 0))
+                }
+                paint.color = f.translationColor
+                paint.alpha = 230
+                canvas.drawText(trText, x, y, paint)
+                paint.clearShadowLayer()
+                paint.textAlign = Paint.Align.LEFT
+            }
+        }
+
+        private fun drawStageFx(canvas: Canvas, st: XStage, pos: Long, alpha: Float) {
+            if (st.stageEffect == LyricStageEffect.NONE || alpha <= 0f) return
+            fx.drawStage(
+                canvas, st.stageEffect, width.toFloat(), height.toFloat(),
+                (pos - st.lineStartMs).coerceAtLeast(0L), st.fxSeed, density, alpha
+            )
         }
 
         private fun stageAlpha(st: XStage, pos: Long): Float {
@@ -862,14 +1217,18 @@ internal object LyricsPopupOverlay {
             val nowAnim = SystemClock.uptimeMillis()
 
             for (w in st.words) {
+                // Palavras futuras não aparecem (antes ficavam todas na tela como "sombra" na cor secundária).
                 if (pos < w.startMs) continue
-                val elapsed = (pos - w.startMs).toFloat()
+                val pending = false
+                val elapsed = if (pending) 0f else (pos - w.startMs).toFloat()
                 val size = w.sizePx
                 var dx = 0f
                 var dy = 0f
-                var scale = 1f
-                var alpha = (elapsed / 120f).coerceIn(0f, 1f)   // entrada: surge em fade
-                var color = fill
+                var scaleX = 1f
+                var scaleY = 1f
+                // Entrada em fade só depois do início; palavras futuras ficam na cor secundária.
+                var alpha = if (pending) 1f else (elapsed / 120f).coerceIn(0f, 1f)
+                var color = if (pending) sec else fill
                 var shadow = false
                 var text = w.text
                 var drawSize = size
@@ -879,14 +1238,19 @@ internal object LyricsPopupOverlay {
 
                 // Entrada: um "pulinho" de escala, exceto nos efeitos que já controlam a própria escala.
                 val anim = w.animation
-                if (anim != LyricAnimation.ZIN && anim != LyricAnimation.ZOU && anim != LyricAnimation.DES) {
+                if (!pending &&
+                    anim != LyricAnimation.ZIN && anim != LyricAnimation.ZOU &&
+                    anim != LyricAnimation.DES && anim != LyricAnimation.STT && anim != LyricAnimation.SQH && anim != LyricAnimation.ALT
+                ) {
                     val x = (elapsed / 190f).coerceIn(0f, 1f) - 1f
                     val easeOutBack = 1f + 2.70158f * x * x * x + 1.70158f * x * x
-                    scale = 0.55f + 0.45f * easeOutBack
+                    val s = 0.55f + 0.45f * easeOutBack
+                    scaleX = s
+                    scaleY = s
                 }
 
                 // Mesmas fórmulas do popup simples, para cada efeito ser reconhecível nos dois modos.
-                when (anim) {
+                if (!pending) when (anim) {
                     LyricAnimation.POP -> {
                         // {pop} = tremor contínuo (igual à tela Tocando agora e ao vídeo)
                         val ph = (tri(elapsed / 110f) * 2f * Math.PI).toFloat()
@@ -896,8 +1260,33 @@ internal object LyricsPopupOverlay {
                     LyricAnimation.VIB -> if (elapsed < 450f) dx += sin(elapsed / 30f) * 3.5f * d
                     LyricAnimation.WAV -> dy += sin(elapsed / 180f + w.startMs / 100f) * size * 0.18f
                     LyricAnimation.SLI -> { val k = (elapsed / 320f).coerceIn(0f, 1f); dy += (1f - k) * size * 0.6f; alpha *= k }
-                    LyricAnimation.ZOU -> { val k = (elapsed / 300f).coerceIn(0f, 1f); scale = 1.55f - 0.55f * (1f - (1f - k) * (1f - k)) }
-                    LyricAnimation.ZIN -> { val k = (elapsed / 300f).coerceIn(0f, 1f); scale = 0.55f + 0.45f * (1f - (1f - k) * (1f - k)) }
+                    LyricAnimation.ZOU -> {
+                        val k = (elapsed / 300f).coerceIn(0f, 1f)
+                        val s = 1.55f - 0.55f * (1f - (1f - k) * (1f - k))
+                        scaleX = s; scaleY = s
+                    }
+                    LyricAnimation.ZIN -> {
+                        val k = (elapsed / 300f).coerceIn(0f, 1f)
+                        val s = 0.55f + 0.45f * (1f - (1f - k) * (1f - k))
+                        scaleX = s; scaleY = s
+                    }
+                    LyricAnimation.STT -> {
+                        val k = (elapsed / 280f).coerceIn(0f, 1f)
+                        val e = 1f - (1f - k) * (1f - k)
+                        scaleX = 1f + (0.62f - 1f) * e
+                        scaleY = 1f + (1.42f - 1f) * e
+                    }
+                    LyricAnimation.SQH -> {
+                        val k = (elapsed / 280f).coerceIn(0f, 1f)
+                        val e = 1f - (1f - k) * (1f - k)
+                        scaleX = 1f + (1.42f - 1f) * e
+                        scaleY = 1f + (0.62f - 1f) * e
+                    }
+                    LyricAnimation.ALT -> {
+                        val w = sin(elapsed / 180f) * (elapsed / 160f).coerceIn(0f, 1f)
+                        scaleX = 1f + 0.42f * w
+                        scaleY = 1f - 0.42f * w
+                    }
                     LyricAnimation.DED -> alpha *= when {
                         elapsed < 1000f -> 1f
                         elapsed < 1200f -> 1f - (elapsed - 1000f) / 200f
@@ -905,8 +1294,14 @@ internal object LyricsPopupOverlay {
                     }
                     LyricAnimation.GLO -> { val k = ((elapsed / 600f) % 2f).let { if (it > 1f) 2f - it else it }; color = lerpColor(fill, sec, k) }
                     LyricAnimation.RNB -> { val hue = ((nowAnim / 12L) + w.startMs / 10L) % 360L; color = Color.HSVToColor(floatArrayOf(hue.toFloat(), 0.75f, 1f)) }
-                    LyricAnimation.FLA -> if (elapsed < 220f) color = lerpColor(fill, Color.WHITE, (1f - elapsed / 220f) * 0.85f)
-                    LyricAnimation.SHD -> if (elapsed < 500f) shadow = true
+                    LyricAnimation.FLA -> if (elapsed < 520f) {
+                        // Clarão que pisca duas vezes enquanto some (branco quente, visível mesmo com letra branca).
+                        val decay = 1f - elapsed / 520f
+                        val k = (decay * (0.72f + 0.28f * cos(elapsed / 140f * 2f * Math.PI.toFloat()))).coerceIn(0f, 1f)
+                        color = lerpColor(fill, Color.rgb(255, 241, 194), k * 0.9f)
+                        shadow = true
+                    }
+                    LyricAnimation.SHD -> if (elapsed < 2300f) shadow = true
                     LyricAnimation.ECO -> ghost = true
                     LyricAnimation.TYP -> text = w.text.take(((elapsed / 40f).toInt() + 1).coerceIn(0, w.text.length))
                     LyricAnimation.DES -> {
@@ -914,6 +1309,19 @@ internal object LyricsPopupOverlay {
                         val k = (elapsed / DES_GROW_MS).coerceIn(0f, 1f)
                         drawSize = size * (1f + (DES_SCALE - 1f) * (1f - (1f - k) * (1f - k)))
                         face = emphFace
+                    }
+                    LyricAnimation.BLE -> {
+                        // Sangrar: tinge de vermelho-sangue; as gotas são desenhadas por LyricFxPainter.
+                        val k = (elapsed / 900f).coerceIn(0f, 1f)
+                        color = lerpColor(fill, Color.rgb(211, 47, 47), 0.35f + 0.45f * k)
+                    }
+                    LyricAnimation.BUR -> {
+                        // Queimar: laranja/amarelo piscando enquanto as chamas sobem.
+                        val flick = 0.5f + 0.5f * sin(elapsed / 70f)
+                        val hot = if (elapsed > 1600f) Color.rgb(255, 176, 102)
+                        else lerpColor(Color.rgb(255, 138, 31), Color.rgb(255, 211, 77), flick)
+                        color = lerpColor(fill, hot, 0.45f + 0.35f * (elapsed / 400f).coerceIn(0f, 1f))
+                        shadow = true
                     }
                     else -> Unit
                 }
@@ -928,31 +1336,46 @@ internal object LyricsPopupOverlay {
                 val baseline = -(fm.ascent + fm.descent) / 2f
                 val left = -fullW / 2f
 
-                // Preenchimento por sílaba: borda (em px, a partir da esquerda da palavra) até onde a cor primária já chegou.
+                // Sílabas sincronizadas: cada sílaba surge inteira (com fade) no seu tempo, completando a palavra.
+                // Palavra sem sílabas: surge inteira com fade, já na cor final (sem preenchimento da esquerda p/ direita).
                 val syllableFill = w.syl.size >= 2 && anim != LyricAnimation.TYP
-                var fillBoundary = 0f
+                val segs = ArrayList<FloatArray>() // [startX, endX, alpha]
                 if (syllableFill) {
                     var charPos = 0
-                    for (sy in w.syl) {
+                    for ((si, sy) in w.syl.withIndex()) {
                         val startX = if (charPos == 0) 0f else paint.measureText(w.text, 0, charPos)
                         charPos = (charPos + sy.text.length).coerceAtMost(w.text.length)
                         val endX = paint.measureText(w.text, 0, charPos)
-                        val t = ((pos - sy.startMs).toFloat() / (sy.endMs - sy.startMs).coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
-                        if (t > 0f) fillBoundary = startX + (endX - startX) * t
+                        if (pos < sy.startMs) continue
+                        val sa = ((pos - sy.startMs).toFloat() / 140f).coerceIn(0f, 1f)
+                        val l = if (si == 0) -fullW else startX
+                        val r = if (si == w.syl.lastIndex) fullW * 2f else endX
+                        segs.add(floatArrayOf(l, r, sa))
                     }
+                    if (segs.isEmpty()) continue
+                    // A entrada da palavra fica por conta das sílabas.
+                    val entry = (elapsed / 120f).coerceIn(0f, 1f)
+                    if (entry > 0f) alpha /= entry
                 }
+                val a2 = alpha * stageAlpha
 
                 canvas.save()
                 canvas.translate(w.cx + dx, w.cy + dy)
                 canvas.rotate(w.rotation)
-                canvas.scale(scale, scale)
+                canvas.scale(scaleX, scaleY)
 
+                fun drawLayers(a: Float) {
                 if (ghost) {
                     paint.style = Paint.Style.FILL
                     paint.clearShadowLayer()
                     paint.color = color
-                    paint.alpha = (Color.alpha(color) * a * 0.32f).toInt().coerceIn(0, 255)
-                    canvas.drawText(text, left + 6f * d, baseline + 4f * d, paint)
+                    // Eco: duas cópias atrasadas que se afastam e esmaecem (antes: uma só, a 32% de opacidade).
+                    val ecoK = ((elapsed / 700f) % 1f)
+                    for (e in 1..2) {
+                        val kk = ((ecoK + e * 0.33f) % 1f)
+                        paint.alpha = (Color.alpha(color) * a * 0.5f * (1f - kk) * (1f - kk)).toInt().coerceIn(0, 255)
+                        canvas.drawText(text, left + (5f + 14f * kk) * d * e, baseline + (3f + 9f * kk) * d * e, paint)
+                    }
                 }
                 if (strokePx > 0f) {
                     paint.clearShadowLayer()
@@ -965,31 +1388,40 @@ internal object LyricsPopupOverlay {
                     paint.style = Paint.Style.FILL
                     paint.strokeWidth = 0f
                 }
-                // Sem contorno configurado, uma sombra suave mantém a letra legível sobre qualquer fundo.
                 if (shadow) paint.setShadowLayer(12f * d, 0f, 4f * d, Color.argb((200 * a).toInt().coerceIn(0, 255), 0, 0, 0))
                 else if (strokePx <= 0f) paint.setShadowLayer(5f * d, 0f, 2f * d, Color.argb((190 * a).toInt().coerceIn(0, 255), 0, 0, 0))
                 else paint.clearShadowLayer()
                 paint.style = Paint.Style.FILL
+                paint.color = color
+                paint.alpha = (Color.alpha(color) * a).toInt().coerceIn(0, 255)
+                canvas.drawText(text, left, baseline, paint)
+                paint.clearShadowLayer()
+                }
+
                 if (syllableFill) {
-                    // Palavra inteira na cor secundária e, por cima, a primária avançando sílaba a sílaba (karaokê).
-                    paint.color = sec
-                    paint.alpha = (Color.alpha(sec) * a).toInt().coerceIn(0, 255)
-                    canvas.drawText(text, left, baseline, paint)
-                    paint.clearShadowLayer()
-                    if (fillBoundary > 0f) {
+                    val top = baseline + fm.ascent - size
+                    val bottom = baseline + fm.descent + size
+                    for (sg in segs) {
                         canvas.save()
-                        canvas.clipRect(left - 4f * d, baseline + fm.ascent - 6f * d, left + fillBoundary, baseline + fm.descent + 6f * d)
-                        paint.color = color
-                        paint.alpha = (Color.alpha(color) * a).toInt().coerceIn(0, 255)
-                        canvas.drawText(text, left, baseline, paint)
+                        canvas.clipRect(left + sg[0], top, left + sg[1], bottom)
+                        drawLayers(a2 * sg[2])
                         canvas.restore()
                     }
                 } else {
-                    paint.color = color
-                    paint.alpha = (Color.alpha(color) * a).toInt().coerceIn(0, 255)
-                    canvas.drawText(text, left, baseline, paint)
+                    drawLayers(a2)
                 }
                 paint.clearShadowLayer()
+                // {ble} / {bur}: gotas e chamas por cima da palavra (mesmo motor do Now Playing).
+                if (anim == LyricAnimation.BLE || anim == LyricAnimation.BUR) {
+                    val fxD = d * (size / refPx).coerceIn(1f, 2.2f)
+                    val fxSeed = w.text.hashCode() + w.startMs.toInt()
+                    val fxA = a.coerceIn(0f, 1f)
+                    if (anim == LyricAnimation.BLE) {
+                        fx.drawBleed(canvas, left, baseline + fm.ascent, left + fullW, baseline + fm.descent, elapsed, fxSeed, fxD, fxA)
+                    } else {
+                        fx.drawBurn(canvas, left, baseline + fm.ascent, left + fullW, baseline + fm.descent, elapsed, fxSeed, fxD, fxA)
+                    }
+                }
                 canvas.restore()
             }
         }
@@ -1009,6 +1441,7 @@ internal object LyricsPopupOverlay {
     private class LyricsDrawView(context: Context) : View(context) {
         private var frame: PopupFrame? = null
         private var frameUptime = 0L
+        private val fx = LyricFxPainter()  // {ble}/{bur}
         private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
         }
@@ -1215,10 +1648,15 @@ internal object LyricsPopupOverlay {
                     var drawX = x + part.width / 2f
                     var drawY = baseline
                     var drawStr = part.text
-                    var scale = 1f
+                    var scaleX = 1f
+                    var scaleY = 1f
                     var alpha = 255
                     var color = part.color
                     var shadowOn = false
+                    var shR = 12f
+                    var shDx = 0f
+                    var shDy = 4f
+                    var shCol = Color.argb(180, 0, 0, 0)
                     if (started) {
                         when (word.animation) {
                             LyricAnimation.POP -> {
@@ -1230,14 +1668,95 @@ internal object LyricsPopupOverlay {
                             LyricAnimation.VIB -> if (elapsed < 450f) drawX += sin(elapsed / 30f) * 3.5f
                             LyricAnimation.WAV -> drawY += sin(elapsed / 180f + word.timeMs / 100f) * (textSizePx * 0.18f)
                             LyricAnimation.SLI -> { val k = (elapsed / 320f).coerceIn(0f, 1f); drawY += (1f - k) * textSizePx * 0.6f; alpha = (k * 255).toInt() }
-                            LyricAnimation.ZOU -> { val k = (elapsed / 300f).coerceIn(0f, 1f); scale = 1.55f - 0.55f * (1f - (1f - k) * (1f - k)) }
-                            LyricAnimation.ZIN -> { val k = (elapsed / 300f).coerceIn(0f, 1f); scale = 0.55f + 0.45f * (1f - (1f - k) * (1f - k)) }
+                            LyricAnimation.ZOU -> {
+                                val k = (elapsed / 300f).coerceIn(0f, 1f)
+                                val s = 1.55f - 0.55f * (1f - (1f - k) * (1f - k))
+                                scaleX = s; scaleY = s
+                            }
+                            LyricAnimation.ZIN -> {
+                                val k = (elapsed / 300f).coerceIn(0f, 1f)
+                                val s = 0.55f + 0.45f * (1f - (1f - k) * (1f - k))
+                                scaleX = s; scaleY = s
+                            }
+                            LyricAnimation.STT -> {
+                                val k = (elapsed / 280f).coerceIn(0f, 1f)
+                                val e = 1f - (1f - k) * (1f - k)
+                                scaleX = 1f + (0.62f - 1f) * e
+                                scaleY = 1f + (1.42f - 1f) * e
+                            }
+                            LyricAnimation.SQH -> {
+                                val k = (elapsed / 280f).coerceIn(0f, 1f)
+                                val e = 1f - (1f - k) * (1f - k)
+                                scaleX = 1f + (1.42f - 1f) * e
+                                scaleY = 1f + (0.62f - 1f) * e
+                            }
+                            LyricAnimation.ALT -> {
+                                val w = sin(elapsed / 180f) * (elapsed / 160f).coerceIn(0f, 1f)
+                                scaleX = 1f + 0.42f * w
+                                scaleY = 1f - 0.42f * w
+                            }
                             LyricAnimation.DED -> alpha = when { noClock || elapsed < 1000f -> 255; elapsed < 1200f -> ((1f - (elapsed - 1000f) / 200f) * 255).toInt().coerceIn(0, 255); else -> 0 }
                             LyricAnimation.GLO -> { val k = ((elapsed / 600f) % 2f).let { if (it > 1f) 2f - it else it }; color = lerpColor(primary, secondary, k) }
                             LyricAnimation.RNB -> { val hue = ((nowAnim / 12L) + word.timeMs / 10L) % 360L; color = Color.HSVToColor(floatArrayOf(hue.toFloat(), 0.75f, 1f)) }
-                            LyricAnimation.FLA -> if (elapsed < 220f) color = lerpColor(primary, Color.WHITE, (1f - elapsed / 220f) * 0.85f)
-                            LyricAnimation.SHD -> if (elapsed < 500f) { shadowOn = true; paint.setShadowLayer(12f, 0f, 4f, Color.argb(180, 0, 0, 0)) }
-                            LyricAnimation.ECO -> { paint.color = Color.argb(80, Color.red(color), Color.green(color), Color.blue(color)); canvas.save(); canvas.translate(4f, 2f); canvas.drawText(part.text, drawX, drawY, paint); canvas.restore() }
+                            LyricAnimation.FLA -> if (elapsed < 520f) {
+                                // Clarão com halo, pisca duas vezes enquanto some.
+                                val decay = 1f - elapsed / 520f
+                                val k = (decay * (0.72f + 0.28f * cos(elapsed / 140f * 2f * Math.PI.toFloat()))).coerceIn(0f, 1f)
+                                color = lerpColor(primary, Color.rgb(255, 241, 194), k * 0.9f)
+                                shadowOn = true
+                                shR = (6f + 22f * k) * textSizePx / 48f
+                                shDx = 0f; shDy = 0f
+                                shCol = Color.argb((255 * k).toInt().coerceIn(0, 255), 255, 211, 107)
+                                paint.setShadowLayer(shR, shDx, shDy, shCol)
+                            }
+                            LyricAnimation.SHD -> if (elapsed < 2300f) {
+                                // Sombra longa: surge de supetão, assenta e some (cópias na diagonal + sombra suave).
+                                val surge = (elapsed / 120f).coerceIn(0f, 1f)
+                                val settle = (elapsed / 450f).coerceIn(0f, 1f)
+                                val out = if (elapsed > 1900f) ((elapsed - 1900f) / 400f).coerceIn(0f, 1f) else 0f
+                                val k = surge * (1f - out)
+                                val len = (0.30f - 0.14f * settle) * textSizePx * k
+                                val steps = (len / 1.5f).toInt().coerceIn(2, 18)
+                                val baseA = paint.alpha
+                                paint.style = Paint.Style.FILL
+                                paint.color = Color.argb((230 * k).toInt().coerceIn(0, 255), 0, 0, 0)
+                                for (i in steps downTo 1) {
+                                    val dd = len * i / steps
+                                    canvas.drawText(part.text, drawX + dd * 0.6f, drawY + dd * 0.8f, paint)
+                                }
+                                paint.alpha = baseA
+                                shadowOn = true
+                                shR = 0.14f * textSizePx * k; shDx = len * 0.6f; shDy = len * 0.8f
+                                shCol = Color.argb((150 * k).toInt().coerceIn(0, 255), 0, 0, 0)
+                                if (shR > 0.5f) paint.setShadowLayer(shR, shDx, shDy, shCol)
+                            }
+                            LyricAnimation.BLE -> {
+                                val k = (elapsed / 900f).coerceIn(0f, 1f)
+                                color = lerpColor(color, Color.rgb(211, 47, 47), 0.35f + 0.45f * k)
+                            }
+                            LyricAnimation.BUR -> {
+                                val flick = 0.5f + 0.5f * sin(elapsed / 70f)
+                                val hot = if (elapsed > 1600f) Color.rgb(255, 176, 102)
+                                else lerpColor(Color.rgb(255, 138, 31), Color.rgb(255, 211, 77), flick)
+                                color = lerpColor(color, hot, 0.45f + 0.35f * (elapsed / 400f).coerceIn(0f, 1f))
+                            }
+                            LyricAnimation.ECO -> {
+                                // Anéis fantasmas que se expandem e somem, um após o outro.
+                                paint.style = Paint.Style.FILL
+                                for (e in 0 until 4) {
+                                    val k = (elapsed - e * 220f) / 900f
+                                    if (k < 0f || k > 1f) continue
+                                    val fade = 1f - k
+                                    paint.color = color
+                                    paint.alpha = (255 * 0.55f * fade * fade).toInt().coerceIn(0, 255)
+                                    val sc = 1f + 0.5f * k
+                                    canvas.save()
+                                    canvas.scale(sc, sc, drawX, drawY - textSizePx * 0.3f)
+                                    canvas.drawText(part.text, drawX, drawY, paint)
+                                    canvas.restore()
+                                }
+                                paint.alpha = 255
+                            }
                             else -> Unit
                         }
                     }
@@ -1264,16 +1783,31 @@ internal object LyricsPopupOverlay {
                         paint.strokeJoin = Paint.Join.ROUND
                         paint.color = strokeColor
                         paint.alpha = (Color.alpha(strokeColor) * (alpha / 255f) * (Color.alpha(color) / 255f)).toInt().coerceIn(0, 255)
-                        if (scale != 1f) { canvas.save(); canvas.scale(scale, scale, drawX, drawY); canvas.drawText(drawStr, drawX, drawY, paint); canvas.restore() }
-                        else canvas.drawText(drawStr, drawX, drawY, paint)
+                        if (scaleX != 1f || scaleY != 1f) {
+                            canvas.save(); canvas.scale(scaleX, scaleY, drawX, drawY); canvas.drawText(drawStr, drawX, drawY, paint); canvas.restore()
+                        } else canvas.drawText(drawStr, drawX, drawY, paint)
                         paint.style = Paint.Style.FILL
                         paint.strokeWidth = 0f
-                        if (shadowOn) paint.setShadowLayer(12f, 0f, 4f, Color.argb(180, 0, 0, 0))
+                        if (shadowOn && shR > 0.5f) paint.setShadowLayer(shR, shDx, shDy, shCol)
                     }
                     paint.color = color
                     paint.alpha = alpha
-                    if (scale != 1f) { canvas.save(); canvas.scale(scale, scale, drawX, drawY); canvas.drawText(drawStr, drawX, drawY, paint); canvas.restore() }
-                    else canvas.drawText(drawStr, drawX, drawY, paint)
+                    if (scaleX != 1f || scaleY != 1f) {
+                        canvas.save(); canvas.scale(scaleX, scaleY, drawX, drawY); canvas.drawText(drawStr, drawX, drawY, paint); canvas.restore()
+                    } else canvas.drawText(drawStr, drawX, drawY, paint)
+                    // {ble} / {bur}: gotas e chamas por cima da palavra.
+                    if (started && (word.animation == LyricAnimation.BLE || word.animation == LyricAnimation.BUR)) {
+                        val fmx = paint.fontMetrics
+                        val halfW = paint.measureText(drawStr) / 2f
+                        val fxSeed = word.text.hashCode() + word.timeMs.toInt()
+                        val dens = resources.displayMetrics.density
+                        val fxA = alpha / 255f
+                        if (word.animation == LyricAnimation.BLE) {
+                            fx.drawBleed(canvas, drawX - halfW, drawY + fmx.ascent, drawX + halfW, drawY + fmx.descent, elapsed, fxSeed, dens, fxA)
+                        } else {
+                            fx.drawBurn(canvas, drawX - halfW, drawY + fmx.ascent, drawX + halfW, drawY + fmx.descent, elapsed, fxSeed, dens, fxA)
+                        }
+                    }
                     paint.setShadowLayer(0f, 0f, 0f, 0)
                     paint.alpha = 255
                     paint.textSize = textSizePx

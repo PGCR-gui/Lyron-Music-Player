@@ -34,6 +34,14 @@
         android:usesCleartextTraffic="false">
 
         <activity
+            android:name=".LyricsManualSearchActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.Lyron.Transparent" />
+
+        <activity
             android:name=".LyricsPopupCustomizeActivity"
             android:exported="false"
             android:excludeFromRecents="true"

@@ -83,7 +83,12 @@ class MusicScanner(private val context: Context) {
             MediaStore.Audio.Media.SIZE,
             MediaStore.Audio.Media.DATE_MODIFIED
         )
-        val selection = "(${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.DISPLAY_NAME} LIKE '%.dsf')"
+        // Não exige IS_MUSIC: o Android marca como "não música" arquivos fora de Music/ (ex.: uma
+        // pasta "Músicas" própria, downloads, FLAC movidos), e eles sumiam da biblioteca. Em vez
+        // disso, só descartamos toques/alarmes/notificações; a extensão é validada no loop.
+        val selection = "${MediaStore.Audio.Media.IS_RINGTONE} = 0 AND " +
+            "${MediaStore.Audio.Media.IS_NOTIFICATION} = 0 AND " +
+            "${MediaStore.Audio.Media.IS_ALARM} = 0"
         try {
             context.contentResolver.query(
                 collection, projection, selection, null,
@@ -190,18 +195,18 @@ class MusicScanner(private val context: Context) {
                 }
             }
         } catch (_: Exception) { }
-        // Nem todo Android registra DSF como áudio no MediaStore (IS_MUSIC pode ser 0 ou
-        // o arquivo pode nem estar em Audio.Media). Com acesso total, localiza esses arquivos
-        // diretamente nos volumes compartilhados, sem depender da classificação do sistema.
+        // Nem todo arquivo é indexado pelo MediaStore (DSF, ou FLAC/MP3 copiados/movidos e ainda
+        // não escaneados pelo sistema). Com acesso total, localiza esses arquivos diretamente
+        // nos volumes compartilhados, sem depender da indexação do sistema.
         val hasBroadStorageAccess = Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
             Environment.isExternalStorageManager()
         if (scanUnindexedDsf && hasBroadStorageAccess) {
-            tracks += scanDsfFilesFromStorage(existingById, tracks, onTrack)
+            tracks += scanUnindexedFilesFromStorage(existingById, tracks, onTrack)
         }
         tracks
     }
 
-    private fun scanDsfFilesFromStorage(
+    private fun scanUnindexedFilesFromStorage(
         existingById: Map<String, Track>,
         alreadyFound: List<Track>,
         onTrack: () -> Unit
@@ -253,11 +258,15 @@ class MusicScanner(private val context: Context) {
                     pending.addLast(child)
                     continue
                 }
-                if (!child.isFile || !child.extension.equals("dsf", ignoreCase = true)) continue
+                if (!child.isFile) continue
+                val ext = child.extension.lowercase()
+                if (ext !in supportedExtensions) continue
+                // Ignora arquivos ocultos/lixo (._foo.flac do macOS, .nomedia etc.)
+                if (child.name.startsWith(".")) continue
 
                 val canonicalPath = try { child.canonicalPath } catch (_: Exception) { child.absolutePath }
                 if (!foundPaths.add(canonicalPath)) continue
-                val docId = "dsf_file:$canonicalPath"
+                val docId = if (ext == "dsf") "dsf_file:$canonicalPath" else "file:$canonicalPath"
                 val trackId = UUID.nameUUIDFromBytes(docId.toByteArray()).toString()
                 val size = child.length()
                 val modified = child.lastModified()
@@ -269,7 +278,7 @@ class MusicScanner(private val context: Context) {
                         uri = Uri.fromFile(child),
                         docId = docId,
                         fileName = child.name,
-                        extension = "dsf",
+                        extension = ext,
                         size = size,
                         sourceTree = "all_files",
                         lastModified = modified,

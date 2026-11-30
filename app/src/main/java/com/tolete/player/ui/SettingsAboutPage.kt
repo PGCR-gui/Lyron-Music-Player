@@ -301,6 +301,25 @@ internal fun AboutPage(onOpenChangelog: () -> Unit = {}, onOpenLicenses: () -> U
 
 internal val changelogEntries = listOf(
    ChangelogEntry(
+        code = "370",
+        version = "1.3",
+        changes = listOf(
+            "Animações novas nas letras: Esticar, sangrar e queimar (sei lá não pergunta de onde tiro essas ideias nem como vou usar isso)",
+            "Novidade: Animações em tela cheia. Aplicáveis por linha, tem efeito em todas as áreas que aparecem letras",
+            "Temporizador refeito: Agora o tempo é escrito manualmente, sem o teto limite de 60 minutos e podendo escolher terminar depois de um número escolhido de Músicas ou uma música determinada na fila de reprodução",
+            "Correção nas Letras Expressivas",
+            "Opção de ligar tradução nas letras expressivas",
+            "Menu próprio pra busca de letras na Notificação de Letras Pop Up",
+            "Correção de bug na inserção manual de tempo no editor de letras",
+            "Preview de efeitos no editor de letras",
+            "Novo modo de cor das letras de música que se baseia na capa da música em reprodução",
+            "Configurações do editor de tags",
+            "Nova animação ao iniciar tocar músicas no aleatório",
+            "Novo som de notificação para notificações de retrospectiva",
+            "Animações em tela cheia contínuas quando a mesma é usada em linhas seguidas"
+        )
+   ),
+   ChangelogEntry(
         code = "365",
         version = "1.2",
         changes = listOf(

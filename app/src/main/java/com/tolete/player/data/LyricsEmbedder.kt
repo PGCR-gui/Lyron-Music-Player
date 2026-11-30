@@ -196,7 +196,24 @@ object LyricsEmbedder {
         LyricAnimation.FRZ -> "{frz}"
         LyricAnimation.SHD -> "{shd}"
         LyricAnimation.WAV -> "{wav}"
+        LyricAnimation.STT -> "{stt}"
+        LyricAnimation.SQH -> "{sqh}"
+        LyricAnimation.ALT -> "{alt}"
+        LyricAnimation.BLE -> "{ble}"
+        LyricAnimation.BUR -> "{bur}"
         LyricAnimation.NONE -> ""
+    }
+
+    private fun stageEffectTag(effect: LyricStageEffect): String = when (effect) {
+        LyricStageEffect.FIREWORKS -> "{fwk}"
+        LyricStageEffect.FIRE -> "{fir}"
+        LyricStageEffect.TRAILS -> "{trl}"
+        LyricStageEffect.SPARKS -> "{spk}"
+        LyricStageEffect.MIX -> "{mix}"
+        LyricStageEffect.RAIN -> "{rai}"
+        LyricStageEffect.SNOW -> "{sno}"
+        LyricStageEffect.PETALS -> "{pet}"
+        LyricStageEffect.NONE -> ""
     }
 
     /**
@@ -209,7 +226,8 @@ object LyricsEmbedder {
     fun linesToLrcText(lines: List<LyricLine>): String = buildString {
         LyricsFormat.normalizeBackgroundLines(lines).forEach { line ->
             val lineMarkers = (if (line.isBackground) "{bg}" else "") +
-                (if (line.isTranslation) "{tr}" else "")
+                (if (line.isTranslation) "{tr}" else "") +
+                stageEffectTag(line.stageEffect)
             val hasTimedWords = line.words.any { it.timeMs >= 0 }
             val hasWordMarkers = line.words.any {
                 it.isSyllable || it.animation != LyricAnimation.NONE

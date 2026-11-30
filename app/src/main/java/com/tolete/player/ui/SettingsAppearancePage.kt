@@ -823,6 +823,8 @@ internal fun LyricsViewerPage(
     onSelectBackingFont: (String?) -> Unit = {},
     onFontSizeChange: (Float) -> Unit,
     onPrimaryColorChange: (Int) -> Unit,
+    lyricsCoverDynamic: Boolean = false,
+    onLyricsCoverDynamicChange: (Boolean) -> Unit = {},
     onSecondaryColorChange: (Int) -> Unit,
     onBorderColorChange: (Int) -> Unit,
     onBorderWidthChange: (Float) -> Unit,
@@ -943,6 +945,23 @@ internal fun LyricsViewerPage(
             loadLabel = "Carregar fonte..."
         )
         Spacer(Modifier.height(16.dp))
+        // Tema dinâmico: letra, tradução e borda ficam com as cores da capa da música tocando
+        // (Tocando agora e vídeo). Desligado = usa as cores escolhidas abaixo.
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Cores dinâmicas (capa)", fontSize = 15.sp, color = Color.White)
+                Text(
+                    "Letra, tradução e borda usam as cores da capa da música (Tocando agora e vídeo)",
+                    fontSize = 12.sp,
+                    color = Color.White.copy(0.5f)
+                )
+            }
+            Switch(checked = lyricsCoverDynamic, onCheckedChange = onLyricsCoverDynamicChange)
+        }
+        Spacer(Modifier.height(12.dp))
         ColorPickerButton(
             color = lyricsPrimaryColor,
             onColorChange = onPrimaryColorChange,

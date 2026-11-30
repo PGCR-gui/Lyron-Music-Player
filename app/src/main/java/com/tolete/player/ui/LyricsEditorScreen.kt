@@ -35,6 +35,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
@@ -56,7 +58,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,6 +90,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.tolete.player.data.LyricLine
 import com.tolete.player.data.LyricAnimation
+import com.tolete.player.data.LyricStageEffect
 import com.tolete.player.data.LyricWord
 import com.tolete.player.data.LyricsEmbedder
 import com.tolete.player.data.LyricsExtractor
@@ -105,7 +111,7 @@ import androidx.media3.common.util.UnstableApi
  * - Ao mudar de simples → sincronizado, cada linha do texto vira uma caixa
  * - Miniplayer com -10s / play / +10s
  */
-@OptIn(UnstableApi::class)
+@OptIn(UnstableApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun LyricsEditorScreen(
     track: Track,
@@ -156,7 +162,8 @@ fun LyricsEditorScreen(
                             endMs = src.endMs,
                             agent = src.agent,
                             isTranslation = true,
-                            isBackground = src.isBackground
+                            isBackground = src.isBackground,
+                            stageEffect = src.stageEffect
                         ))
                         i++
                         continue
@@ -181,7 +188,8 @@ fun LyricsEditorScreen(
                         agent = src.agent,
                         isBackground = src.isBackground,
                         translationText = trText,
-                        translationWords = trWords
+                        translationWords = trWords,
+                        stageEffect = src.stageEffect
                     ))
                     i++
                 }
@@ -193,6 +201,10 @@ fun LyricsEditorScreen(
     var manualTimeTarget by remember { mutableStateOf<Pair<Int, Int?>?>(null) } // lineIndex to wordIndex?
     var manualTimeMs by remember { mutableLongStateOf(0L) }
     var animationTarget by remember { mutableStateOf<AnimationTarget?>(null) }
+    /** Pré-visualização em tela cheia ao segurar um efeito (5 s em fundo preto). */
+    var fxHoldPreview by remember { mutableStateOf<Pair<LyricAnimation, String>?>(null) }
+    /** Índice da linha para escolher efeito de tela cheia ({fwk}/{fir}/…). */
+    var stageEffectLineIndex by remember { mutableStateOf<Int?>(null) }
     /** Passo 1 do FX em Linhas/Tradução: escolher a palavra antes do efeito. */
     var fxWordPicker by remember { mutableStateOf<FxWordPicker?>(null) }
     /** Passo extra na tradução: sincronizar tempo com palavra animada da letra. */
@@ -261,15 +273,107 @@ fun LyricsEditorScreen(
             }
         )
     }
-    fun simpleTextFromLines(): String = lines.flatMap { line ->
-        buildList {
-            add((if (line.isBackground) "{bg}" else "") + (if (line.isTranslation) "{tr}" else "") +
-                wordsWithMarkers(line.words, line.text))
-            if (line.translationText.isNotBlank()) {
-                add("{tr}" + wordsWithMarkers(line.translationWords, line.translationText))
+    fun simpleTextFromLines(): String {
+        val prefs = editorContext.getSharedPreferences("tolete", android.content.Context.MODE_PRIVATE)
+        val showTs = prefs.getBoolean("lyrics_editor_simple_show_timestamps", false)
+        val showFx = prefs.getBoolean("lyrics_editor_simple_show_effects", true)
+        fun formatTimeTag(ms: Long): String {
+            if (ms < 0L) return ""
+            val totalCs = ms / 10L
+            val m = totalCs / 6000L
+            val s = (totalCs % 6000L) / 100L
+            val cs = totalCs % 100L
+            return "%02d:%02d.%02d".format(m, s, cs)
+        }
+        fun wordsToSimple(words: List<EditableWord>, fallback: String): String {
+            if (words.isEmpty()) return fallback
+            val hasExtra = words.any { it.isSyllable || (showFx && it.animation != LyricAnimation.NONE) || (showTs && it.timeMs >= 0L) }
+            if (!hasExtra && !showTs) return fallback
+            return buildString {
+                words.forEachIndexed { index, word ->
+                    if (index > 0 && !word.isSyllable) append(' ')
+                    if (showTs && word.timeMs >= 0L) append('<').append(formatTimeTag(word.timeMs)).append('>')
+                    if (word.isSyllable) append("{sil}")
+                    append(word.text)
+                    if (showFx) append(animationMarker(word.animation))
+                }
             }
         }
-    }.joinToString("\n")
+        return lines.flatMap { line ->
+            buildList {
+                val prefix = buildString {
+                    if (showTs && line.timeMs >= 0L) append('[').append(formatTimeTag(line.timeMs)).append(']')
+                    if (line.isBackground) append("{bg}")
+                    if (line.isTranslation) append("{tr}")
+                    if (showFx) when (line.stageEffect) {
+                        LyricStageEffect.FIREWORKS -> append("{fwk}")
+                        LyricStageEffect.FIRE -> append("{fir}")
+                        LyricStageEffect.TRAILS -> append("{trl}")
+                        LyricStageEffect.SPARKS -> append("{spk}")
+                        LyricStageEffect.MIX -> append("{mix}")
+                        LyricStageEffect.RAIN -> append("{rai}")
+                        LyricStageEffect.SNOW -> append("{sno}")
+                        LyricStageEffect.PETALS -> append("{pet}")
+                        LyricStageEffect.NONE -> Unit
+                    }
+                }
+                add(prefix + wordsToSimple(line.words, line.text))
+                if (line.translationText.isNotBlank()) {
+                    add("{tr}" + wordsToSimple(line.translationWords, line.translationText))
+                }
+            }
+        }.joinToString("\n")
+    }
+    // ---- Histórico: desfazer / refazer ----
+    // Observa `lines` + texto simples e guarda cada estado (as linhas são imutáveis, então o
+    // snapshot é barato). Edições de texto seguidas (< 900 ms) na mesma linha viram UM passo;
+    // sincronizar tempos, efeitos, apagar etc. são passos separados. Não lê `position`: o relógio
+    // do editor continua exatamente como era. O histórico reinicia ao trocar de modo (Texto /
+    // Linhas / Palavras / Tradução), porque cada modo reorganiza as linhas.
+    val history = remember(track.id, initialLines) { ArrayList<EditorSnapshot>() }
+    var historyPtr by remember(track.id, initialLines) { mutableIntStateOf(-1) }
+    var historySize by remember(track.id, initialLines) { mutableIntStateOf(0) }
+    // [0] = instante do último registro (ms), [1] = tipo da última edição (para fundir digitação)
+    val historyMeta = remember(track.id, initialLines) { longArrayOf(0L, -1L) }
+    LaunchedEffect(track.id, initialLines) {
+        snapshotFlow { EditorSnapshot(lines.toList(), simpleText) }.collect { snap ->
+            val cur = history.getOrNull(historyPtr)
+            if (cur != null && cur == snap) return@collect
+            val now = android.os.SystemClock.uptimeMillis()
+            val kind = if (cur == null) -1L else editorEditKind(cur, snap)
+            if (cur != null && kind != -1L && kind == historyMeta[1] && now - historyMeta[0] < 900L &&
+                historyPtr == history.lastIndex
+            ) {
+                history[historyPtr] = snap
+            } else {
+                while (history.size > historyPtr + 1) history.removeAt(history.lastIndex)
+                history.add(snap)
+                if (history.size > 200) history.removeAt(0)
+                historyPtr = history.lastIndex
+            }
+            historyMeta[0] = now
+            historyMeta[1] = kind
+            historySize = history.size
+        }
+    }
+    fun restoreHistory(target: Int) {
+        val snap = history.getOrNull(target) ?: return
+        historyPtr = target
+        historyMeta[1] = -1L // a próxima edição não funde com a anterior
+        Snapshot.withMutableSnapshot {
+            lines.clear()
+            lines.addAll(snap.lines)
+            simpleText = snap.simple
+        }
+    }
+    fun undoEdit() { if (historyPtr > 0) restoreHistory(historyPtr - 1) }
+    fun redoEdit() { if (historyPtr in 0 until history.lastIndex) restoreHistory(historyPtr + 1) }
+    fun resetHistory() {
+        history.clear()
+        historyPtr = -1
+        historySize = 0
+        historyMeta[1] = -1L
+    }
     val duration = track.duration.coerceAtLeast(1L)
     var playbackSpeed by remember(track.id) { mutableStateOf(1f) }
     var showSpeedDialog by remember { mutableStateOf(false) }
@@ -304,6 +408,13 @@ fun LyricsEditorScreen(
         playbackPositionSample[1] = nowNs
         position = captured
         return captured
+    }
+    /** Posição do player + adiantamento configurado em Avançado → Editor de letras. */
+    fun captureSyncPositionMs(): Long {
+        val advance = editorContext
+            .getSharedPreferences("tolete", android.content.Context.MODE_PRIVATE)
+            .getLong("lyrics_editor_sync_advance_ms", 0L)
+        return (captureEditorPositionMs() + advance).coerceAtLeast(0L)
     }
 
     LaunchedEffect(editorPlayer, previewIsPlaying, playbackSpeed) {
@@ -477,16 +588,44 @@ fun LyricsEditorScreen(
         val oldMain = old.filterNot { it.isTranslation }
         val rebuilt = mutableListOf<EditableLine>()
         var mainIndex = 0
+        // Alinha as linhas antigas com as novas EM ORDEM (diff por texto). Antes, uma linha nova ou movida
+        // procurava "a primeira linha antiga com o mesmo texto" e todas as repetidas (refrão) ficavam com
+        // o mesmo timestamp depois de adicionar uma linha numa letra já sincronizada.
+        val newMainTexts = ArrayList<String>()
+        run {
+            val lm = Regex("^\\{(tr|bg|fwk|fir|trl|spk|mix|rai|sno|pet)\\}", RegexOption.IGNORE_CASE)
+            parts.forEach { raw ->
+                var sp = raw.trimStart()
+                var isTr = false
+                while (true) {
+                    val m = lm.find(sp) ?: break
+                    if (m.groupValues[1].equals("tr", ignoreCase = true)) isTr = true
+                    sp = sp.substring(m.range.last + 1).trimStart()
+                }
+                if (!isTr) newMainTexts.add(decodeTaggedText(sp).first)
+            }
+        }
+        val aligned = alignLinesByText(oldMain.map { it.text.trim() }, newMainTexts.map { it.trim() })
+        val usedOld = aligned.filter { it >= 0 }.toMutableSet()
         parts.forEach { rawPart ->
             var sourcePart = rawPart.trimStart()
             var startsWithTranslation = false
             var startsWithBackground = false
-            val lineMarker = Regex("^\\{(tr|bg)\\}", RegexOption.IGNORE_CASE)
+            var stageEffect = LyricStageEffect.NONE
+            val lineMarker = Regex("^\\{(tr|bg|fwk|fir|trl|spk|mix|rai|sno|pet)\\}", RegexOption.IGNORE_CASE)
             while (true) {
                 val marker = lineMarker.find(sourcePart) ?: break
                 when (marker.groupValues[1].lowercase()) {
                     "tr" -> startsWithTranslation = true
                     "bg" -> startsWithBackground = true
+                    "fwk" -> stageEffect = LyricStageEffect.FIREWORKS
+                    "fir" -> stageEffect = LyricStageEffect.FIRE
+                    "trl" -> stageEffect = LyricStageEffect.TRAILS
+                    "spk" -> stageEffect = LyricStageEffect.SPARKS
+                    "mix" -> stageEffect = LyricStageEffect.MIX
+                    "rai" -> stageEffect = LyricStageEffect.RAIN
+                    "sno" -> stageEffect = LyricStageEffect.SNOW
+                    "pet" -> stageEffect = LyricStageEffect.PETALS
                 }
                 sourcePart = sourcePart.substring(marker.range.last + 1).trimStart()
             }
@@ -514,7 +653,7 @@ fun LyricsEditorScreen(
                 return@forEach
             }
 
-            val prev = oldMain.getOrNull(mainIndex)
+            val prev = aligned.getOrNull(mainIndex)?.takeIf { it >= 0 }?.let { oldMain.getOrNull(it) }
             val next = when {
                 prev != null && prev.text == part -> prev.copy(
                     words = when {
@@ -523,14 +662,19 @@ fun LyricsEditorScreen(
                         else -> prev.words
                     }
                 )
-                prev != null && prev.text.trim() == part.trim() -> prev.copy(text = part)
-                else -> oldMain.firstOrNull { it.text == part }?.copy(id = System.nanoTime())
-                    ?.let { found ->
+                prev != null -> prev.copy(text = part)
+                else -> {
+                    // Linha movida/colada: reaproveita o tempo de uma linha antiga de mesmo texto que ainda
+                    // NÃO foi usada por outra linha. Se não houver, é uma linha nova (sem timestamp).
+                    val fi = oldMain.indices.firstOrNull { it !in usedOld && oldMain[it].text.trim() == part.trim() }
+                    if (fi != null) {
+                        usedOld.add(fi)
+                        val found = oldMain[fi].copy(id = System.nanoTime())
                         found.copy(words = if (parsedWords.isNotEmpty()) mergeWordAnnotations(parsedWords, found.words) else found.words)
-                    }
-                    ?: EditableLine(timeMs = -1L, text = part, words = parsedWords)
+                    } else EditableLine(timeMs = -1L, text = part, words = parsedWords)
+                }
             }
-            rebuilt.add(next.copy(isTranslation = false, isBackground = startsWithBackground))
+            rebuilt.add(next.copy(isTranslation = false, isBackground = startsWithBackground, stageEffect = stageEffect))
             mainIndex++
         }
         lines.clear()
@@ -627,6 +771,7 @@ fun LyricsEditorScreen(
             }
         }
         editorMode = target
+        resetHistory()
     }
 
 
@@ -759,7 +904,8 @@ fun LyricsEditorScreen(
                                 endMs = adjusted.endMs,
                                 agent = adjusted.agent,
                                 isTranslation = adjusted.isTranslation,
-                                isBackground = adjusted.isBackground
+                                isBackground = adjusted.isBackground,
+                                stageEffect = adjusted.stageEffect
                             )
                             // Linha de tradução associada
                             if (adjusted.translationText.isNotBlank() || adjusted.translationWords.any { it.text.isNotBlank() }) {
@@ -779,7 +925,7 @@ fun LyricsEditorScreen(
                                     rebuildTextFromWords(adjusted.translationWords)
                                 } else {
                                     adjusted.translationText
-                                        .replace(Regex("\\{(?:sil|nt|glo|pop|des|ded|eco|zou|zin|sli|typ|fla|vib|rnb|frz|shd|wav)\\}", RegexOption.IGNORE_CASE), "")
+                                        .replace(Regex("\\{(?:sil|nt|glo|pop|des|ded|eco|zou|zin|sli|typ|fla|vib|rnb|frz|shd|wav|stt|sqh|ble|bur|alt)\\}", RegexOption.IGNORE_CASE), "")
                                         .trim()
                                 }
                                 out += LyricLine(
@@ -815,21 +961,63 @@ fun LyricsEditorScreen(
                 }
             }
 
-            Text(
-                track.title,
-                color = Color.White.copy(0.9f),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
-            )
-            Text(
-                track.artist,
-                color = Color.White.copy(0.55f),
-                fontSize = 12.sp,
-                maxLines = 1,
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 4.dp)
-            )
+            Row(
+                Modifier.fillMaxWidth().padding(end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        track.title,
+                        color = Color.White.copy(0.9f),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                    )
+                    Text(
+                        track.artist,
+                        color = Color.White.copy(0.55f),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        modifier = Modifier.padding(start = 20.dp, end = 8.dp, bottom = 4.dp)
+                    )
+                }
+                val canUndo = historyPtr > 0
+                val canRedo = historyPtr in 0 until historySize - 1
+                IconButton(
+                    onClick = { undoEdit() },
+                    enabled = canUndo,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(if (canUndo) 0.14f else 0.06f))
+                        .border(1.dp, Color.White.copy(if (canUndo) 0.25f else 0.10f), CircleShape)
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.Undo,
+                        contentDescription = "Desfazer",
+                        tint = Color.White.copy(if (canUndo) 1f else 0.3f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                IconButton(
+                    onClick = { redoEdit() },
+                    enabled = canRedo,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(if (canRedo) 0.14f else 0.06f))
+                        .border(1.dp, Color.White.copy(if (canRedo) 0.25f else 0.10f), CircleShape)
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.Redo,
+                        contentDescription = "Refazer",
+                        tint = Color.White.copy(if (canRedo) 1f else 0.3f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
 
             if (sourceWasTtml) {
                 Text(
@@ -999,6 +1187,9 @@ fun LyricsEditorScreen(
                             onLongPressWord = { charOffset ->
                                 openWordAnimationFromText(index, line.text, charOffset)
                             },
+                            onOpenStageEffect = {
+                                stageEffectLineIndex = index
+                            },
                             onOpenFx = {
                                 val ensured = line.ensureWords()
                                 lines[index] = ensured
@@ -1021,7 +1212,7 @@ fun LyricsEditorScreen(
                                 }
                             },
                             onSync = {
-                                val t = captureEditorPositionMs()
+                                val t = captureSyncPositionMs()
                                 lines[index] = line.copy(timeMs = t)
                                 val info = lineListState.layoutInfo
                                 info.visibleItemsInfo.firstOrNull { it.index == index }?.let { item ->
@@ -1036,7 +1227,7 @@ fun LyricsEditorScreen(
                             },
                             onLongSync = {
                                 manualTimeTarget = index to null
-                                manualTimeMs = if (line.timeMs >= 0) line.timeMs else captureEditorPositionMs()
+                                manualTimeMs = if (line.timeMs >= 0) line.timeMs else captureSyncPositionMs()
                             },
                             onToggleBackground = {
                                 lines[index] = line.copy(isBackground = !line.isBackground)
@@ -1120,16 +1311,16 @@ fun LyricsEditorScreen(
                                 }
                             },
                             onLineSync = { coords ->
-                                val t = captureEditorPositionMs()
+                                val t = captureSyncPositionMs()
                                 lines[index] = lines[index].copy(timeMs = t)
                                 autoScrollWordList(coords)
                             },
                             onLongLineSync = {
                                 manualTimeTarget = index to null
-                                manualTimeMs = if (lines[index].timeMs >= 0) lines[index].timeMs else captureEditorPositionMs()
+                                manualTimeMs = if (lines[index].timeMs >= 0) lines[index].timeMs else captureSyncPositionMs()
                             },
                             onWordSync = { wordIndex, coords ->
-                                val t = captureEditorPositionMs()
+                                val t = captureSyncPositionMs()
                                 val el = lines[index].ensureWords()
                                 val newWords = el.words.toMutableList()
                                 if (wordIndex in newWords.indices) {
@@ -1144,10 +1335,10 @@ fun LyricsEditorScreen(
                                 val el = lines[index].ensureWords()
                                 val t = el.words.getOrNull(wordIndex)?.timeMs ?: -1L
                                 manualTimeTarget = index to wordIndex
-                                manualTimeMs = if (t >= 0) t else captureEditorPositionMs()
+                                manualTimeMs = if (t >= 0) t else captureSyncPositionMs()
                             },
                             onLastWordEndSync = {
-                                val t = captureEditorPositionMs()
+                                val t = captureSyncPositionMs()
                                 val el = lines[index].ensureWords()
                                 val newWords = el.words.toMutableList()
                                 if (newWords.isNotEmpty()) {
@@ -1162,6 +1353,9 @@ fun LyricsEditorScreen(
                             },
                             onOpenAnimationMenu = { wordIndex ->
                                 animationTarget = AnimationTarget(lineIndex = index, wordIndex = wordIndex)
+                            },
+                            onOpenStageEffect = {
+                                stageEffectLineIndex = index
                             },
                             onWordTextChange = { wordIndex, newText ->
                                 val el = lines[index].ensureWords()
@@ -1535,24 +1729,22 @@ fun LyricsEditorScreen(
                     )
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                Slider(
-                    value = (position.toFloat() / duration).coerceIn(0f, 1f),
-                    onValueChange = {
-                        val target = (it * duration).toLong()
+                // `position` é lido DENTRO destes composables (via lambda): o quadro a quadro do timer só
+                // recompõe o slider e o relógio, não a tela inteira do editor.
+                EditorSeekSlider(
+                    positionProvider = { position },
+                    duration = duration,
+                    accent = appColors.accent,
+                    onSeek = { target ->
                         editorPlayer.seekTo(target)
                         reanchorEditorPosition(target)
-                    },
-                    colors = SliderDefaults.colors(
-                        thumbColor = appColors.accent,
-                        activeTrackColor = appColors.accent,
-                        inactiveTrackColor = Color.White.copy(0.25f)
-                    )
+                    }
                 )
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    LiveEditorClock(editorPlayer, previewIsPlaying, position)
+                    LiveEditorClock(editorPlayer, previewIsPlaying) { position }
                     Text(formatTime(duration), fontSize = 11.sp, color = Color.White.copy(0.6f))
                 }
                 Row(
@@ -1923,11 +2115,28 @@ fun LyricsEditorScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "O marcador é colocado sempre após a palavra/sílaba",
+                        "O marcador é colocado sempre após a palavra/sílaba. Segure um efeito para pré-visualizar.",
                         color = Color.White.copy(0.45f),
                         fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 2.dp, bottom = 12.dp)
+                        modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
                     )
+                    val fxPreviewText = remember(animationTarget) {
+                        val li = target.lineIndex
+                        val wi = target.wordIndex
+                        val raw: String? = when {
+                            li != null && wi != null -> {
+                                val ln = lines.getOrNull(li)
+                                (if (target.isTranslation) ln?.translationWords else ln?.words)?.getOrNull(wi)?.text
+                            }
+                            target.simpleStart != null && target.simpleEnd != null -> {
+                                val a = target.simpleStart.coerceIn(0, simpleText.length)
+                                val b = target.simpleEnd.coerceIn(a, simpleText.length)
+                                simpleText.substring(a, b)
+                            }
+                            else -> null
+                        }
+                        raw?.replace(Regex("\\{[^}]*\\}"), "")?.trim()?.takeIf { it.isNotEmpty() } ?: "Exemplo"
+                    }
                     val options = listOf(
                         Triple(LyricAnimation.GLO, "Piscar", "{glo}"),
                         Triple(LyricAnimation.POP, "Agitar", "{pop}"),
@@ -1944,6 +2153,11 @@ fun LyricsEditorScreen(
                         Triple(LyricAnimation.FRZ, "Congelar", "{frz}"),
                         Triple(LyricAnimation.SHD, "Sombra", "{shd}"),
                         Triple(LyricAnimation.WAV, "Onda", "{wav}"),
+                        Triple(LyricAnimation.STT, "Esticar vertical", "{stt}"),
+                        Triple(LyricAnimation.SQH, "Esticar horizontal", "{sqh}"),
+                        Triple(LyricAnimation.ALT, "Alternar esticar", "{alt}"),
+                        Triple(LyricAnimation.BLE, "Sangrar", "{ble}"),
+                        Triple(LyricAnimation.BUR, "Queimar", "{bur}"),
                         Triple(LyricAnimation.NONE, "Remover", "—")
                     )
                     Column(
@@ -1958,7 +2172,7 @@ fun LyricsEditorScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 row.forEach { (anim, title, tag) ->
-                                    Column(
+                                    Row(
                                         Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(14.dp))
@@ -1972,41 +2186,51 @@ fun LyricsEditorScreen(
                                                 else appColors.accent.copy(0.45f),
                                                 RoundedCornerShape(14.dp)
                                             )
-                                            .clickable {
-                                                // Tradução: se a letra tem palavras com efeito, pede sincronização de tempo
-                                                if (target.isTranslation && target.lineIndex != null) {
-                                                    val li = target.lineIndex
-                                                    val mainLine = lines.getOrNull(li)
-                                                    val anchors = mainLine?.let { mainAnimatedAnchors(it) }.orEmpty()
-                                                    if (anchors.isNotEmpty()) {
-                                                        fxSyncPicker = FxSyncPicker(
-                                                            target = target,
-                                                            animation = anim,
-                                                            anchors = anchors
-                                                        )
-                                                        animationTarget = null
-                                                        return@clickable
+                                            .combinedClickable(
+                                                onClick = {
+                                                    // Tradução: se a letra tem palavras com efeito, pede sincronização de tempo
+                                                    if (target.isTranslation && target.lineIndex != null) {
+                                                        val li = target.lineIndex
+                                                        val mainLine = lines.getOrNull(li)
+                                                        val anchors = mainLine?.let { mainAnimatedAnchors(it) }.orEmpty()
+                                                        if (anchors.isNotEmpty()) {
+                                                            fxSyncPicker = FxSyncPicker(
+                                                                target = target,
+                                                                animation = anim,
+                                                                anchors = anchors
+                                                            )
+                                                            animationTarget = null
+                                                            return@combinedClickable
+                                                        }
+                                                    }
+                                                    applyAnimation(target, anim)
+                                                    animationTarget = null
+                                                },
+                                                onLongClick = {
+                                                    if (anim != LyricAnimation.NONE) {
+                                                        fxHoldPreview = anim to fxPreviewText
                                                     }
                                                 }
-                                                applyAnimation(target, anim)
-                                                animationTarget = null
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 12.dp)
+                                            )
+                                            .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            title,
-                                            color = Color.White,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            tag,
-                                            color = if (anim == LyricAnimation.NONE) Color.White.copy(0.35f)
-                                            else appColors.accent,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            modifier = Modifier.padding(top = 2.dp)
-                                        )
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                title,
+                                                color = Color.White,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                tag,
+                                                color = if (anim == LyricAnimation.NONE) Color.White.copy(0.35f)
+                                                else appColors.accent,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                modifier = Modifier.padding(top = 2.dp)
+                                            )
+                                        }
                                     }
                                 }
                                 if (row.size == 1) Spacer(Modifier.weight(1f))
@@ -2024,6 +2248,138 @@ fun LyricsEditorScreen(
             }
         }
 
+        // Escolher efeito de linha (tela cheia)
+        val stageIdx = stageEffectLineIndex
+        if (stageIdx != null) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { stageEffectLineIndex = null }
+            ) {
+                Column(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                        .background(
+                            Brush.verticalGradient(listOf(Color(0xFF2A2A32), Color(0xFF16161C)))
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { /* consome */ }
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .padding(bottom = 10.dp)
+                ) {
+                    Text(
+                        "Efeito de linha (tela cheia)",
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "Substitui o texto da linha no Now Playing / letras expressivas.",
+                        color = Color.White.copy(0.45f),
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 2.dp, bottom = 12.dp)
+                    )
+                    val stageOptions = listOf(
+                        Triple(LyricStageEffect.FIREWORKS, "Fogos", "{fwk}"),
+                        Triple(LyricStageEffect.FIRE, "Fogo", "{fir}"),
+                        Triple(LyricStageEffect.TRAILS, "Rastros de luz", "{trl}"),
+                        Triple(LyricStageEffect.SPARKS, "Faíscas", "{spk}"),
+                        Triple(LyricStageEffect.RAIN, "Chuva", "{rai}"),
+                        Triple(LyricStageEffect.SNOW, "Neve", "{sno}"),
+                        Triple(LyricStageEffect.PETALS, "Pétalas ao vento", "{pet}"),
+                        Triple(LyricStageEffect.MIX, "Mix aleatório", "{mix}"),
+                        Triple(LyricStageEffect.NONE, "Remover", "—")
+                    )
+                    stageOptions.chunked(2).forEach { row ->
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            row.forEach { (fx, title, tag) ->
+                                Column(
+                                    Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(
+                                            if (fx == LyricStageEffect.NONE) Color.White.copy(0.06f)
+                                            else appColors.accent.copy(0.16f)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (fx == LyricStageEffect.NONE) Color.White.copy(0.12f)
+                                            else appColors.accent.copy(0.45f),
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                        .clickable {
+                                            if (stageIdx in lines.indices) {
+                                                lines[stageIdx] = lines[stageIdx].copy(stageEffect = fx)
+                                            }
+                                            stageEffectLineIndex = null
+                                        }
+                                        .padding(12.dp)
+                                ) {
+                                    Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                    Text(
+                                        tag,
+                                        color = if (fx == LyricStageEffect.NONE) Color.White.copy(0.35f) else appColors.accent,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(top = 2.dp)
+                                    )
+                                }
+                            }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    TextButton(
+                        onClick = { stageEffectLineIndex = null },
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Text("Cancelar", color = Color.White.copy(0.65f))
+                    }
+                }
+            }
+        }
+
+        // Pré-visualização em tela cheia ao segurar um efeito (duração configurável)
+        val hold = fxHoldPreview
+        if (hold != null) {
+            val (holdAnim, holdText) = hold
+            val previewMs = editorContext
+                .getSharedPreferences("tolete", android.content.Context.MODE_PRIVATE)
+                .getLong("lyrics_editor_fx_preview_ms", 5_000L)
+                .coerceIn(1_000L, 15_000L)
+            LaunchedEffect(holdAnim, holdText, previewMs) {
+                kotlinx.coroutines.delay(previewMs)
+                fxHoldPreview = null
+            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { fxHoldPreview = null },
+                contentAlignment = Alignment.Center
+            ) {
+                LyricFxPreview(
+                    animation = holdAnim,
+                    sampleText = holdText,
+                    primary = Color.White,
+                    secondary = Color.White.copy(alpha = 0.55f),
+                    fontSize = 36.sp
+                )
+            }
+        }
 
     }
 
@@ -2067,6 +2423,8 @@ private fun LineBox(
     onTextChange: (String) -> Unit,
     onLongPressWord: (Int) -> Unit,
     onOpenFx: () -> Unit,
+    /** Efeito de linha inteira ({fwk} {fir} {trl} {spk} {mix}). */
+    onOpenStageEffect: () -> Unit = {},
     onPlayLine: () -> Unit,
     onSync: () -> Unit,
     onLongSync: () -> Unit = {},
@@ -2169,6 +2527,32 @@ private fun LineBox(
                 .clickable(onClick = onOpenFx)
                 .padding(horizontal = 8.dp, vertical = 6.dp)
         )
+        // Efeito de linha inteira: mostra o efeito atual (fwk/fir/trl/spk/mix) ou "FX*" quando não há.
+        Text(
+            text = when (line.stageEffect) {
+                LyricStageEffect.FIREWORKS -> "fwk"
+                LyricStageEffect.FIRE -> "fir"
+                LyricStageEffect.TRAILS -> "trl"
+                LyricStageEffect.SPARKS -> "spk"
+                LyricStageEffect.MIX -> "mix"
+                LyricStageEffect.RAIN -> "rai"
+                LyricStageEffect.SNOW -> "sno"
+                LyricStageEffect.PETALS -> "pet"
+                LyricStageEffect.NONE -> "FX*"
+            },
+            color = if (line.stageEffect != LyricStageEffect.NONE) Color.Black else Color.White.copy(0.65f),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .padding(start = 4.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(
+                    if (line.stageEffect != LyricStageEffect.NONE) accent
+                    else Color.White.copy(0.10f)
+                )
+                .clickable(onClick = onOpenStageEffect)
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+        )
         IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
             Icon(
                 Icons.Rounded.Delete,
@@ -2197,6 +2581,7 @@ private fun WordLineBox(
     onToggleSyllable: (Int) -> Unit = {},
     onToggleBackground: () -> Unit,
     onOpenAnimationMenu: (Int) -> Unit,
+    onOpenStageEffect: () -> Unit = {},
     onAddWord: () -> Unit,
     onDeleteWord: (Int) -> Unit,
     onDeleteLine: () -> Unit,
@@ -2278,6 +2663,31 @@ private fun WordLineBox(
                     .clip(RoundedCornerShape(7.dp))
                     .background(if (line.isBackground) accent else Color.White.copy(0.10f))
                     .clickable(onClick = onToggleBackground)
+                    .padding(horizontal = 7.dp, vertical = 6.dp)
+            )
+            Text(
+                text = when (line.stageEffect) {
+                    LyricStageEffect.FIREWORKS -> "fwk"
+                    LyricStageEffect.FIRE -> "fir"
+                    LyricStageEffect.TRAILS -> "trl"
+                    LyricStageEffect.SPARKS -> "spk"
+                    LyricStageEffect.MIX -> "mix"
+                    LyricStageEffect.RAIN -> "rai"
+                    LyricStageEffect.SNOW -> "sno"
+                    LyricStageEffect.PETALS -> "pet"
+                    LyricStageEffect.NONE -> "FX*"
+                },
+                color = if (line.stageEffect != LyricStageEffect.NONE) Color.Black else Color.White.copy(0.65f),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .padding(horizontal = 2.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(
+                        if (line.stageEffect != LyricStageEffect.NONE) accent
+                        else Color.White.copy(0.10f)
+                    )
+                    .clickable(onClick = onOpenStageEffect)
                     .padding(horizontal = 7.dp, vertical = 6.dp)
             )
             IconButton(onClick = onDeleteLine, modifier = Modifier.size(32.dp)) {
@@ -2367,6 +2777,11 @@ private fun WordLineBox(
                             LyricAnimation.FRZ -> "frz"
                             LyricAnimation.SHD -> "shd"
                             LyricAnimation.WAV -> "wav"
+                            LyricAnimation.STT -> "stt"
+                            LyricAnimation.SQH -> "sqh"
+                            LyricAnimation.ALT -> "alt"
+                            LyricAnimation.BLE -> "ble"
+                            LyricAnimation.BUR -> "bur"
                             LyricAnimation.NONE -> "FX"
                         },
                         color = if (word.animation == LyricAnimation.NONE) Color.White.copy(0.45f) else accent,
@@ -2508,7 +2923,47 @@ private fun animationMarker(animation: LyricAnimation): String = when (animation
     LyricAnimation.FRZ -> "{frz}"
     LyricAnimation.SHD -> "{shd}"
     LyricAnimation.WAV -> "{wav}"
+    LyricAnimation.STT -> "{stt}"
+    LyricAnimation.SQH -> "{sqh}"
+    LyricAnimation.ALT -> "{alt}"
+    LyricAnimation.BLE -> "{ble}"
+    LyricAnimation.BUR -> "{bur}"
     LyricAnimation.NONE -> ""
+}
+
+/**
+ * Alinha duas listas de textos em ordem (prefixo/sufixo iguais + LCS no meio). Retorna, para cada item
+ * novo, o índice do item antigo correspondente ou -1 se o item é novo.
+ */
+private fun alignLinesByText(old: List<String>, new: List<String>): IntArray {
+    val res = IntArray(new.size) { -1 }
+    var pre = 0
+    while (pre < old.size && pre < new.size && old[pre] == new[pre]) { res[pre] = pre; pre++ }
+    var suf = 0
+    while (suf < old.size - pre && suf < new.size - pre &&
+        old[old.size - 1 - suf] == new[new.size - 1 - suf]
+    ) {
+        res[new.size - 1 - suf] = old.size - 1 - suf
+        suf++
+    }
+    val on = old.size - pre - suf
+    val nn = new.size - pre - suf
+    if (on <= 0 || nn <= 0) return res
+    // LCS clássico no miolo
+    val dp = Array(on + 1) { IntArray(nn + 1) }
+    for (i in on - 1 downTo 0) for (j in nn - 1 downTo 0) {
+        dp[i][j] = if (old[pre + i] == new[pre + j]) dp[i + 1][j + 1] + 1 else maxOf(dp[i + 1][j], dp[i][j + 1])
+    }
+    var i = 0
+    var j = 0
+    while (i < on && j < nn) {
+        when {
+            old[pre + i] == new[pre + j] -> { res[pre + j] = pre + i; i++; j++ }
+            dp[i + 1][j] >= dp[i][j + 1] -> i++
+            else -> j++
+        }
+    }
+    return res
 }
 
 private fun wordsWithMarkers(words: List<EditableWord>, fallback: String): String {
@@ -2572,7 +3027,7 @@ private fun expandEditableWords(words: List<EditableWord>): List<EditableWord> =
 private fun addAnimationMarker(text: String, startOffset: Int, endOffset: Int, animation: LyricAnimation): String {
     val start = startOffset.coerceIn(0, text.length)
     val end = endOffset.coerceIn(start, text.length)
-    val markerRegex = Regex("\\{(?:glo|pop|des|ded|eco|zou|zin|sli|typ|fla|vib|rnb|frz|shd|wav)\\}", RegexOption.IGNORE_CASE)
+    val markerRegex = Regex("\\{(?:glo|pop|des|ded|eco|zou|zin|sli|typ|fla|vib|rnb|frz|shd|wav|stt|sqh|ble|bur|alt)\\}", RegexOption.IGNORE_CASE)
     var suffixEnd = end
     while (true) {
         val existing = markerRegex.find(text, suffixEnd)?.takeIf { it.range.first == suffixEnd } ?: break
@@ -2601,6 +3056,7 @@ private data class EditableLine(
     val isBackground: Boolean = false,
     val translationText: String = "",
     val translationWords: List<EditableWord> = emptyList(),
+    val stageEffect: LyricStageEffect = LyricStageEffect.NONE,
     val id: Long = System.nanoTime()
 ) {
     fun ensureWords(): EditableLine {
@@ -2645,6 +3101,25 @@ fun lyricLinesToTagText(lines: List<LyricLine>): String {
 }
 
 
+/** Slider de posição. Lê `position` aqui dentro (lambda) para o timer não recompor a tela toda. */
+@Composable
+private fun EditorSeekSlider(
+    positionProvider: () -> Long,
+    duration: Long,
+    accent: Color,
+    onSeek: (Long) -> Unit
+) {
+    Slider(
+        value = (positionProvider().toFloat() / duration).coerceIn(0f, 1f),
+        onValueChange = { onSeek((it * duration).toLong()) },
+        colors = SliderDefaults.colors(
+            thumbColor = accent,
+            activeTrackColor = accent,
+            inactiveTrackColor = Color.White.copy(0.25f)
+        )
+    )
+}
+
 /**
  * Contador ao vivo do editor (m:ss.mmm). Tem estado próprio e lê o player a cada quadro,
  * então só este Text recompõe (e não a tela inteira do editor).
@@ -2657,11 +3132,13 @@ fun lyricLinesToTagText(lines: List<LyricLine>): String {
 private fun LiveEditorClock(
     player: androidx.media3.exoplayer.ExoPlayer,
     playing: Boolean,
-    fallbackMs: Long
+    fallbackProvider: () -> Long
 ) {
     var ms by remember(player) { mutableLongStateOf(player.currentPosition) }
     // Parado (seek, toque numa linha...): acompanha a posição que a tela já calculou.
-    LaunchedEffect(player, playing, if (playing) 0L else fallbackMs) {
+    // Tocando, `position` NÃO é lido aqui (o relógio usa o player direto, a cada quadro).
+    val fallbackKey = if (playing) 0L else fallbackProvider()
+    LaunchedEffect(player, playing, fallbackKey) {
         ms = player.currentPosition
         while (playing) {
             androidx.compose.runtime.withFrameMillis { }
@@ -2703,4 +3180,29 @@ private fun LiveEditorClock(
         fontSize = 11.sp,
         color = Color.White.copy(0.85f)
     )
+}
+
+
+/** Estado do editor para desfazer/refazer: linhas (imutáveis) + texto do modo Texto. */
+private data class EditorSnapshot(val lines: List<EditableLine>, val simple: String)
+
+/**
+ * Classifica a mudança entre dois estados para fundir digitação seguida num passo só:
+ * -3 = só o texto simples; índice (>= 0) = só o texto de UMA linha; -1 = qualquer outra coisa.
+ */
+private fun editorEditKind(prev: EditorSnapshot, next: EditorSnapshot): Long {
+    if (prev.lines == next.lines) return if (prev.simple != next.simple) -3L else -1L
+    if (prev.lines.size != next.lines.size) return -1L
+    var changed = -1
+    for (i in prev.lines.indices) {
+        val a = prev.lines[i]
+        val b = next.lines[i]
+        if (a === b || a == b) continue
+        if (changed >= 0) return -1L
+        changed = i
+    }
+    if (changed < 0) return -1L
+    val a = prev.lines[changed]
+    val b = next.lines[changed]
+    return if (a.copy(text = b.text, translationText = b.translationText) == b) changed.toLong() else -1L
 }

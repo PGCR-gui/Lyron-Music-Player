@@ -17,6 +17,34 @@ import java.util.Locale
  */
 object AlphaSort {
 
+    /** Artigos a ignorar no começo (já normalizados, minúsculos). Vazio = desligado. */
+    @Volatile private var articles: List<String> = emptyList()
+
+    /**
+     * Liga/desliga a opção "Ignorar artigos" (Configurações › Biblioteca). [csv] é a lista
+     * separada por vírgula (ex.: "O, A, OS, AS, The").
+     */
+    fun configureArticles(enabled: Boolean, csv: String) {
+        articles = if (!enabled) emptyList() else csv.split(',')
+            .map { normalize(it.trim()) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .sortedByDescending { it.length }
+    }
+
+    /** Remove um artigo inicial seguido de espaço ("the beatles" → "beatles"). */
+    private fun stripArticle(k: String): String {
+        val list = articles
+        if (list.isEmpty()) return k
+        for (a in list) {
+            if (k.length > a.length + 1 && k.startsWith(a) && k[a.length].isWhitespace()) {
+                val rest = k.substring(a.length + 1).trimStart()
+                if (rest.isNotEmpty()) return rest
+            }
+        }
+        return k
+    }
+
     /** Diacríticos que sobram depois de decompor (NFD): acentos, cedilha, til… */
     private val marks = Regex("\\p{M}")
 
@@ -33,11 +61,11 @@ object AlphaSort {
     fun key(text: String?, firstLetterOrder: Boolean): String {
         val raw = text?.trim().orEmpty()
         if (raw.isEmpty()) return raw
-        if (!firstLetterOrder) return raw.lowercase(Locale.ROOT)
+        if (!firstLetterOrder) return stripArticle(raw.lowercase(Locale.ROOT))
         val norm = normalize(raw)
         var start = 0
         while (start < norm.length && !norm[start].isLetterOrDigit()) start++
-        return if (start == 0) norm else norm.substring(start)
+        return stripArticle(if (start == 0) norm else norm.substring(start))
     }
 
     /**

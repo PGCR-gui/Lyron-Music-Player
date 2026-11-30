@@ -11,6 +11,7 @@ import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -34,6 +35,25 @@ internal fun createEditorPreviewPlayer(context: Context, track: Track): ExoPlaye
         track.codec?.contains("DSD", ignoreCase = true) == true ||
         track.codec?.contains("DSF", ignoreCase = true) == true
 
+    // Sem limite, o Media3 dimensiona a AudioTrack para 8x de velocidade (~4 s de áudio
+    // pré-enfileirado). Pausar/retomar descartava esse áudio e a música pulava ~4 s.
+    // O editor só vai até 1x, então o buffer fica no tamanho normal.
+    val bufferSizeProvider = object : DefaultAudioSink.AudioTrackBufferSizeProvider {
+        private val base = DefaultAudioTrackBufferSizeProvider.Builder().build()
+        override fun getBufferSizeInBytes(
+            minBufferSizeInBytes: Int,
+            encoding: Int,
+            outputMode: Int,
+            pcmFrameSize: Int,
+            sampleRate: Int,
+            bitrate: Int,
+            maxAudioTrackPlaybackSpeed: Double
+        ): Int = base.getBufferSizeInBytes(
+            minBufferSizeInBytes, encoding, outputMode, pcmFrameSize,
+            sampleRate, bitrate, minOf(maxAudioTrackPlaybackSpeed, 1.0)
+        )
+    }
+
     val renderersFactory = object : DefaultRenderersFactory(appContext) {
         override fun buildAudioSink(
             context: Context,
@@ -51,6 +71,7 @@ internal fun createEditorPreviewPlayer(context: Context, track: Track): ExoPlaye
                     )
                 )
                 .setEnableAudioOutputPlaybackParameters(true)
+                .setAudioTrackBufferSizeProvider(bufferSizeProvider)
                 .build()
         }
 

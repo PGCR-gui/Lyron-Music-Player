@@ -67,6 +67,9 @@ class LyricsPopupCustomizeActivity : ComponentActivity() {
             var expressive by remember {
                 mutableStateOf(LyricsPopupOverlay.isExpressive(this@LyricsPopupCustomizeActivity))
             }
+            var expressiveTranslation by remember {
+                mutableStateOf(prefs.getBoolean("lyrics_expressive_translation", true))
+            }
 
             fun persist() {
                 prefs.edit()
@@ -133,10 +136,28 @@ class LyricsPopupCustomizeActivity : ComponentActivity() {
                         }
                     )
                 }
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Tradução nas Letras Expressivas", color = Color.White, fontWeight = FontWeight.Medium)
+                        Text(
+                            "Mostra a linha de tradução ({tr}) junto das palavras, quando a letra tem uma.",
+                            color = Color.White.copy(0.5f),
+                            fontSize = 12.sp
+                        )
+                    }
+                    Switch(
+                        checked = expressiveTranslation,
+                        onCheckedChange = {
+                            expressiveTranslation = it
+                            prefs.edit().putBoolean("lyrics_expressive_translation", it).apply()
+                        }
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "Aviso: só funciona em músicas com letra palavra por palavra (word by word); nas demais, " +
-                        "o popup simples é usado. Linhas de tradução ({tr}) não são exibidas nas Letras Expressivas.",
+                        "o popup simples é usado.",
                     color = Color.White.copy(0.55f),
                     fontSize = 12.sp
                 )
@@ -146,7 +167,10 @@ class LyricsPopupCustomizeActivity : ComponentActivity() {
                 Spacer(Modifier.height(8.dp))
                 LyricsPopupOverlay.PopupTheme.entries.forEach { theme ->
                     val selected = themeId == theme.id
-                    val colors = LyricsPopupOverlay.themeColors(theme.id, prefs)
+                    val colors = if (theme == LyricsPopupOverlay.PopupTheme.COVER &&
+                        LyricsPopupOverlay.currentCoverColors() == null
+                    ) 0xFF3A1C71.toInt() to 0xFF1B6B7A.toInt()
+                    else LyricsPopupOverlay.themeColors(theme.id, prefs)
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -180,6 +204,12 @@ class LyricsPopupCustomizeActivity : ComponentActivity() {
                             if (theme == LyricsPopupOverlay.PopupTheme.DYNAMIC) {
                                 Text(
                                     "Usa as cores das letras do app",
+                                    color = Color.White.copy(0.5f),
+                                    fontSize = 12.sp
+                                )
+                            } else if (theme == LyricsPopupOverlay.PopupTheme.COVER) {
+                                Text(
+                                    "Letra, borda e fundo vêm da capa da música tocando",
                                     color = Color.White.copy(0.5f),
                                     fontSize = 12.sp
                                 )

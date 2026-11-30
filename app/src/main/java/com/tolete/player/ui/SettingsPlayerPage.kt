@@ -88,7 +88,7 @@ internal fun PlayerPage(
     onLiveWaveformEnabledChange: (Boolean) -> Unit = {},
     liveWaveformFps: Int = 30,
     onLiveWaveformFpsChange: (Int) -> Unit = {},
-    immersiveNowPlaying: Boolean = true,
+    immersiveNowPlaying: Boolean = false,
     onImmersiveNowPlayingChange: (Boolean) -> Unit = {},
     audioOutput: AudioOutputBackend = AudioOutputBackend.DEFAULT,
     onAudioOutputChange: (AudioOutputBackend) -> Unit = {},
@@ -289,6 +289,34 @@ internal fun PlayerPage(
                     }
                 )
             }
+            if (expressive) {
+                var showTr by remember {
+                    mutableStateOf(
+                        context.getSharedPreferences("tolete", android.content.Context.MODE_PRIVATE)
+                            .getBoolean(LyricsPopupOverlay.KEY_EXPRESSIVE_SHOW_TR, false)
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Tradução nas Letras Expressivas", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            "Mostra a linha {tr} um pouco acima da primeira palavra ou abaixo da última, " +
+                                "conforme a posição da linha principal na tela.",
+                            fontSize = 12.sp,
+                            color = Color.White.copy(0.55f)
+                        )
+                    }
+                    Switch(
+                        checked = showTr,
+                        onCheckedChange = {
+                            showTr = it
+                            context.getSharedPreferences("tolete", android.content.Context.MODE_PRIVATE)
+                                .edit().putBoolean(LyricsPopupOverlay.KEY_EXPRESSIVE_SHOW_TR, it).apply()
+                        }
+                    )
+                }
+            }
             Spacer(Modifier.height(8.dp))
             Row(
                 Modifier
@@ -307,8 +335,8 @@ internal fun PlayerPage(
                 Spacer(Modifier.width(10.dp))
                 Text(
                     "Aviso: as Letras Expressivas só aparecem em músicas com letra palavra por palavra (word by word). " +
-                        "Nas demais, o popup simples continua sendo usado. Linhas de tradução ({tr}) não são exibidas " +
-                        "nas Letras Expressivas.",
+                        "Nas demais, o popup simples continua sendo usado. Várias linhas comuns no mesmo tempo " +
+                        "aparecem juntas; tradução {tr} é opcional (interruptor acima).",
                     fontSize = 12.sp,
                     color = Color.White.copy(0.65f)
                 )

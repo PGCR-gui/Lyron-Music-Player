@@ -8,6 +8,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -26,7 +28,10 @@ object RetrospectiveReminder {
     const val EXTRA_PERIOD = "period" // weekly | monthly | yearly
     const val ACTION_CHECK_REMINDER = "com.tolete.player.CHECK_RETROSPECTIVE_REMINDER"
 
-    private const val CHANNEL_ID = "lyron_retrospective"
+    // Canal novo (v2): o som de um canal já criado não pode ser trocado por código, então o canal
+    // antigo é removido e recriado com o som "Diamond Rush – Checkpoint".
+    private const val CHANNEL_ID = "lyron_retrospective_v2"
+    private const val OLD_CHANNEL_ID = "lyron_retrospective"
     private const val PREFS = "lyron_retrospective_reminders"
     private const val KEY_LAST_WEEKLY = "last_weekly_id"
     private const val KEY_LAST_MONTHLY = "last_monthly_id"
@@ -37,9 +42,15 @@ object RetrospectiveReminder {
     private const val ID_MONTHLY = 7102
     private const val ID_YEARLY = 7103
 
+    private fun soundUri(ctx: Context): Uri =
+        Uri.parse("android.resource://${ctx.packageName}/${R.raw.retrospective_notification}")
+
     private fun ensureChannel(ctx: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (nm.getNotificationChannel(OLD_CHANNEL_ID) != null) {
+            nm.deleteNotificationChannel(OLD_CHANNEL_ID)
+        }
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(
                 NotificationChannel(
@@ -48,6 +59,13 @@ object RetrospectiveReminder {
                     NotificationManager.IMPORTANCE_DEFAULT
                 ).apply {
                     description = "Lembretes semanais, mensais e anuais para exportar a retrospectiva"
+                    setSound(
+                        soundUri(ctx),
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
                 }
             )
         }

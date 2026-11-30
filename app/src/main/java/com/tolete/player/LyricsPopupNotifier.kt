@@ -25,7 +25,7 @@ object LyricsPopupNotifier {
     const val ACTION_CUSTOMIZE = "com.tolete.player.LYRICS_POPUP_CUSTOMIZE"
     /** Desativa o popup só até a próxima música (não desliga a preferência global). */
     const val ACTION_SKIP_UNTIL_NEXT = "com.tolete.player.LYRICS_POPUP_SKIP_UNTIL_NEXT"
-    /** Abre a busca manual de letras (activity transparente / deep-link no app). */
+    /** Abre a busca manual de letras em pop-up (LyricsManualSearchActivity). */
     const val ACTION_MANUAL_SEARCH = "com.tolete.player.LYRICS_POPUP_MANUAL_SEARCH"
 
     private fun ensureChannel(ctx: Context) {
@@ -156,14 +156,13 @@ class LyricsPopupActionReceiver : BroadcastReceiver() {
                 Toast.makeText(context, "Popup pausado até a próxima música", Toast.LENGTH_SHORT).show()
             }
             LyricsPopupNotifier.ACTION_MANUAL_SEARCH -> {
-                // Abre o app na busca manual de letras (deep-link interno)
-                val i = Intent(context, Class.forName("com.tolete.player.MainActivity"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    .putExtra("open_manual_lyrics_search", true)
+                // Busca manual em pop-up próprio (não abre o app).
+                val i = Intent(context, LyricsManualSearchActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
                 try {
                     context.startActivity(i)
                 } catch (_: Exception) {
-                    Toast.makeText(context, "Abra o app e use a busca manual de letras", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Não foi possível abrir a busca manual", Toast.LENGTH_SHORT).show()
                 }
             }
         }

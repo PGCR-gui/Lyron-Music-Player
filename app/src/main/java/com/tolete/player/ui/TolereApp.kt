@@ -158,8 +158,10 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
@@ -217,6 +219,12 @@ val LocalUiFontFamily = staticCompositionLocalOf<FontFamily?> { null }
  * Lida por listas ordenadas e pelo índice lateral A–Z.
  */
 internal val LocalFirstLetterOrder = androidx.compose.runtime.compositionLocalOf { false }
+
+/** Assinatura da opção "Ignorar artigos": muda quando liga/desliga ou a lista é editada (chave de remember). */
+internal val LocalArticlesSignature = androidx.compose.runtime.compositionLocalOf { "" }
+
+/** Ordem inicial na página do artista: (álbuns: "year"/"name", músicas: "album"/"year"/"title"/"duration"). */
+internal val LocalArtistSortDefaults = androidx.compose.runtime.compositionLocalOf { "year" to "title" }
 internal val LocalAlphabetScrollerStyle =
     androidx.compose.runtime.compositionLocalOf { MusicViewModel.AlphabetScrollerStyle.GLASS }
 
@@ -365,6 +373,7 @@ fun TolereApp(
     val lyricsFontSize by vm.lyricsFontSize.collectAsStateWithLifecycle()
     val lyricsPrimaryColor by vm.lyricsPrimaryColor.collectAsStateWithLifecycle()
     val lyricsSecondaryColor by vm.lyricsSecondaryColor.collectAsStateWithLifecycle()
+    val lyricsCoverDynamic by vm.lyricsCoverDynamic.collectAsStateWithLifecycle()
     val lyricsBorderColor by vm.lyricsBorderColor.collectAsStateWithLifecycle()
     val lyricsBorderWidth by vm.lyricsBorderWidth.collectAsStateWithLifecycle()
     val lyricsBackingBorderColor by vm.lyricsBackingBorderColor.collectAsStateWithLifecycle()
@@ -433,6 +442,13 @@ fun TolereApp(
 
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
 
+    // Animação de capas flutuando ao iniciar reprodução aleatória (embaralhar e tocar todas)
+    var shuffleFlyCovers by remember { mutableStateOf<List<String?>>(emptyList()) }
+    var showShuffleFlyAnim by remember { mutableStateOf(false) }
+    // 0 = Now Playing totalmente abaixo da tela, 1 = no lugar. Lido só dentro de graphicsLayer
+    // (não recompõe o app inteiro a cada frame).
+    val shuffleLift = remember { androidx.compose.runtime.mutableFloatStateOf(1f) }
+
     // Pilha simples para o botão voltar do sistema restaurar a tela anterior
     // (ex.: NowPlaying → Artista → voltar restaura NowPlaying)
     var returnToNowPlaying by remember { mutableStateOf(false) }
@@ -477,6 +493,24 @@ fun TolereApp(
     var createPlaylistInitialTrack by remember { mutableStateOf<Track?>(null) }
     var createPlaylistInitialTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     val selectionMode = selectedTrackIds.isNotEmpty()
+
+    fun playShuffledWithFlyAnim(list: List<Track>) {
+        if (list.isEmpty()) return
+        val shuffled = list.shuffled()
+        val covers = shuffled.map { it.artPath }
+            .filter { !it.isNullOrBlank() }
+            .distinct()
+            .take(48)
+        if (covers.isNotEmpty()) {
+            shuffleLift.floatValue = 0f
+            shuffleFlyCovers = covers
+            showShuffleFlyAnim = true
+            // O Now Playing já sobe junto com as capas (ver ShuffleFlyCoversOverlay)
+            showNowPlaying = true
+        }
+        vm.playTracks(shuffled, 0)
+        if (covers.isEmpty()) showNowPlaying = true
+    }
 
     var showLastFm by remember { mutableStateOf(false) }
     var showLastFmTrackInfoInNowPlaying by remember { mutableStateOf(false) }
@@ -611,6 +645,12 @@ fun TolereApp(
         LocalGlassBackdropOrigin provides backdropOrigin,
         LocalScrollerHost provides scrollerHost,
         LocalFirstLetterOrder provides librarySettings.firstLetterOrder,
+        LocalArticlesSignature provides (
+            if (librarySettings.ignoreArticles) librarySettings.ignoredArticles else ""
+        ),
+        LocalArtistSortDefaults provides (
+            librarySettings.artistAlbumSortDefault to librarySettings.artistTrackSortDefault
+        ),
         LocalAlphabetScrollerStyle provides alphabetScrollerStyle,
         LocalWaveformTheme provides waveformTheme
     ) {
@@ -766,10 +806,7 @@ fun TolereApp(
                                 onOpenHelp = { showHelp = true },
                                 onOpenSettings = { settingsPage = SettingsPage.MENU },
                                 onPlayAllShuffled = if (filter == null && !isSearching) {
-                                    {
-                                        val list = tracks
-                                        if (list.isNotEmpty()) vm.playTracks(list.shuffled(), 0)
-                                    }
+                                    { playShuffledWithFlyAnim(tracks) }
                                 } else null,
                                 onOpenFileManager = if (filter == null && !isSearching) {
                                     {
@@ -1001,7 +1038,7 @@ fun TolereApp(
                                             vm.openAlbum(it)
                                         },
                                         onPlayAll = { vm.playTracks(artistTracks, 0) },
-                                        onShuffle = { vm.playTracks(artistTracks.shuffled(), 0) },
+                                        onShuffle = { playShuffledWithFlyAnim(artistTracks) },
                                         onPlayTracks = { list, index ->
                                             if (selectionMode) {
                                                 val track = list.getOrNull(index)
@@ -1064,9 +1101,7 @@ fun TolereApp(
                                         selectedIds = selectedTrackIds,
                                         selectionMode = selectionMode,
                                         onPlayAll = { vm.playTracks(albumTracks, 0) },
-                                        onShuffle = {
-                                            vm.playTracks(albumTracks.shuffled(), 0)
-                                        },
+                                        onShuffle = { playShuffledWithFlyAnim(albumTracks) },
                                         onOpenArtist = { name ->
                                             previousFilter = filter
                                             returnToNowPlaying = false
@@ -1107,7 +1142,7 @@ fun TolereApp(
                                         selectedIds = selectedTrackIds,
                                         selectionMode = selectionMode,
                                         onPlayAll = { if (visible.isNotEmpty()) vm.playTracks(visible, 0) },
-                                        onShuffle = { if (visible.isNotEmpty()) vm.playTracks(visible.shuffled(), 0) },
+                                        onShuffle = { if (visible.isNotEmpty()) playShuffledWithFlyAnim(visible) },
                                         onTrackClick = { index, track ->
                                             if (selectionMode) {
                                                 selectedTrackIds = if (track.id in selectedTrackIds)
@@ -1148,10 +1183,7 @@ fun TolereApp(
                                                 IconButton(
                                                     onClick = {
                                                         val all = listTracks
-                                                        if (all.isNotEmpty()) {
-                                                            val shuffled = all.shuffled()
-                                                            vm.playTracks(shuffled, 0)
-                                                        }
+                                                        if (all.isNotEmpty()) playShuffledWithFlyAnim(all)
                                                     }
                                                 ) {
                                                     Icon(
@@ -1515,6 +1547,10 @@ fun TolereApp(
                     },
                     onMinDurationSecChange = vm::setMinDurationSec,
                     onFirstLetterOrderChange = vm::setFirstLetterOrder,
+                    onIgnoreArticlesChange = vm::setIgnoreArticles,
+                    onIgnoredArticlesChange = vm::setIgnoredArticles,
+                    onArtistAlbumSortDefaultChange = vm::setArtistAlbumSortDefault,
+                    onArtistTrackSortDefaultChange = vm::setArtistTrackSortDefault,
                     onArtistAutoFetchModeChange = vm::setArtistAutoFetchMode,
                     allFilesMode = allFilesMode,
                     onAllFilesModeChange = vm::setAllFilesMode,
@@ -1613,6 +1649,8 @@ fun TolereApp(
                     onLyricsFontSizeChange = vm::setLyricsFontSize,
                     lyricsPrimaryColor = lyricsPrimaryColor,
                     onLyricsPrimaryColorChange = vm::setLyricsPrimaryColor,
+                    lyricsCoverDynamic = lyricsCoverDynamic,
+                    onLyricsCoverDynamicChange = vm::setLyricsCoverDynamic,
                     lyricsSecondaryColor = lyricsSecondaryColor,
                     onLyricsSecondaryColorChange = vm::setLyricsSecondaryColor,
                     lyricsBorderColor = lyricsBorderColor,
@@ -1874,9 +1912,20 @@ fun TolereApp(
                 )
             }
 
+            val liftScreenHPx = with(LocalDensity.current) {
+                LocalConfiguration.current.screenHeightDp.dp.toPx()
+            }
             AnimatedVisibility(
                 visible = showNowPlaying && nowPlaying != null,
-                enter = slideInVertically(tween(320)) { it } + fadeIn(tween(240)),
+                modifier = Modifier.graphicsLayer {
+                    // Durante a animação das capas, o Now Playing é "levantado" por elas
+                    translationY = if (showShuffleFlyAnim) (1f - shuffleLift.floatValue) * liftScreenHPx else 0f
+                },
+                enter = if (showShuffleFlyAnim) {
+                    fadeIn(tween(120))
+                } else {
+                    slideInVertically(tween(320)) { it } + fadeIn(tween(240))
+                },
                 exit = slideOutVertically(tween(280)) { it } + fadeOut(tween(200))
             ) {
                 // Registrado dentro do overlay para ter prioridade máxima sobre seções/Home/Last.fm
@@ -1888,6 +1937,8 @@ fun TolereApp(
                         ?.trackIds
                         ?.contains(current.id) == true
                     val playerDur by vm.durationMs.collectAsStateWithLifecycle()
+                    // Tema dinâmico das letras: cores da capa (vale para o Tocando agora e para o vídeo).
+                    val coverPal = rememberLyricsCoverPalette(current.artPath, lyricsCoverDynamic)
                     NowPlayingScreen(
                         track = current,
                         isPlaying = isPlaying,
@@ -1962,17 +2013,17 @@ fun TolereApp(
                         milkPresetOrder = milkPresetOrder,
                         milkFavoritesOnly = milkFavoritesOnly,
                         lyricsFontSize = lyricsFontSize,
-                        lyricsPrimaryColor = lyricsPrimaryColor,
-                        lyricsSecondaryColor = lyricsSecondaryColor,
-                        lyricsBorderColor = lyricsBorderColor,
+                        lyricsPrimaryColor = coverPal?.primary ?: lyricsPrimaryColor,
+                        lyricsSecondaryColor = coverPal?.let { (it.primary and 0xFFFFFF) or 0x66000000 } ?: lyricsSecondaryColor,
+                        lyricsBorderColor = coverPal?.border ?: lyricsBorderColor,
                         lyricsBorderWidth = lyricsBorderWidth,
-                        lyricsBackingBorderColor = lyricsBackingBorderColor,
+                        lyricsBackingBorderColor = coverPal?.border ?: lyricsBackingBorderColor,
                         lyricsBackingBorderWidth = lyricsBackingBorderWidth,
-                        lyricsTranslationBorderColor = lyricsTranslationBorderColor,
+                        lyricsTranslationBorderColor = coverPal?.border ?: lyricsTranslationBorderColor,
                         lyricsTranslationBorderWidth = lyricsTranslationBorderWidth,
-                        lyricsTranslationColor = lyricsTranslationColor,
-                        lyricsBackingColor = lyricsBackingColor,
-                        lyricsBackingSecondaryColor = lyricsBackingSecondaryColor,
+                        lyricsTranslationColor = coverPal?.translation ?: lyricsTranslationColor,
+                        lyricsBackingColor = coverPal?.translation ?: lyricsBackingColor,
+                        lyricsBackingSecondaryColor = coverPal?.let { (it.translation and 0xFFFFFF) or 0x66000000 } ?: lyricsBackingSecondaryColor,
                         playCount = vm.playCountOf(current.id),
                         firstPlayedAt = vm.firstPlayedAtOf(current.id).takeIf { it > 0L },
                         lastPlayedAt = vm.lastPlayedAt(current.id),
@@ -2274,6 +2325,20 @@ fun TolereApp(
                     }
                 )
             }
+
+            // Animação de capas flutuando (embaralhar e tocar)
+            if (showShuffleFlyAnim && shuffleFlyCovers.isNotEmpty()) {
+                ShuffleFlyCoversOverlay(
+                    covers = shuffleFlyCovers,
+                    lift = shuffleLift,
+                    onFinished = {
+                        shuffleLift.floatValue = 1f
+                        showShuffleFlyAnim = false
+                        shuffleFlyCovers = emptyList()
+                        showNowPlaying = true
+                    }
+                )
+            }
         }
     }
     } // MaterialTheme
@@ -2303,6 +2368,89 @@ fun TolereApp(
             }
 
     } // CompositionLocalProvider
+}
+
+/**
+ * Capas sobem de baixo para cima ao iniciar reprodução aleatória e "levantam" o Now Playing,
+ * que vem logo atrás da onda de capas e chega ao lugar quando a animação termina.
+ * Ao terminar, chama [onFinished].
+ */
+@Composable
+private fun ShuffleFlyCoversOverlay(
+    covers: List<String?>,
+    lift: androidx.compose.runtime.MutableFloatState,
+    onFinished: () -> Unit
+) {
+    val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    val screenH = with(density) { configuration.screenHeightDp.dp.toPx() }
+    val screenW = with(density) { configuration.screenWidthDp.dp.toPx() }
+    val coverSizeDp = 64.dp
+    val coverSizePx = with(density) { coverSizeDp.toPx() }
+    val durationMs = 3000
+    val coverCount = 40
+    val columns = 6
+    val items = remember(covers) {
+        val pool = covers.filterNotNull().distinct()
+        if (pool.isEmpty()) emptyList() else List(coverCount) { i ->
+            val path = pool[i % pool.size]
+            val col = i % columns
+            val xJitter = (((i * 37) % 13) - 6) / 100f
+            val delay = (i * 45).coerceAtMost(1100)
+            Triple(path, (col + 0.5f) / columns + xJitter, delay)
+        }
+    }
+    var progress by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(covers) {
+        val start = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            val elapsed = (now - start) / 1_000_000L
+            progress = (elapsed.toFloat() / durationMs).coerceIn(0f, 1f)
+            // Now Playing logo atrás da frente da onda de capas
+            val sheetT = ((elapsed - 250f) / (durationMs - 250f)).coerceIn(0f, 1f)
+            lift.floatValue = FastOutSlowInEasing.transform(sheetT)
+            if (elapsed >= durationMs + 80) break
+        }
+        lift.floatValue = 1f
+        onFinished()
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.30f * (1f - progress)))
+    ) {
+        items.forEach { (path, xFrac, delayMs) ->
+            val localT = ((progress * durationMs - delayMs) / (durationMs - delayMs).toFloat()).coerceIn(0f, 1f)
+            if (localT <= 0f) return@forEach
+            val eased = FastOutSlowInEasing.transform(localT)
+            // Sobe de baixo da tela até acima do topo
+            val y = screenH + coverSizePx - eased * (screenH + coverSizePx * 2.2f)
+            val x = xFrac * screenW
+            val rot = (eased - 0.5f) * 24f * if ((path.hashCode() and 1) == 0) 1f else -1f
+            val scale = 0.9f + 0.15f * (1f - kotlin.math.abs(eased - 0.5f) * 2f)
+            val alpha = when {
+                localT < 0.08f -> localT / 0.08f
+                localT > 0.85f -> ((1f - localT) / 0.15f).coerceIn(0f, 1f)
+                else -> 1f
+            }
+            Box(
+                Modifier
+                    .graphicsLayer {
+                        translationX = x - coverSizePx / 2f
+                        translationY = y
+                        rotationZ = rot
+                        scaleX = scale
+                        scaleY = scale
+                        this.alpha = alpha
+                    }
+                    .size(coverSizeDp)
+                    .clip(RoundedCornerShape(10.dp))
+            ) {
+                ArtImage(path = path, size = coverSizeDp, shape = RoundedCornerShape(10.dp))
+            }
+        }
+    }
 }
 
 @Composable
@@ -3617,7 +3765,8 @@ private fun AlphabetFastScroller(
     onActiveLetterChange: (Char?) -> Unit = {},
     onScrollTo: (Int) -> Unit
 ) {
-    val index = remember(labels, firstLetterOrder) { buildAlphaIndex(labels, firstLetterOrder) }
+    val articlesSig = LocalArticlesSignature.current
+    val index = remember(labels, firstLetterOrder, articlesSig) { buildAlphaIndex(labels, firstLetterOrder) }
     if (index.isEmpty) return
     val scrollerStyle = LocalAlphabetScrollerStyle.current
     if (scrollerStyle == MusicViewModel.AlphabetScrollerStyle.CLASSIC) {
@@ -5029,13 +5178,15 @@ private fun ArtistDetailScreen(
     }
 
     // Ordenação dos álbuns do artista: nome ou ano, crescente/decrescente
-    var albumSortBy by remember { mutableStateOf("name") } // "name" | "year"
+    val artistSortDefaults = LocalArtistSortDefaults.current
+    val articlesSig = LocalArticlesSignature.current
+    var albumSortBy by remember { mutableStateOf(artistSortDefaults.first) } // "name" | "year"
     var albumSortAsc by remember { mutableStateOf(true) }
     // Ordenação das músicas do artista: album | year | title | duration
-    var trackSortMode by remember { mutableStateOf("album") }
+    var trackSortMode by remember { mutableStateOf(artistSortDefaults.second) }
     var trackSortAsc by remember { mutableStateOf(true) }
     val firstLetterOrder = LocalFirstLetterOrder.current
-    val sortedArtistTracks = remember(tracks, trackSortMode, trackSortAsc, firstLetterOrder) {
+    val sortedArtistTracks = remember(tracks, trackSortMode, trackSortAsc, firstLetterOrder, articlesSig) {
         val alpha = AlphaSort
         val base = when (trackSortMode) {
             "year" -> tracks.sortedWith(compareBy<Track> { it.year ?: Int.MAX_VALUE }.thenBy { alpha.key(it.album, firstLetterOrder) }.thenBy { it.trackNumber ?: Int.MAX_VALUE })
@@ -5071,7 +5222,7 @@ private fun ArtistDetailScreen(
             if (a.year != null) a else a.copy(year = mbYears[a.name])
         }
     }
-    val sortedAlbums = remember(albumsWithYear, albumSortBy, albumSortAsc) {
+    val sortedAlbums = remember(albumsWithYear, albumSortBy, albumSortAsc, firstLetterOrder, articlesSig) {
         val albums = albumsWithYear
         val alpha = AlphaSort
         val base = when (albumSortBy) {
