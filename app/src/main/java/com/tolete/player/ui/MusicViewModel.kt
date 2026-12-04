@@ -24,6 +24,7 @@ import com.tolete.player.data.FavoritesBridge
 import com.tolete.player.data.FavoritesFile
 import com.tolete.player.data.Genre
 import com.tolete.player.data.LibraryCache
+import com.tolete.player.data.LyricsAutoFetch
 import com.tolete.player.data.LastFmClient
 import com.tolete.player.data.LastFmScrobbler
 import com.tolete.player.data.LyricLine
@@ -793,7 +794,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         prefs.edit().putString(KEY_ARTIST_AUTO_FETCH_MODE, safeMode).apply()
     }
 
-    /** Aplica blacklist de pastas e duração mínima sobre a lista escaneada. */
+    /**
+     * Aplica blacklist de pastas e duração mínima sobre a lista escaneada.
+     *
+     * A blacklist casa por PASTA (limite de diretório), não por trecho de texto: antes era
+     * `path.contains(nome)`, então ignorar "Music/Old" também derrubava "Music/Old School",
+     * e um nome curto de pasta batia em qualquer pasta/arquivo com esse texto no caminho.
+     */
     private fun filterLibrary(tracks: List<Track>): List<Track> {
         val st = _librarySettings.value
         val ignored = st.ignoredFolders
@@ -802,14 +809,41 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             .filter { it.isNotEmpty() }
         val minMs = if (st.minDurationSec > 0) st.minDurationSec * 1000L else 0L
         val trackBl = _trackBlacklist.value
-        return tracks.filter { t ->
-            if (minMs > 0 && t.duration > 0 && t.duration < minMs) return@filter false
-            if (ignored.isNotEmpty()) {
-                val path = t.path
-                if (ignored.any { ign -> path.contains(ign, ignoreCase = true) }) return@filter false
-            }
-            if (trackBl.isNotEmpty() && (t.id in trackBl || t.path in trackBl)) return@filter false
+        var byDuration = 0
+        var byFolder = 0
+        var byTrackBl = 0
+        val out = tracks.filter { t ->
+            if (minMs > 0 && t.duration > 0 && t.duration < minMs) { byDuration++; return@filter false }
+            if (ignored.isNotEmpty() && isInIgnoredFolder(t.path, ignored)) { byFolder++; return@filter false }
+            if (trackBl.isNotEmpty() && isBlacklisted(t, trackBl)) { byTrackBl++; return@filter false }
             true
+        }
+        if (tracks.size != out.size) {
+            android.util.Log.i(
+                "LyronFilter",
+                "biblioteca: ${tracks.size} -> ${out.size} (duração=$byDuration, pasta=$byFolder, lista negra=$byTrackBl)"
+            )
+        }
+        return out
+    }
+
+    private val volumePrefixRegex = Regex("^/(?:storage/emulated/\\d+|storage/self/primary|storage/[^/]+|sdcard|mnt/sdcard)/")
+
+    /** true se [trackPath] está DENTRO (em qualquer nível) de alguma das pastas ignoradas. */
+    private fun isInIgnoredFolder(trackPath: String, ignored: List<String>): Boolean {
+        val p = trackPath.replace('\\', '/')
+        if (!p.startsWith("/")) return false // sem caminho real (ex.: só o nome do arquivo)
+        val dir = (p.substringBeforeLast('/') + "/").lowercase()
+        // mesma pasta sem o volume ("/storage/emulated/0/Music/X/" -> "music/x/")
+        val relDir = volumePrefixRegex.replace(dir, "")
+        return ignored.any { raw ->
+            val r = raw.replace('\\', '/').trim()
+            val ign = r.trim('/').lowercase()
+            when {
+                ign.isEmpty() -> false
+                r.startsWith("/") -> dir.startsWith("/$ign/")   // caminho absoluto (cartão SD etc.)
+                else -> relDir.startsWith("$ign/")               // relativo à raiz do armazenamento
+            }
         }
     }
 
@@ -841,7 +875,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 scanUnindexedDsf = true
             )
             val fromFolders = _library.value.filter { it.sourceTree != "all_files" }
-            _library.value = fromFolders + found
+            _library.value = filterLibrary(fromFolders + found)
         }
     }
 
@@ -1373,6 +1407,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         if (n % 8 == 0 || n == 1) _scanCount.value = n
                     }
                     _scanCount.value = n
+                    android.util.Log.i("LyronScan", "scan concluído: $n lidas, biblioteca com ${_library.value.size} faixas")
                     cache.save(_library.value)
                 } catch (e: CancellationException) {
                     throw e
@@ -1405,7 +1440,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         saveFolders()
         launchScan { onTrack ->
             val found = scanner.scanTree(treeUri, key, onTrack)
-            _library.value = _library.value + found
+            _library.value = filterLibrary(_library.value + found)
         }
     }
 
@@ -2270,69 +2305,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         track: Track,
         allowNetwork: Boolean = true
     ): List<LyricLine> = withContext(Dispatchers.IO) {
-        val local = LyricsExtractor.load(getApplication(), track)
-        if (local.isNotEmpty()) return@withContext local
-        // Só baixa da rede se a opção estiver ligada e o chamador permitir
-        // (Now Playing / letras popup). Nunca em scans de biblioteca.
-        if (_autoFetchLyrics.value && allowNetwork) {
-            try {
-                val results = LyricsSearch.search(
-                    track.title,
-                    track.artist,
-                    _preferNeteaseRomanization.value,
-                    sourceOrder = _lyricsSourceOrder.value,
-                    typeOrder = _lyricsTypeOrder.value
-                )
-                if (results.isEmpty()) return@withContext emptyList()
-                // Busca automática rígida: título e artista normalizados devem ser iguais
-                fun norm(s: String) = java.text.Normalizer
-                    .normalize(s.trim().replace(Regex("\\s+"), " "), java.text.Normalizer.Form.NFC)
-                    .lowercase(java.util.Locale.ROOT)
-                    .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                    .replace(Regex("\\s+"), " ")
-                    .trim()
-                val wantTitle = norm(track.title)
-                val wantArtist = norm(track.artist)
-                val exact = results.filter {
-                    norm(it.trackName) == wantTitle && norm(it.artistName) == wantArtist
-                }
-                if (exact.isEmpty()) return@withContext emptyList()
-                val typeRank = _lyricsTypeOrder.value.withIndex().associate { it.value to it.index }
-                val sourceRank = _lyricsSourceOrder.value.withIndex().associate { it.value to it.index }
-                val preferRoman = _preferNeteaseRomanization.value
-                val best = exact.minWithOrNull(
-                    compareBy<com.tolete.player.data.LyricsSearchResult> {
-                        if (it.source != com.tolete.player.data.LyricsSource.NETEASE || it.variant == null) 0
-                        else if ((it.variant == com.tolete.player.data.LyricsVariant.ROMANIZED) == preferRoman) 0 else 1
-                    }.thenBy {
-                        typeRank[it.type.name] ?: 99
-                    }.thenBy {
-                        sourceRank[it.source.name] ?: 99
-                    }
-                ) ?: return@withContext emptyList()
-                val lines = best.lines
-                if (lines.isNotEmpty()) {
-                    // A verificação "já existe letra salva?" e a gravação são uma operação só, sob
-                    // lock: outra rotina (popup) ou o editor podem ter gravado enquanto a rede
-                    // respondia, e a busca automática nunca sobrescreve letra existente.
-                    val target = _autoLyricsSaveTarget.value
-                    var result = LyricsEmbedder.saveIfAbsent(getApplication(), track, lines, target)
-                    // Mantém o fallback histórico para .lrc quando a pasta não permite escrita.
-                    if (result == LyricsEmbedder.SaveResult.FAILED && target == LyricsEmbedder.Target.LRC_FILE) {
-                        result = LyricsEmbedder.saveIfAbsent(
-                            getApplication(), track, lines, LyricsEmbedder.Target.EMBEDDED
-                        )
-                    }
-                    if (result == LyricsEmbedder.SaveResult.ALREADY_STORED) {
-                        // Vale a letra que já estava salva, não a baixada.
-                        return@withContext LyricsExtractor.load(getApplication(), track)
-                    }
-                }
-                lines
-            } catch (_: Exception) {
-                emptyList()
-            }
-        } else emptyList()
+        // Mesmo caminho do popup de letras (LyricsAutoFetch): disco -> letra baixada ainda não
+        // gravada -> rede. Só baixa se a opção estiver ligada e o chamador permitir (Now Playing /
+        // popup); nunca em scans de biblioteca.
+        LyricsAutoFetch.resolve(
+            context = getApplication(),
+            track = track,
+            config = LyricsAutoFetch.Config.fromPrefs(prefs),
+            allowNetwork = allowNetwork,
+            playingTrackId = { _nowPlaying.value?.id }
+        )
     }
 
     /** Só tags embutidas (para o editor). */
@@ -3354,19 +3336,78 @@ private val _firstPlayedAt = MutableStateFlow(
     )
     val trackBlacklist: StateFlow<Set<String>> = _trackBlacklist.asStateFlow()
 
+    /** Faixa na lista negra, para a tela de Biblioteca (ver e restaurar). */
+    data class BlacklistedTrack(
+        val id: String,      // vazio em entradas antigas que só guardaram o caminho
+        val title: String,
+        val artist: String,
+        val path: String     // vazio em entradas antigas que só guardaram o id
+    )
+
+    private val _blacklistMeta = MutableStateFlow(loadBlacklistMeta())
+
+    private fun loadBlacklistMeta(): Map<String, BlacklistedTrack> {
+        val raw = prefs.getString(KEY_TRACK_BLACKLIST_META, null) ?: return emptyMap()
+        return try {
+            val o = org.json.JSONObject(raw)
+            buildMap {
+                o.keys().forEach { id ->
+                    val m = o.getJSONObject(id)
+                    put(id, BlacklistedTrack(id, m.optString("title"), m.optString("artist"), m.optString("path")))
+                }
+            }
+        } catch (_: Exception) { emptyMap() }
+    }
+
+    private fun saveBlacklistMeta(map: Map<String, BlacklistedTrack>) {
+        val o = org.json.JSONObject()
+        map.forEach { (id, t) ->
+            o.put(id, org.json.JSONObject().put("title", t.title).put("artist", t.artist).put("path", t.path))
+        }
+        prefs.edit().putString(KEY_TRACK_BLACKLIST_META, o.toString()).apply()
+    }
+
+    /**
+     * Casa por id, ou por caminho — mas só caminho de verdade (começa com "/"). Faixas lidas por
+     * pasta (SAF) sem caminho resolvido guardam só o NOME do arquivo ("01 Intro.mp3") em `path`;
+     * como esse texto se repete entre álbuns, casar por ele escondia várias faixas de uma vez.
+     */
+    private fun isBlacklisted(t: Track, set: Set<String>): Boolean =
+        t.id in set || (t.path.startsWith("/") && t.path in set)
+
+    /** Lista para a tela: as entradas com dados + entradas antigas que só têm id ou caminho. */
+    val blacklistedTracks: StateFlow<List<BlacklistedTrack>> =
+        combine(_trackBlacklist, _blacklistMeta) { set, meta ->
+            val known = meta.values.filter { it.id in set }
+            val covered = HashSet<String>().apply {
+                known.forEach { add(it.id); if (it.path.isNotEmpty()) add(it.path) }
+            }
+            val legacy = set.filter { it !in covered }.map { entry ->
+                if (entry.startsWith("/")) {
+                    BlacklistedTrack("", entry.substringAfterLast('/').substringBeforeLast('.'), "", entry)
+                } else {
+                    BlacklistedTrack(entry, "Faixa sem dados (id ${entry.take(8)}…)", "", "")
+                }
+            }
+            (known + legacy).sortedBy { it.title.lowercase() }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     fun isTrackBlacklisted(trackId: String, path: String = ""): Boolean {
         val set = _trackBlacklist.value
-        return trackId in set || (path.isNotBlank() && path in set)
+        return trackId in set || (path.startsWith("/") && path in set)
     }
 
     fun addToTrackBlacklist(track: Track) {
         val set = _trackBlacklist.value.toMutableSet()
         set.add(track.id)
-        if (track.path.isNotBlank()) set.add(track.path)
+        val absPath = track.path.startsWith("/")
+        if (absPath) set.add(track.path)
         _trackBlacklist.value = set
         prefs.edit().putString(KEY_TRACK_BLACKLIST, set.joinToString("\n")).apply()
+        _blacklistMeta.update { it + (track.id to BlacklistedTrack(track.id, track.title, track.artist, if (absPath) track.path else "")) }
+        saveBlacklistMeta(_blacklistMeta.value)
         // Remove from library view immediately
-        _library.value = _library.value.filter { it.id != track.id && it.path != track.path }
+        _library.value = _library.value.filter { it.id != track.id && !(absPath && it.path == track.path) }
     }
 
     fun removeFromTrackBlacklist(idOrPath: String) {
@@ -3374,6 +3415,28 @@ private val _firstPlayedAt = MutableStateFlow(
         set.remove(idOrPath)
         _trackBlacklist.value = set
         prefs.edit().putString(KEY_TRACK_BLACKLIST, set.joinToString("\n")).apply()
+    }
+
+    /** Tira UMA faixa da lista negra (id e caminho) e relê a biblioteca para ela voltar. */
+    fun restoreBlacklistedTrack(item: BlacklistedTrack) {
+        val set = _trackBlacklist.value.toMutableSet()
+        if (item.id.isNotEmpty()) set.remove(item.id)
+        if (item.path.isNotEmpty()) set.remove(item.path)
+        _trackBlacklist.value = set
+        prefs.edit().putString(KEY_TRACK_BLACKLIST, set.joinToString("\n")).apply()
+        if (item.id.isNotEmpty()) {
+            _blacklistMeta.update { it - item.id }
+            saveBlacklistMeta(_blacklistMeta.value)
+        }
+        quickRescanInBackground()
+    }
+
+    fun clearTrackBlacklist() {
+        _trackBlacklist.value = emptySet()
+        prefs.edit().remove(KEY_TRACK_BLACKLIST).apply()
+        _blacklistMeta.value = emptyMap()
+        saveBlacklistMeta(emptyMap())
+        quickRescanInBackground()
     }
 
 
@@ -4587,6 +4650,7 @@ private val _firstPlayedAt = MutableStateFlow(
         const val KEY_WAVEFORM_THEME = "waveform_theme"
         const val KEY_HISTORY = "play_history"
         const val KEY_TRACK_BLACKLIST = "track_blacklist"
+        const val KEY_TRACK_BLACKLIST_META = "track_blacklist_meta"
         const val KEY_PLAY_COUNTS = "play_counts"
         const val KEY_FIRST_PLAYED = "first_played_at"
         const val KEY_LAST_PLAYED = "last_played_at"

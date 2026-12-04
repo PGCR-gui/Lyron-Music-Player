@@ -60,6 +60,9 @@ internal fun LibraryPage(
     onIgnoredFoldersChange: (String) -> Unit = {},
     onPickIgnoredFolder: () -> Unit = {},
     onMinDurationSecChange: (Int) -> Unit = {},
+    blacklistedTracks: List<MusicViewModel.BlacklistedTrack> = emptyList(),
+    onRestoreBlacklistedTrack: (MusicViewModel.BlacklistedTrack) -> Unit = {},
+    onClearTrackBlacklist: () -> Unit = {},
     onFirstLetterOrderChange: (Boolean) -> Unit = {},
     onIgnoreArticlesChange: (Boolean) -> Unit = {},
     onIgnoredArticlesChange: (String) -> Unit = {},
@@ -389,6 +392,59 @@ internal fun LibraryPage(
                 Text("0 (off)", fontSize = 11.sp, color = Color.White.copy(0.45f))
                 Text("2 s", fontSize = 11.sp, color = Color.White.copy(0.45f))
                 Text("50 s", fontSize = 11.sp, color = Color.White.copy(0.45f))
+            }
+        }
+
+        // Faixas escondidas uma a uma (menu do Now Playing → lista negra)
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
+            Text("Faixas na lista negra", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(
+                "Faixas escondidas uma a uma pelo menu do Tocando agora. Restaurar faz a faixa voltar para a biblioteca.",
+                fontSize = 12.sp,
+                color = Color.White.copy(0.5f),
+                modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
+            )
+            if (blacklistedTracks.isEmpty()) {
+                Text("Nenhuma faixa na lista negra.", fontSize = 13.sp, color = Color.White.copy(0.55f))
+            } else {
+                blacklistedTracks.forEach { item ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(0.08f))
+                            .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(item.title.ifBlank { "Sem título" }, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val sub = listOf(item.artist, item.path).filter { it.isNotBlank() }.joinToString(" · ")
+                            if (sub.isNotEmpty()) {
+                                Text(sub, fontSize = 11.sp, color = Color.White.copy(0.5f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        TextButton(onClick = { onRestoreBlacklistedTrack(item) }) { Text("Restaurar") }
+                    }
+                }
+                var confirmClear by remember { mutableStateOf(false) }
+                OutlinedButton(
+                    onClick = { confirmClear = true },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                ) { Text("Restaurar todas (${blacklistedTracks.size})") }
+                if (confirmClear) {
+                    AlertDialog(
+                        onDismissRequest = { confirmClear = false },
+                        title = { Text("Restaurar todas as faixas?") },
+                        text = { Text("Todas as faixas da lista negra voltarão para a biblioteca.") },
+                        confirmButton = {
+                            TextButton(onClick = { confirmClear = false; onClearTrackBlacklist() }) { Text("Restaurar") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { confirmClear = false }) { Text("Cancelar") }
+                        }
+                    )
+                }
             }
         }
 

@@ -330,6 +330,7 @@ fun TolereApp(
     val uiFontPath by vm.uiFontPath.collectAsStateWithLifecycle()
     val librarySettings by vm.librarySettings.collectAsStateWithLifecycle()
     val allFilesMode by vm.allFilesMode.collectAsStateWithLifecycle()
+    val blacklistedTracks by vm.blacklistedTracks.collectAsStateWithLifecycle()
     // Indexa as fotos de artista uma vez (IO) e converte .url antigos em .jpg
     LaunchedEffect(allFilesMode, librarySettings.artistAutoFetchMode) {
         withContext(Dispatchers.IO) {
@@ -1417,14 +1418,14 @@ fun TolereApp(
                         TextButton(onClick = {
                             showRetrospectiveChoice = false
                             showLastFm = true
-                        }) { Text("Last.fm") }
+                        }) { Text("Scrobbles") }
                     },
                     dismissButton = {
                         TextButton(onClick = {
                             showRetrospectiveChoice = false
                             // Abre o dashboard; a exportação local fica no fluxo de estatísticas da home
                             showLastFm = true
-                        }) { Text("Histórico local / Last.fm") }
+                        }) { Text("Histórico local") }
                     },
                     containerColor = Color(0xFF1A1A22)
                 )
@@ -1441,6 +1442,18 @@ fun TolereApp(
                     appColors = appColors,
                     onBack = { showLastFm = false }
                 )
+            }
+
+            // ---------- Aviso importante (API do Last.fm) — só na primeira abertura ----------
+            val noticePrefs = LocalContext.current.getSharedPreferences(LastFmNotice.PREFS, Context.MODE_PRIVATE)
+            var showLastFmNotice by remember {
+                mutableStateOf(!noticePrefs.getBoolean(LastFmNotice.PREF_SEEN, false))
+            }
+            if (showLastFmNotice) {
+                LastFmNoticeDialog(onFinished = {
+                    noticePrefs.edit().putBoolean(LastFmNotice.PREF_SEEN, true).apply()
+                    showLastFmNotice = false
+                })
             }
 
             // ---------- Configurações ----------
@@ -1546,6 +1559,9 @@ fun TolereApp(
                         showFileManager = true
                     },
                     onMinDurationSecChange = vm::setMinDurationSec,
+                    blacklistedTracks = blacklistedTracks,
+                    onRestoreBlacklistedTrack = vm::restoreBlacklistedTrack,
+                    onClearTrackBlacklist = vm::clearTrackBlacklist,
                     onFirstLetterOrderChange = vm::setFirstLetterOrder,
                     onIgnoreArticlesChange = vm::setIgnoreArticles,
                     onIgnoredArticlesChange = vm::setIgnoredArticles,
@@ -6692,13 +6708,13 @@ private fun LysPlaceHome(
                         ) {
                             Icon(
                                 Icons.Rounded.BarChart,
-                                contentDescription = "Dashboard do Last.fm",
+                                contentDescription = "Dashboard de scrobbles",
                                 tint = appColors.accent,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                "Last.fm",
+                                "Scrobbles",
                                 color = appColors.accent,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold

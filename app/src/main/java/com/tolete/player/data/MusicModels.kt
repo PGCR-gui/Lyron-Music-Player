@@ -116,7 +116,13 @@ enum class LyricAnimation {
     /** Queimar: chamas e brasa na palavra. */
     BUR,
     /** Alterna continuamente entre esticar vertical ({stt}) e horizontal ({sqh}). */
-    ALT
+    ALT,
+    /** Queda: quando a palavra termina de ser cantada, ela cai para fora da tela. */
+    FAL,
+    /** Ascensão: quando a palavra termina de ser cantada, ela sobe para fora da tela. */
+    ASC,
+    /** Quebrar: quando a palavra termina de ser cantada, ela quebra no meio. */
+    CRC
 }
 
 /**

@@ -146,6 +146,9 @@ fun SettingsScreen(
     onIgnoredFoldersChange: (String) -> Unit = {},
     onPickIgnoredFolder: () -> Unit = {},
     onMinDurationSecChange: (Int) -> Unit = {},
+    blacklistedTracks: List<MusicViewModel.BlacklistedTrack> = emptyList(),
+    onRestoreBlacklistedTrack: (MusicViewModel.BlacklistedTrack) -> Unit = {},
+    onClearTrackBlacklist: () -> Unit = {},
     onFirstLetterOrderChange: (Boolean) -> Unit = {},
     onIgnoreArticlesChange: (Boolean) -> Unit = {},
     onIgnoredArticlesChange: (String) -> Unit = {},
@@ -360,6 +363,9 @@ fun SettingsScreen(
                 onIgnoredFoldersChange = onIgnoredFoldersChange,
                 onPickIgnoredFolder = onPickIgnoredFolder,
                 onMinDurationSecChange = onMinDurationSecChange,
+                blacklistedTracks = blacklistedTracks,
+                onRestoreBlacklistedTrack = onRestoreBlacklistedTrack,
+                onClearTrackBlacklist = onClearTrackBlacklist,
                 onFirstLetterOrderChange = onFirstLetterOrderChange,
                 onIgnoreArticlesChange = onIgnoreArticlesChange,
                 onIgnoredArticlesChange = onIgnoredArticlesChange,
@@ -1049,7 +1055,7 @@ private fun LyricsEditorSettingsPage(appColors: AppColors) {
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Text(
-            "Palavra: {ble} sangrar · {bur} queimar · {alt} alternar esticar · {glo} {pop} {des}…\n" +
+            "Palavra: {ble} sangrar · {bur} queimar · {alt} alternar esticar · {fal} queda · {asc} ascensão · {crc} quebrar · {glo} {pop} {des}…\n" +
                 "Linha (tela cheia): {fwk} fogos · {fir} fogo · {trl} rastros · {spk} faíscas · {rai} chuva · {sno} neve · {pet} pétalas · {mix} aleatório\n" +
                 "Tipo: {tr} tradução · {bg} backing",
             fontSize = 12.sp,

@@ -98,6 +98,8 @@ internal fun ScrobblePage() {
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 12.dp)
     ) {
+        LastFmNoticeBox()
+        Spacer(Modifier.height(16.dp))
         Text("API Secret do Last.fm", fontSize = 16.sp, fontWeight = FontWeight.Medium)
         Text(
             "Cadastre um app em last.fm/api/account/create e cole aqui o “Shared secret”. " +
@@ -222,24 +224,36 @@ internal fun ScrobblePage() {
             )
 
             Spacer(Modifier.height(24.dp))
-            Text("Histórico local (lastfm history.csv)", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text("Histórico local (scrobbles history.csv)", fontSize = 16.sp, fontWeight = FontWeight.Medium)
             Text(
-                "Baixa os scrobbles da conta para /Lyron/lastfm history.csv e usa no info card " +
-                    "(primeira/última vez e lista completa). Atualiza sozinho a cada novo scrobble.",
+                "Cada scrobble feito no app é salvo automaticamente em /Lyron/scrobbles history.csv, e o " +
+                    "dashboard Scrobbles, o info card e a retrospectiva leem só esse arquivo. Antes de mudanças " +
+                    "drásticas (como rebaixar tudo) o app guarda uma cópia ao lado, com o sufixo .bak. " +
+                    "Importar do Last.fm exige conta Pro (veja o aviso acima).",
                 fontSize = 13.sp,
                 color = Color.White.copy(0.55f),
                 modifier = Modifier.padding(bottom = 10.dp)
             )
             val histProgress by com.tolete.player.data.LastFmHistoryStore.progress.collectAsState()
-            val (lastSync, totalLocal) = remember(histProgress) {
+            val historyVersion by com.tolete.player.data.LastFmHistoryStore.version.collectAsState()
+            val (lastSync, _) = remember(histProgress) {
                 com.tolete.player.data.LastFmHistoryStore.stats(context)
+            }
+            // Conta direto no arquivo (não depende de contador salvo), para refletir scrobbles novos.
+            val totalLocal by androidx.compose.runtime.produceState(0, histProgress.running, historyVersion) {
+                value = withContext(Dispatchers.IO) {
+                    com.tolete.player.data.LastFmHistoryStore.scrobbleCount()
+                }
+            }
+            val hasBackup = remember(histProgress, historyVersion) {
+                com.tolete.player.data.LastFmHistoryStore.backupFile().exists()
             }
             Text(
                 when {
                     histProgress.running -> histProgress.message.ifBlank { "Sincronizando…" }
                     totalLocal > 0 -> "$totalLocal scrobbles no arquivo" +
                         if (lastSync > 0L) " · último sync ${java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(lastSync))}" else ""
-                    else -> "Nenhum histórico baixado ainda"
+                    else -> "Nenhum scrobble no arquivo ainda"
                 },
                 fontSize = 13.sp,
                 color = Color.White.copy(0.7f)
@@ -256,17 +270,25 @@ internal fun ScrobblePage() {
                                 val ok = withContext(Dispatchers.IO) {
                                     com.tolete.player.data.LastFmHistoryStore.sync(context, u, full = totalLocal == 0)
                                 }
+                                val progress = com.tolete.player.data.LastFmHistoryStore.progress.value
+                                val fileCount = if (ok) withContext(Dispatchers.IO) {
+                                    com.tolete.player.data.LastFmHistoryStore.scrobbleCount()
+                                } else 0
                                 Toast.makeText(
                                     context,
-                                    if (ok) "Histórico atualizado" else "Falha ou sync já em andamento",
-                                    Toast.LENGTH_SHORT
+                                    when {
+                                        ok -> "Histórico atualizado · $fileCount scrobbles no arquivo"
+                                        progress.message.startsWith("Erro") -> progress.message
+                                        else -> "Falha ou sync já em andamento"
+                                    },
+                                    Toast.LENGTH_LONG
                                 ).show()
                             }
                         }
                     },
                     enabled = !histProgress.running
                 ) {
-                    Text(if (totalLocal == 0) "Baixar histórico completo" else "Atualizar (incremental)")
+                    Text(if (totalLocal == 0) "Baixar histórico completo (Pro)" else "Atualizar do Last.fm (Pro)")
                 }
                 if (totalLocal > 0) {
                     OutlinedButton(
@@ -274,14 +296,35 @@ internal fun ScrobblePage() {
                             val u = username
                             if (u.isNullOrBlank()) return@OutlinedButton
                             scope.launch {
-                                withContext(Dispatchers.IO) {
+                                val ok = withContext(Dispatchers.IO) {
                                     com.tolete.player.data.LastFmHistoryStore.sync(context, u, full = true)
                                 }
+                                val progress = com.tolete.player.data.LastFmHistoryStore.progress.value
+                                val fileCount = if (ok) withContext(Dispatchers.IO) {
+                                    com.tolete.player.data.LastFmHistoryStore.scrobbleCount()
+                                } else 0
+                                Toast.makeText(
+                                    context,
+                                    when {
+                                        ok -> "Histórico baixado · $fileCount scrobbles no arquivo"
+                                        progress.message.startsWith("Erro") -> progress.message
+                                        else -> "Falha ou sync já em andamento"
+                                    },
+                                    Toast.LENGTH_LONG
+                                ).show()
                             }
                         },
                         enabled = !histProgress.running
-                    ) { Text("Rebaixar tudo") }
+                    ) { Text("Rebaixar tudo (Pro)") }
                 }
+            }
+            if (hasBackup) {
+                Text(
+                    "Backup disponível: scrobbles history.csv.bak (na pasta Lyron).",
+                    fontSize = 12.sp,
+                    color = Color.White.copy(0.45f),
+                    modifier = Modifier.padding(top = 8.dp)
+                )
             }
         }
 

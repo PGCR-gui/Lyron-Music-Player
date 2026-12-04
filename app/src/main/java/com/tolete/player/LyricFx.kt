@@ -7,7 +7,9 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
+import com.tolete.player.data.LyricAnimation
 import com.tolete.player.data.LyricStageEffect
+import com.tolete.player.data.LyricWord
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
@@ -616,5 +618,135 @@ class LyricFxPainter {
             c.drawCircle(x, y, (1.0f + 1.3f * hash01(seed, j * 3 + 64)) * d * (1f - ph * 0.5f), p)
         }
         p.shader = null
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Efeito de PALAVRA {crc}: linha da rachadura
+    // ---------------------------------------------------------------------------------------------
+
+    /** Risco branco em zigue-zague no meio da palavra, que aparece no instante da quebra e some rápido. */
+    fun drawCrackLine(c: Canvas, mid: Float, top: Float, bottom: Float, amp: Float, alpha: Float, widthPx: Float) {
+        if (alpha <= 0.01f) return
+        val n = LyricLeaveFx.CRACK_OFFSETS.size - 1
+        path.reset()
+        for (i in 0..n) {
+            val x = mid + LyricLeaveFx.CRACK_OFFSETS[i] * amp
+            val y = top + (bottom - top) * i / n
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        stroke(rgba(0xFFFFFF, alpha * 0.95f), widthPx)
+        c.drawPath(path, p)
+    }
+}
+
+/**
+ * Efeitos de palavra que acontecem quando a palavra COMPLETA (termina de ser cantada):
+ * {fal} queda (cai para fora da tela), {asc} ascensão (sobe para fora da tela) e {crc} quebrar
+ * (quebra no meio). Funções puras, compartilhadas por Now Playing, popup e vídeo, para os três
+ * ficarem idênticos.
+ */
+object LyricLeaveFx {
+    /** Duração da saída vertical de {fal}/{asc}. */
+    const val LEAVE_MS = 900f
+    /** Tempo em que só a rachadura aparece, antes de as metades se separarem. */
+    const val CRACK_PRE_MS = 140f
+    /** Duração da rachadura (a linha branca some antes disso). */
+    const val CRACK_LINE_MS = 220f
+    /** Duração total da quebra, até as metades saírem de cena. */
+    const val CRACK_MS = 1150f
+
+    /** Deslocamentos horizontais (frações da amplitude) dos pontos do zigue-zague da rachadura. */
+    val CRACK_OFFSETS = floatArrayOf(0f, -0.9f, 0.8f, -0.7f, 0.9f, -0.8f, 0.7f, 0f)
+
+    fun isLeave(a: LyricAnimation): Boolean =
+        a == LyricAnimation.FAL || a == LyricAnimation.ASC || a == LyricAnimation.CRC
+
+    /** ms depois do fim da palavra em que o efeito deixa de mudar (palavra já fora de cena). */
+    fun settleMs(a: LyricAnimation): Long = when (a) {
+        LyricAnimation.FAL, LyricAnimation.ASC -> LEAVE_MS.toLong() + 40L
+        LyricAnimation.CRC -> CRACK_MS.toLong() + 40L
+        else -> 0L
+    }
+
+    /**
+     * Instante em que a palavra [idx] termina de ser cantada (mesma regra do preenchimento do karaokê
+     * da tela Tocando agora): fim explícito → início da próxima palavra → fim da linha → +1,2 s, limitado
+     * a 2,2 s para notas muito longas. -1 se a palavra não tem tempo.
+     */
+    fun wordEndMs(words: List<LyricWord>, idx: Int, lineEndMs: Long): Long {
+        val cur = words[idx]
+        if (cur.timeMs < 0L) return -1L
+        var nextTimed = -1L
+        for (j in idx + 1 until words.size) {
+            val t = words[j].timeMs
+            if (t > cur.timeMs) { nextTimed = t; break }
+        }
+        val candidate = when {
+            cur.endMs > cur.timeMs -> cur.endMs
+            nextTimed > cur.timeMs -> nextTimed
+            lineEndMs > cur.timeMs -> lineEndMs
+            else -> cur.timeMs + 1_200L
+        }
+        return minOf(candidate, cur.timeMs + 2_200L)
+    }
+
+    /** Deslocamento vertical da saída: positivo (para baixo) em {fal}, negativo (para cima) em {asc}. */
+    fun leaveDy(a: LyricAnimation, elapsedMs: Float, distancePx: Float): Float {
+        val k = (elapsedMs / LEAVE_MS).coerceIn(0f, 1f)
+        val e = k * k // acelera, como na gravidade (ou ganhando impulso, na subida)
+        return (if (a == LyricAnimation.ASC) -1f else 1f) * e * distancePx
+    }
+
+    /** Inclinação (graus, sentido horário positivo) durante a saída. */
+    fun leaveRot(a: LyricAnimation, elapsedMs: Float): Float {
+        val k = (elapsedMs / LEAVE_MS).coerceIn(0f, 1f)
+        val e = k * k
+        return if (a == LyricAnimation.ASC) -8f * e else 16f * e
+    }
+
+    /** Opacidade da saída: fica cheia na maior parte do caminho e some perto do fim. */
+    fun leaveAlpha(elapsedMs: Float): Float {
+        val k = (elapsedMs / LEAVE_MS).coerceIn(0f, 1f)
+        return (1f - (k - 0.55f) / 0.45f).coerceIn(0f, 1f)
+    }
+
+    /**
+     * Pose de uma metade da palavra quebrada. [out]: 0 = dx, 1 = dy, 2 = rotação (graus), 3 = opacidade,
+     * 4 = opacidade da linha da rachadura. A rotação deve ser aplicada em torno da base da borda EXTERNA
+     * da metade (esquerda: canto inferior esquerdo; direita: canto inferior direito): as pontas de dentro
+     * sobem formando um "Λ" e depois as metades caem e somem.
+     */
+    fun crackPose(elapsedMs: Float, leftHalf: Boolean, w: Float, h: Float, out: FloatArray) {
+        val dir = if (leftHalf) -1f else 1f
+        val k = ((elapsedMs - CRACK_PRE_MS) / (CRACK_MS - CRACK_PRE_MS)).coerceIn(0f, 1f)
+        val open = (k * 4f).coerceIn(0f, 1f)
+        val e = k * k
+        out[0] = dir * (0.03f * w * open + 0.10f * w * e)
+        out[1] = 0.04f * h * open + 1.6f * h * e
+        out[2] = dir * (14f * open + 16f * e)
+        out[3] = (1f - (k - 0.55f) / 0.45f).coerceIn(0f, 1f)
+        out[4] = (1f - elapsedMs / CRACK_LINE_MS).coerceIn(0f, 1f)
+    }
+
+    fun crackAmp(textHeight: Float): Float = textHeight * 0.10f
+
+    /**
+     * Região de UMA metade da palavra, recortada pela rachadura em zigue-zague em x = [mid]. As duas
+     * metades compartilham a mesma borda, então juntas cobrem a palavra inteira antes de se separarem.
+     * [top]/[bottom] = altura do texto (onde o zigue-zague acontece); [padY] estende a região além disso.
+     */
+    fun crackHalfPath(
+        out: Path, left: Float, right: Float, top: Float, bottom: Float,
+        mid: Float, leftHalf: Boolean, amp: Float, padY: Float
+    ) {
+        out.reset()
+        val edge = if (leftHalf) left else right
+        out.moveTo(edge, top - padY)
+        out.lineTo(mid, top - padY)
+        val n = CRACK_OFFSETS.size - 1
+        for (i in 0..n) out.lineTo(mid + CRACK_OFFSETS[i] * amp, top + (bottom - top) * i / n)
+        out.lineTo(mid, bottom + padY)
+        out.lineTo(edge, bottom + padY)
+        out.close()
     }
 }

@@ -747,6 +747,9 @@ internal object LyricsPopupOverlay {
         private val density = resources.displayMetrics.density
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.LEFT }
         private val fx = LyricFxPainter()
+        // {crc}: região recortada e pose de cada metade (reaproveitadas a cada quadro).
+        private val crackPath = android.graphics.Path()
+        private val crackPose = FloatArray(5)
         private var running = false
         private var lastTrackKey: String? = null
         private var mainStage: XStage? = null
@@ -1326,8 +1329,26 @@ internal object LyricsPopupOverlay {
                     else -> Unit
                 }
 
+                // {fal} {asc} {crc}: saem de cena quando a palavra termina de ser cantada.
+                var leaveRotDeg = 0f
+                var crackEl = -1f
+                if (!pending && LyricLeaveFx.isLeave(anim)) {
+                    val wEnd = minOf(if (w.endMs > w.startMs) w.endMs else w.startMs + 900L, w.startMs + 2200L)
+                    val le = (pos - wEnd).toFloat()
+                    if (le >= 0f) {
+                        if (anim == LyricAnimation.CRC) {
+                            crackEl = le
+                        } else {
+                            dy += LyricLeaveFx.leaveDy(anim, le, height.toFloat())
+                            leaveRotDeg = LyricLeaveFx.leaveRot(anim, le)
+                            alpha *= LyricLeaveFx.leaveAlpha(le)
+                        }
+                    }
+                }
+
                 val a = alpha * stageAlpha
                 if (a <= 0f) continue
+                if (crackEl >= LyricLeaveFx.CRACK_MS) continue
 
                 paint.typeface = face
                 paint.textSize = drawSize
@@ -1361,7 +1382,7 @@ internal object LyricsPopupOverlay {
 
                 canvas.save()
                 canvas.translate(w.cx + dx, w.cy + dy)
-                canvas.rotate(w.rotation)
+                canvas.rotate(w.rotation + leaveRotDeg)
                 canvas.scale(scaleX, scaleY)
 
                 fun drawLayers(a: Float) {
@@ -1398,7 +1419,37 @@ internal object LyricsPopupOverlay {
                 paint.clearShadowLayer()
                 }
 
-                if (syllableFill) {
+                if (crackEl >= 0f) {
+                    // {crc}: duas metades recortadas pela rachadura; "Λ" que cai e some.
+                    val tTop = baseline + fm.ascent
+                    val tBot = baseline + fm.descent
+                    val amp = LyricLeaveFx.crackAmp(tBot - tTop)
+                    for (half in 0..1) {
+                        val lh = half == 0
+                        LyricLeaveFx.crackPose(crackEl, lh, fullW, tBot - tTop, crackPose)
+                        val ha = a2 * crackPose[3]
+                        if (ha <= 0f) continue
+                        canvas.save()
+                        canvas.translate(crackPose[0], crackPose[1])
+                        canvas.rotate(crackPose[2], if (lh) left else left + fullW, tBot)
+                        LyricLeaveFx.crackHalfPath(crackPath, left - size, left + fullW + size, tTop, tBot, 0f, lh, amp, size * 0.5f)
+                        canvas.clipPath(crackPath)
+                        if (syllableFill) {
+                            val top = baseline + fm.ascent - size
+                            val bottom = baseline + fm.descent + size
+                            for (sg in segs) {
+                                canvas.save()
+                                canvas.clipRect(left + sg[0], top, left + sg[1], bottom)
+                                drawLayers(ha * sg[2])
+                                canvas.restore()
+                            }
+                        } else {
+                            drawLayers(ha)
+                        }
+                        canvas.restore()
+                    }
+                    fx.drawCrackLine(canvas, 0f, tTop, tBot, amp, crackPose[4], 2f * d)
+                } else if (syllableFill) {
                     val top = baseline + fm.ascent - size
                     val bottom = baseline + fm.descent + size
                     for (sg in segs) {
@@ -1441,7 +1492,9 @@ internal object LyricsPopupOverlay {
     private class LyricsDrawView(context: Context) : View(context) {
         private var frame: PopupFrame? = null
         private var frameUptime = 0L
-        private val fx = LyricFxPainter()  // {ble}/{bur}
+        private val fx = LyricFxPainter()  // {ble}/{bur}/{crc}
+        private val crackPath = android.graphics.Path()
+        private val crackPose = FloatArray(5)
         private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
         }
@@ -1645,6 +1698,13 @@ internal object LyricsPopupOverlay {
                         else -> (positionMs - animStart).coerceAtLeast(0L).toFloat()
                     }
                     val started = elapsed >= 0f
+                    // {fal} {asc} {crc}: o efeito dispara quando a palavra COMPLETA (fim do preenchimento).
+                    var leaveEl = -1f
+                    if (!noClock && LyricLeaveFx.isLeave(word.animation)) {
+                        val wi = line.words.indexOfFirst { it === word }
+                        val wEnd = if (wi >= 0) LyricLeaveFx.wordEndMs(line.words, wi, line.endMs) else -1L
+                        if (wEnd >= 0L) leaveEl = (positionMs - wEnd).toFloat()
+                    }
                     var drawX = x + part.width / 2f
                     var drawY = baseline
                     var drawStr = part.text
@@ -1775,26 +1835,68 @@ internal object LyricsPopupOverlay {
                         drawX = x + part.leadW + part.coreW / 2f
                     }
                     paint.textSize = finalSize
-                    if (strokePx > 0f && alpha > 0) {
-                        // Contorno primeiro (sem a sombra do efeito SHD), preenchimento por cima.
-                        if (shadowOn) paint.clearShadowLayer()
-                        paint.style = Paint.Style.STROKE
-                        paint.strokeWidth = strokePx
-                        paint.strokeJoin = Paint.Join.ROUND
-                        paint.color = strokeColor
-                        paint.alpha = (Color.alpha(strokeColor) * (alpha / 255f) * (Color.alpha(color) / 255f)).toInt().coerceIn(0, 255)
+                    // {fal}/{asc}: a palavra sai da tela (cai/sobe) inclinando e esmaecendo no fim.
+                    var leaveRot = 0f
+                    if (leaveEl >= 0f && word.animation != LyricAnimation.CRC) {
+                        val dist = height.toFloat().coerceAtLeast(textSizePx * 3f)
+                        drawY += LyricLeaveFx.leaveDy(word.animation, leaveEl, dist)
+                        leaveRot = LyricLeaveFx.leaveRot(word.animation, leaveEl)
+                        alpha = (alpha * LyricLeaveFx.leaveAlpha(leaveEl)).toInt().coerceIn(0, 255)
+                    }
+                    canvas.save()
+                    if (leaveRot != 0f) canvas.rotate(leaveRot, drawX, drawY)
+                    // Contorno + preenchimento da palavra (reaproveitado pelas duas metades de {crc}).
+                    fun drawBody(alphaI: Int) {
+                        if (strokePx > 0f && alphaI > 0) {
+                            // Contorno primeiro (sem a sombra do efeito SHD), preenchimento por cima.
+                            if (shadowOn) paint.clearShadowLayer()
+                            paint.style = Paint.Style.STROKE
+                            paint.strokeWidth = strokePx
+                            paint.strokeJoin = Paint.Join.ROUND
+                            paint.color = strokeColor
+                            paint.alpha = (Color.alpha(strokeColor) * (alphaI / 255f) * (Color.alpha(color) / 255f)).toInt().coerceIn(0, 255)
+                            if (scaleX != 1f || scaleY != 1f) {
+                                canvas.save(); canvas.scale(scaleX, scaleY, drawX, drawY); canvas.drawText(drawStr, drawX, drawY, paint); canvas.restore()
+                            } else canvas.drawText(drawStr, drawX, drawY, paint)
+                            paint.style = Paint.Style.FILL
+                            paint.strokeWidth = 0f
+                            if (shadowOn && shR > 0.5f) paint.setShadowLayer(shR, shDx, shDy, shCol)
+                        }
+                        paint.color = color
+                        paint.alpha = alphaI
                         if (scaleX != 1f || scaleY != 1f) {
                             canvas.save(); canvas.scale(scaleX, scaleY, drawX, drawY); canvas.drawText(drawStr, drawX, drawY, paint); canvas.restore()
                         } else canvas.drawText(drawStr, drawX, drawY, paint)
-                        paint.style = Paint.Style.FILL
-                        paint.strokeWidth = 0f
-                        if (shadowOn && shR > 0.5f) paint.setShadowLayer(shR, shDx, shDy, shCol)
                     }
-                    paint.color = color
-                    paint.alpha = alpha
-                    if (scaleX != 1f || scaleY != 1f) {
-                        canvas.save(); canvas.scale(scaleX, scaleY, drawX, drawY); canvas.drawText(drawStr, drawX, drawY, paint); canvas.restore()
-                    } else canvas.drawText(drawStr, drawX, drawY, paint)
+                    if (leaveEl >= 0f && word.animation == LyricAnimation.CRC) {
+                        // {crc}: duas metades recortadas pela rachadura; "Λ" que cai e some.
+                        if (leaveEl < LyricLeaveFx.CRACK_MS) {
+                            val fmc = paint.fontMetrics
+                            val tTop = drawY + fmc.ascent
+                            val tBot = drawY + fmc.descent
+                            val halfW = paint.measureText(drawStr) / 2f
+                            val amp = LyricLeaveFx.crackAmp(tBot - tTop)
+                            for (hh in 0..1) {
+                                val lh = hh == 0
+                                LyricLeaveFx.crackPose(leaveEl, lh, halfW * 2f, tBot - tTop, crackPose)
+                                val ha = (alpha * crackPose[3]).toInt().coerceIn(0, 255)
+                                if (ha <= 0) continue
+                                canvas.save()
+                                canvas.translate(crackPose[0], crackPose[1])
+                                canvas.rotate(crackPose[2], if (lh) drawX - halfW else drawX + halfW, tBot)
+                                LyricLeaveFx.crackHalfPath(
+                                    crackPath, drawX - halfW - textSizePx, drawX + halfW + textSizePx,
+                                    tTop, tBot, drawX, lh, amp, textSizePx * 0.5f
+                                )
+                                canvas.clipPath(crackPath)
+                                drawBody(ha)
+                                canvas.restore()
+                            }
+                            fx.drawCrackLine(canvas, drawX, tTop, tBot, amp, crackPose[4], 2f * resources.displayMetrics.density)
+                        }
+                    } else {
+                        drawBody(alpha)
+                    }
                     // {ble} / {bur}: gotas e chamas por cima da palavra.
                     if (started && (word.animation == LyricAnimation.BLE || word.animation == LyricAnimation.BUR)) {
                         val fmx = paint.fontMetrics
@@ -1808,6 +1910,7 @@ internal object LyricsPopupOverlay {
                             fx.drawBurn(canvas, drawX - halfW, drawY + fmx.ascent, drawX + halfW, drawY + fmx.descent, elapsed, fxSeed, dens, fxA)
                         }
                     }
+                    canvas.restore()
                     paint.setShadowLayer(0f, 0f, 0f, 0)
                     paint.alpha = 255
                     paint.textSize = textSizePx

@@ -206,6 +206,9 @@ import coil.request.ImageRequest
 import com.tolete.player.R
 import com.tolete.player.data.LyricLine
 import com.tolete.player.data.LyricAnimation
+import com.tolete.player.LyricLeaveFx
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.platform.LocalConfiguration
 import com.tolete.player.data.LyricStageEffect
 import com.tolete.player.data.LyricsEmbedder
 import com.tolete.player.data.LyricsExtractor
@@ -938,8 +941,9 @@ fun NowPlayingScreen(
                 kotlinx.coroutines.delay(waitMs)
                 if (id != track.id) break
                 val retry = withContext(Dispatchers.IO) {
-                    // load() cobre .lrc + embutido; se ainda vazio, força só embutido
-                    val a = com.tolete.player.data.LyricsExtractor.load(context.applicationContext, track)
+                    // loadLocal() cobre .lrc + embutido + letra baixada (pelo popup ou por esta tela)
+                    // que ainda não foi gravada no arquivo; se ainda vazio, força só embutido
+                    val a = com.tolete.player.data.LyricsAutoFetch.loadLocal(context.applicationContext, track)
                     if (a.isNotEmpty()) a
                     else com.tolete.player.data.LyricsExtractor.loadEmbedded(context.applicationContext, track)
                 }
@@ -949,6 +953,19 @@ fun NowPlayingScreen(
                 }
             }
         }
+    }
+
+    // O popup (ou outra rotina) pode baixar/gravar a letra DEPOIS da carga inicial desta tela.
+    // Antes só havia 4 releituras nos primeiros ~10 s; depois disso a letra só aparecia ao trocar
+    // de faixa. Agora qualquer letra baixada/gravada (LyricsAutoFetch.revision) recarrega a tela.
+    val lyricsRevision by com.tolete.player.data.LyricsAutoFetch.revision.collectAsState()
+    LaunchedEffect(track.id, lyricsRevision) {
+        if (lyrics.isNotEmpty()) return@LaunchedEffect
+        val id = track.id
+        val found = withContext(Dispatchers.IO) {
+            com.tolete.player.data.LyricsAutoFetch.loadLocal(context.applicationContext, track)
+        }
+        if (found.isNotEmpty() && id == track.id && lyrics.isEmpty()) lyrics = found
     }
 
     val duration = when {
@@ -4777,6 +4794,8 @@ internal fun lyricFxSettleMs(animation: LyricAnimation, textLen: Int): Long = wh
     LyricAnimation.DED -> 1300L
     LyricAnimation.BLE -> 1800L
     LyricAnimation.BUR -> 1600L
+    // {fal} {asc} {crc}: o tempo conta a partir do FIM da palavra e a palavra sai de cena.
+    LyricAnimation.FAL, LyricAnimation.ASC, LyricAnimation.CRC -> LyricLeaveFx.settleMs(animation)
     LyricAnimation.DES, LyricAnimation.FRZ, LyricAnimation.NONE -> 0L
     else -> -1L // GLO, POP, WAV, RNB: contínuos
 }
@@ -4824,6 +4843,12 @@ internal fun KaraokeWord(
     val isDed = animation == LyricAnimation.DED && effectStarted
     val isBle = animation == LyricAnimation.BLE && effectStarted
     val isBur = animation == LyricAnimation.BUR && effectStarted
+    // {fal} cai, {asc} sobe (ambos para fora da tela) e {crc} quebra no meio — sempre ao completar a palavra.
+    val isFal = animation == LyricAnimation.FAL && effectStarted
+    val isAsc = animation == LyricAnimation.ASC && effectStarted
+    val isCrc = animation == LyricAnimation.CRC && effectStarted
+    val isLeaveV = isFal || isAsc
+    val screenHeightPx = LocalConfiguration.current.screenHeightDp * dp
 
     // Flash: clarão com brilho (halo) que pisca duas vezes enquanto some. Antes era só uma mistura
     // de cor com branco por 220 ms — invisível com letra branca.
@@ -4906,8 +4931,9 @@ internal fun KaraokeWord(
     } else 0f
     val shakeT = fxTri(elF / 110f)
 
+    val leaveAlpha = if (isLeaveV) LyricLeaveFx.leaveAlpha(elF) else 1f
     val wordLayer = Modifier.graphicsLayer {
-        alpha = dedAlpha
+        alpha = dedAlpha * leaveAlpha
         scaleX = scaleXEff
         scaleY = scaleYEff
         var ty = slideY.dp.toPx()
@@ -4922,6 +4948,10 @@ internal fun KaraokeWord(
             ty += (sin(phase * 1.7f) * 0.7f).dp.toPx()
         } else {
             translationX = 0f
+        }
+        if (isLeaveV) {
+            ty += LyricLeaveFx.leaveDy(animation, elF, screenHeightPx)
+            rotationZ = LyricLeaveFx.leaveRot(animation, elF)
         }
         translationY = ty
     }
@@ -5006,35 +5036,84 @@ internal fun KaraokeWord(
                 )
             }
         }
-        if (needsPaint) {
-            OutlinedWordText(
-                text = leadingSpace + text,
-                color = color,
-                borderColor = borderColor,
-                borderWidthDp = borderWidth,
-                fontSize = fontSize * desFontMul,
-                fontFamily = wordFamily,
-                fontWeight = wordWeight,
-                italic = italic,
-                lineHeightMul = 1.32f,
-                shadow = shadow,
-                modifier = wordLayer,
-                extrudePx = extrudePx,
-                extrudeColor = extrudeColor,
-                revealChars = revealChars
-            )
+        val renderWord: @Composable (Modifier) -> Unit = { m ->
+            if (needsPaint) {
+                OutlinedWordText(
+                    text = leadingSpace + text,
+                    color = color,
+                    borderColor = borderColor,
+                    borderWidthDp = borderWidth,
+                    fontSize = fontSize * desFontMul,
+                    fontFamily = wordFamily,
+                    fontWeight = wordWeight,
+                    italic = italic,
+                    lineHeightMul = 1.32f,
+                    shadow = shadow,
+                    modifier = m,
+                    extrudePx = extrudePx,
+                    extrudeColor = extrudeColor,
+                    revealChars = revealChars
+                )
+            } else {
+                Text(
+                    text = leadingSpace + text,
+                    modifier = m,
+                    color = color,
+                    fontSize = fontSize * desFontMul,
+                    fontWeight = wordWeight,
+                    fontFamily = wordFamily,
+                    fontStyle = fontStyle,
+                    lineHeight = (fontSize.value * 1.32f * desFontMul).sp,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+        if (isCrc) {
+            // {crc}: a palavra é desenhada duas vezes, cada metade recortada pela rachadura em zigue-zague;
+            // as metades se separam (formando um "Λ"), caem e somem.
+            val crackPainter = remember { com.tolete.player.LyricFxPainter() }
+            val crackPath = remember { android.graphics.Path() }
+            val poseL = remember { FloatArray(5) }
+            val poseR = remember { FloatArray(5) }
+            val padPx = 10f * dp
+            fun half(leftHalf: Boolean, pose: FloatArray): Modifier = Modifier
+                .graphicsLayer {
+                    LyricLeaveFx.crackPose(elF, leftHalf, size.width, size.height, pose)
+                    translationX = pose[0]
+                    translationY = pose[1]
+                    rotationZ = pose[2]
+                    alpha = pose[3]
+                    transformOrigin = TransformOrigin(if (leftHalf) 0f else 1f, 1f)
+                }
+                .drawWithContent {
+                    drawIntoCanvas { cv ->
+                        val nc = cv.nativeCanvas
+                        nc.save()
+                        LyricLeaveFx.crackHalfPath(
+                            crackPath, -padPx, size.width + padPx, 0f, size.height, size.width / 2f,
+                            leftHalf, LyricLeaveFx.crackAmp(size.height), padPx
+                        )
+                        nc.clipPath(crackPath)
+                    }
+                    drawContent()
+                    drawIntoCanvas { cv -> cv.nativeCanvas.restore() }
+                }
+            val crackLine = Modifier.drawWithContent {
+                drawContent()
+                val a = (1f - elF / LyricLeaveFx.CRACK_LINE_MS).coerceIn(0f, 1f)
+                if (a > 0f) drawIntoCanvas { cv ->
+                    crackPainter.drawCrackLine(
+                        cv.nativeCanvas, size.width / 2f, 0f, size.height,
+                        LyricLeaveFx.crackAmp(size.height), a * dedAlpha, 2f * dp
+                    )
+                }
+            }
+            Box(modifier = wordLayer.then(crackLine)) {
+                renderWord(half(true, poseL))
+                renderWord(half(false, poseR))
+            }
         } else {
-            Text(
-                text = leadingSpace + text,
-                modifier = wordLayer,
-                color = color,
-                fontSize = fontSize * desFontMul,
-                fontWeight = wordWeight,
-                fontFamily = wordFamily,
-                fontStyle = fontStyle,
-                lineHeight = (fontSize.value * 1.32f * desFontMul).sp,
-                textAlign = TextAlign.Center
-            )
+            renderWord(wordLayer)
         }
     }
 }
@@ -5056,7 +5135,10 @@ internal fun LyricFxPreview(
 ) {
     val text = sampleText.ifBlank { "Exemplo" }.take(28)
     val settle = lyricFxSettleMs(animation, text.length)
-    val cycleMs = (if (settle < 0L) 2600L else maxOf(settle + 900L, 2000L)).coerceAtMost(5000L)
+    // {fal} {asc} {crc} só disparam quando a palavra completa (o preenchimento leva ~600 ms).
+    val onComplete = LyricLeaveFx.isLeave(animation)
+    val fillMs = 600L
+    val cycleMs = (if (settle < 0L) 2600L else maxOf(settle + 900L + (if (onComplete) fillMs else 0L), 2000L)).coerceAtMost(5000L)
     val preRoll = 350L
     var t by remember(animation, text) { mutableLongStateOf(0L) }
     LaunchedEffect(animation, text) {
@@ -5068,7 +5150,13 @@ internal fun LyricFxPreview(
     }
     val started = t >= preRoll
     val raw = (t - preRoll).coerceAtLeast(0L)
-    val elapsed = if (!started) 0L else if (settle < 0L) raw else minOf(raw, settle)
+    val effectOn = if (onComplete) started && raw >= fillMs else started && animation != LyricAnimation.NONE
+    val elapsed = when {
+        !started -> 0L
+        onComplete -> if (raw < fillMs) 0L else minOf(raw - fillMs, settle)
+        settle < 0L -> raw
+        else -> minOf(raw, settle)
+    }
     val fill = ((raw) / 600f).coerceIn(0f, 1f)
     Box(modifier.fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
         KaraokeWord(
@@ -5078,7 +5166,7 @@ internal fun LyricFxPreview(
             fullyActive = false,
             isCurrent = true,
             wordProgress = if (started) fill * fill * (3f - 2f * fill) else 0f,
-            effectStarted = started && animation != LyricAnimation.NONE,
+            effectStarted = effectOn,
             animElapsed = elapsed,
             isTranslation = false,
             isBackground = false,
@@ -5187,8 +5275,13 @@ private fun SyllableLine(
                     (index == activeWordIdx || word.timeMs < 0L)
             } else index == activeWordIdx
             // A animação começa no tempo da palavra (ou da linha se não houver timestamp)
-            val effectStarted = hasFx && (word.timeMs < 0L || position >= word.timeMs)
+            // {fal} {asc} {crc} disparam quando a palavra COMPLETA (fim do preenchimento do karaokê).
+            val isLeaveFx = LyricLeaveFx.isLeave(word.animation)
+            val leaveEnd = if (isLeaveFx) LyricLeaveFx.wordEndMs(words, index, line.endMs) else -1L
+            val effectStarted = if (isLeaveFx) leaveEnd >= 0L && position >= leaveEnd
+            else hasFx && (word.timeMs < 0L || position >= word.timeMs)
             val animStartMs = when {
+                isLeaveFx -> leaveEnd
                 word.timeMs >= 0L -> word.timeMs
                 line.timeMs >= 0L -> line.timeMs
                 else -> -1L

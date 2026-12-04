@@ -163,6 +163,65 @@ object LastFmClient {
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
+    /** Motivo da última falha de leitura (HTTP, erro da API ou rede); null após um sucesso. */
+    @Volatile var lastError: String? = null
+        private set
+
+    private class Fetch(
+        val json: JSONObject?,
+        val body: String?,
+        val apiCode: Int?,
+        val message: String?,
+        val retryable: Boolean
+    )
+
+    /** Erros da API do Last.fm que valem uma nova tentativa (8 operação falhou, 11 offline, 16 temporário, 29 limite). */
+    private val RETRYABLE_API_ERRORS = setOf(8, 11, 16, 29)
+    /** 10 = API key inválida, 26 = API key suspensa. */
+    private val BAD_KEY_API_ERRORS = setOf(10, 26)
+
+    private fun fetchOnce(urlStr: String): Fetch {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 12_000
+                readTimeout = 20_000
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Accept", "application/json")
+            }
+            val http = conn.responseCode
+            val stream = if (http in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val json = try { if (body.isNotBlank()) JSONObject(body) else null } catch (_: Exception) { null }
+            val apiCode = json?.optInt("error", 0)?.takeIf { it > 0 }
+            val apiMsg = json?.optString("message")?.takeIf { it.isNotBlank() }
+            if (http in 200..299 && json != null && apiCode == null) {
+                Fetch(json, body, null, null, false)
+            } else {
+                val text = when {
+                    apiCode != null -> "Last.fm erro $apiCode" + (apiMsg?.let { ": $it" } ?: "")
+                    json == null && http in 200..299 -> "resposta inválida do Last.fm"
+                    else -> "Last.fm respondeu HTTP $http"
+                }
+                val retry = http == 429 || http >= 500 || (apiCode != null && apiCode in RETRYABLE_API_ERRORS)
+                Fetch(null, null, apiCode, text, retry)
+            }
+        } catch (e: java.net.UnknownHostException) {
+            Fetch(null, null, null, "sem acesso ao Last.fm (DNS/rede indisponível)", true)
+        } catch (e: java.net.SocketTimeoutException) {
+            Fetch(null, null, null, "tempo esgotado ao falar com o Last.fm", true)
+        } catch (e: javax.net.ssl.SSLException) {
+            Fetch(null, null, null, "falha de conexão segura com o Last.fm (${e.message ?: e.javaClass.simpleName})", true)
+        } catch (e: java.io.IOException) {
+            Fetch(null, null, null, "falha de rede (${e.message ?: e.javaClass.simpleName})", true)
+        } catch (e: Exception) {
+            Fetch(null, null, null, "erro inesperado (${e.message ?: e.javaClass.simpleName})", false)
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) { }
+        }
+    }
+
     private fun getJson(urlStr: String): JSONObject? {
         val now = System.currentTimeMillis()
         val requestGeneration = cacheGeneration
@@ -188,45 +247,53 @@ object LastFmClient {
                 storedFile.delete()
             }
         }
-        return try {
-            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 12_000
-                readTimeout = 12_000
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", USER_AGENT)
+
+        var url = urlStr
+        var attempt = 0
+        var triedDefaultKey = false
+        while (true) {
+            attempt++
+            val res = fetchOnce(url)
+            if (res.json != null && res.body != null) {
+                lastError = null
+                if (requestGeneration == cacheGeneration) storeInCache(urlStr, res.body)
+                return res.json
             }
-            try {
-                if (conn.responseCode !in 200..299) return null
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(body)
-                val saved = System.currentTimeMillis()
-                if (requestGeneration == cacheGeneration) {
-                    cacheBody(urlStr, CachedBody(saved, body))
-                    try {
-                        val target = cacheFile(urlStr)
-                        if (target != null) {
-                            target.parentFile?.mkdirs()
-                            val tmp = File(target.parentFile, target.name + ".${Thread.currentThread().id}.tmp")
-                            tmp.writeText("$saved\n$body")
-                            if (!tmp.renameTo(target)) {
-                                target.writeText("$saved\n$body")
-                                tmp.delete()
-                            }
-                            val cacheFiles = target.parentFile?.listFiles()
-                                ?.filter { it.isFile && it.extension == "json" }
-                                ?.sortedBy { it.lastModified() }
-                                .orEmpty()
-                            if (cacheFiles.size > 250) cacheFiles.take(cacheFiles.size - 250).forEach { it.delete() }
-                        }
-                    } catch (_: Exception) { }
-                }
-                json
-            } finally {
-                conn.disconnect()
+            lastError = res.message
+            // Leituras são públicas: se a chave personalizada for inválida/suspensa, tenta com a padrão.
+            if (!triedDefaultKey && res.apiCode != null && res.apiCode in BAD_KEY_API_ERRORS &&
+                API_KEY != DEFAULT_API_KEY && url.contains("api_key=$API_KEY")
+            ) {
+                triedDefaultKey = true
+                url = url.replace("api_key=$API_KEY", "api_key=$DEFAULT_API_KEY")
+                continue
             }
-        } catch (_: Exception) {
-            null
+            if (res.retryable && attempt < 3) {
+                try { Thread.sleep(600L * attempt) } catch (_: InterruptedException) { return null }
+                continue
+            }
+            return null
         }
+    }
+
+    private fun storeInCache(urlStr: String, body: String) {
+        val saved = System.currentTimeMillis()
+        cacheBody(urlStr, CachedBody(saved, body))
+        try {
+            val target = cacheFile(urlStr) ?: return
+            target.parentFile?.mkdirs()
+            val tmp = File(target.parentFile, target.name + ".${Thread.currentThread().id}.tmp")
+            tmp.writeText("$saved\n$body")
+            if (!tmp.renameTo(target)) {
+                target.writeText("$saved\n$body")
+                tmp.delete()
+            }
+            val cacheFiles = target.parentFile?.listFiles()
+                ?.filter { it.isFile && it.extension == "json" }
+                ?.sortedBy { it.lastModified() }
+                .orEmpty()
+            if (cacheFiles.size > 250) cacheFiles.take(cacheFiles.size - 250).forEach { it.delete() }
+        } catch (_: Exception) { }
     }
 
     private fun cacheFile(url: String): File? {

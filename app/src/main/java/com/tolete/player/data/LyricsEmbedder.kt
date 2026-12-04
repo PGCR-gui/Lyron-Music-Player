@@ -201,6 +201,9 @@ object LyricsEmbedder {
         LyricAnimation.ALT -> "{alt}"
         LyricAnimation.BLE -> "{ble}"
         LyricAnimation.BUR -> "{bur}"
+        LyricAnimation.FAL -> "{fal}"
+        LyricAnimation.ASC -> "{asc}"
+        LyricAnimation.CRC -> "{crc}"
         LyricAnimation.NONE -> ""
     }
 

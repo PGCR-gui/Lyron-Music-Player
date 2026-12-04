@@ -57,6 +57,24 @@
             </intent-filter>
         </activity>
 
+        <!-- Atalho "Lyron Dashboard" no menu de apps: abre direto o dashboard de scrobbles.
+             Sem tela própria (NoDisplay): repassa para a MainActivity e fecha. taskAffinity vazio para
+             não sequestrar a tarefa do app principal. -->
+        <activity
+            android:name=".DashboardLauncherActivity"
+            android:exported="true"
+            android:label="Lyron Dashboard"
+            android:icon="@mipmap/ic_dashboard"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <!-- Abre pelo botão "Gerenciar espaço" nas configurações do sistema (no lugar de "Limpar dados").
              Precisa ser exported para o sistema conseguir iniciá-la.
              O namespace (com.tolete.player) é diferente do applicationId (gui.pgcr.music): por isso o

@@ -53,6 +53,7 @@ import com.tolete.player.data.FavoritesFile
 import com.tolete.player.data.HighRatePcmDownsampler
 import com.tolete.player.data.LastFmScrobbler
 import com.tolete.player.data.LibraryCache
+import com.tolete.player.data.LyricsAutoFetch
 import com.tolete.player.data.LyricsExtractor
 import com.tolete.player.data.LyricLine
 import com.tolete.player.data.Track
@@ -1168,31 +1169,18 @@ class PlaybackService : MediaSessionService() {
             var wbwValue = false
             var lastNotifShown = false
             var lastLocalReloadMs = 0L
-            var lastNetworkFetchMs = 0L
-            var networkFetchForId: String? = null
             // Gravar tags em um m4a que o ExoPlayer está lendo desloca o áudio no arquivo e causa
             // ERROR_CODE_DECODING_FAILED (a faixa é pulada). Por isso a gravação nas tags da faixa
             // em reprodução fica pendente até a faixa mudar (ou o player parar).
-            var pendingEmbedTrack: Track? = null
-            var pendingEmbedLines: List<LyricLine> = emptyList()
             try {
                 while (isActive) {
                     val prefs = getSharedPreferences("tolete", Context.MODE_PRIVATE)
-                    pendingEmbedTrack?.let { pending ->
-                        if (player.currentMediaItem?.mediaId != pending.id) {
-                            val lines = pendingEmbedLines
-                            pendingEmbedTrack = null
-                            pendingEmbedLines = emptyList()
-                            withContext(Dispatchers.IO) {
-                                try {
-                                    // A faixa tocou por minutos desde a busca: o usuário pode ter salvado
-                                    // uma letra nesse meio-tempo. Só grava se continuar sem nenhuma.
-                                    com.tolete.player.data.LyricsEmbedder.saveIfAbsent(
-                                        applicationContext, pending, lines,
-                                        com.tolete.player.data.LyricsEmbedder.Target.EMBEDDED
-                                    )
-                                } catch (_: Exception) { }
-                            }
+                    // Letras baixadas que não puderam ser gravadas durante a reprodução (ver
+                    // LyricsAutoFetch): grava nas tags assim que a faixa deixa de tocar.
+                    run {
+                        val playingId = player.currentMediaItem?.mediaId
+                        withContext(Dispatchers.IO) {
+                            try { LyricsAutoFetch.flushPending(applicationContext, playingId) } catch (_: Exception) { }
                         }
                     }
                     val enabled = prefs.getBoolean("lyrics_popup_enabled", false)
@@ -1238,7 +1226,6 @@ class PlaybackService : MediaSessionService() {
                             cachedId = id
                             cachedLines = emptyList()
                             lastLocalReloadMs = 0L
-                            networkFetchForId = null
                             // Nova faixa: limpa o "pular nesta música" da anterior
                             val prevSkip = prefs.getString("lyrics_popup_skip_track_id", null)
                             if (prevSkip != null && prevSkip != id) {
@@ -1256,83 +1243,20 @@ class PlaybackService : MediaSessionService() {
                                 if (prefs.getString(LyricsPopupOverlay.KEY_THEME, null) == LyricsPopupOverlay.PopupTheme.COVER.id) {
                                     withContext(Dispatchers.IO) { LyricsPopupOverlay.updateCoverColors(track.artPath) }
                                 }
-                                val local = withContext(Dispatchers.IO) {
-                                    LyricsExtractor.load(applicationContext, track)
+                                // Mesmo caminho do Now Playing (LyricsAutoFetch): disco -> letra baixada ainda
+                                // não gravada -> rede (com intervalo entre tentativas e sem busca dupla).
+                                // O id é lido aqui (thread do player); o ExoPlayer não pode ser acessado de IO.
+                                val playingId = id
+                                val loaded = withContext(Dispatchers.IO) {
+                                    LyricsAutoFetch.resolve(
+                                        context = applicationContext,
+                                        track = track,
+                                        config = LyricsAutoFetch.Config.fromPrefs(prefs),
+                                        allowNetwork = true,
+                                        playingTrackId = { playingId }
+                                    )
                                 }
-                                if (local.isNotEmpty()) {
-                                    cachedLines = local
-                                } else if (
-                                    prefs.getBoolean("auto_fetch_lyrics", false) &&
-                                    pendingEmbedTrack?.id != id &&
-                                    (networkFetchForId != id || now - lastNetworkFetchMs >= 12_000L)
-                                ) {
-                                    networkFetchForId = id
-                                    lastNetworkFetchMs = now
-                                    val fetched = withContext(Dispatchers.IO) {
-                                        try {
-                                            val results = com.tolete.player.data.LyricsSearch.search(
-                                                track.title,
-                                                track.artist,
-                                                prefs.getBoolean("prefer_netease_romanization", false)
-                                            )
-                                            fun norm(s: String) = java.text.Normalizer
-                                                .normalize(s.trim().replace(Regex("\\s+"), " "), java.text.Normalizer.Form.NFC)
-                                                .lowercase(java.util.Locale.ROOT)
-                                                .filter { it.isLetterOrDigit() || it.isWhitespace() }
-                                                .replace(Regex("\\s+"), " ")
-                                                .trim()
-                                            val wt = norm(track.title)
-                                            val wa = norm(track.artist)
-                                            val exact = results.filter {
-                                                norm(it.trackName) == wt && norm(it.artistName) == wa
-                                            }
-                                            val typeOrder = prefs.getString("lyrics_type_order", null)
-                                                ?.split('|')?.filter { it.isNotBlank() }
-                                                ?: listOf("WORD", "SYNCED", "PLAIN")
-                                            val sourceOrder = prefs.getString("lyrics_source_order", null)
-                                                ?.split('|')?.filter { it.isNotBlank() }
-                                                ?: listOf("LYRON_REPOSITORY", "LRCLIB", "QQ_MUSIC", "NETEASE", "KUGOU")
-                                            val preferRoman = prefs.getBoolean("prefer_netease_romanization", false)
-                                            val best = exact.minWithOrNull(
-                                                compareBy<com.tolete.player.data.LyricsSearchResult> {
-                                                    if (it.source != com.tolete.player.data.LyricsSource.NETEASE || it.variant == null) 0
-                                                    else if ((it.variant == com.tolete.player.data.LyricsVariant.ROMANIZED) == preferRoman) 0 else 1
-                                                }.thenBy {
-                                                    typeOrder.indexOf(it.type.name).let { rank -> if (rank < 0) 99 else rank }
-                                                }.thenBy {
-                                                    sourceOrder.indexOf(it.source.name).let { rank -> if (rank < 0) 99 else rank }
-                                                }
-                                            )
-                                            if (best != null && best.lines.isNotEmpty()) {
-                                                val rawTarget = prefs.getString("auto_fetch_lyrics_target", "LRC_FILE")
-                                                val target = runCatching {
-                                                    com.tolete.player.data.LyricsEmbedder.Target.valueOf(rawTarget ?: "LRC_FILE")
-                                                }.getOrDefault(com.tolete.player.data.LyricsEmbedder.Target.LRC_FILE)
-                                                // Verificação + gravação atômicas (nunca sobrescreve letra salva).
-                                                val outcome = if (target == com.tolete.player.data.LyricsEmbedder.Target.LRC_FILE) {
-                                                    com.tolete.player.data.LyricsEmbedder.saveIfAbsent(applicationContext, track, best.lines, target)
-                                                } else if (com.tolete.player.data.LyricsEmbedder.hasStoredLyrics(applicationContext, track)) {
-                                                    com.tolete.player.data.LyricsEmbedder.SaveResult.ALREADY_STORED
-                                                } else {
-                                                    com.tolete.player.data.LyricsEmbedder.SaveResult.FAILED
-                                                }
-                                                if (outcome == com.tolete.player.data.LyricsEmbedder.SaveResult.ALREADY_STORED) {
-                                                    return@withContext com.tolete.player.data.LyricsExtractor.load(applicationContext, track)
-                                                }
-                                                if (outcome != com.tolete.player.data.LyricsEmbedder.SaveResult.SAVED) {
-                                                    // Destino = tags (ou .lrc sem permissão): adia a gravação
-                                                    // para depois que esta faixa deixar de tocar.
-                                                    pendingEmbedTrack = track
-                                                    pendingEmbedLines = best.lines
-                                                }
-                                                best.lines
-                                            } else emptyList()
-                                        } catch (_: Exception) {
-                                            emptyList()
-                                        }
-                                    }
-                                    if (fetched.isNotEmpty()) cachedLines = fetched
-                                }
+                                if (loaded.isNotEmpty()) cachedLines = loaded
                             }
                         }
                         if (cachedLines.isEmpty()) {

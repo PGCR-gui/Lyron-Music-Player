@@ -925,7 +925,7 @@ fun LyricsEditorScreen(
                                     rebuildTextFromWords(adjusted.translationWords)
                                 } else {
                                     adjusted.translationText
-                                        .replace(Regex("\\{(?:sil|nt|glo|pop|des|ded|eco|zou|zin|sli|typ|fla|vib|rnb|frz|shd|wav|stt|sqh|ble|bur|alt)\\}", RegexOption.IGNORE_CASE), "")
+                                        .replace(Regex("\\{(?:sil|nt|glo|pop|des|ded|eco|zou|zin|sli|typ|fla|vib|rnb|frz|shd|wav|stt|sqh|ble|bur|alt|fal|asc|crc)\\}", RegexOption.IGNORE_CASE), "")
                                         .trim()
                                 }
                                 out += LyricLine(
@@ -2158,6 +2158,9 @@ fun LyricsEditorScreen(
                         Triple(LyricAnimation.ALT, "Alternar esticar", "{alt}"),
                         Triple(LyricAnimation.BLE, "Sangrar", "{ble}"),
                         Triple(LyricAnimation.BUR, "Queimar", "{bur}"),
+                        Triple(LyricAnimation.FAL, "Queda", "{fal}"),
+                        Triple(LyricAnimation.ASC, "Ascensão", "{asc}"),
+                        Triple(LyricAnimation.CRC, "Quebrar", "{crc}"),
                         Triple(LyricAnimation.NONE, "Remover", "—")
                     )
                     Column(
@@ -2782,6 +2785,9 @@ private fun WordLineBox(
                             LyricAnimation.ALT -> "alt"
                             LyricAnimation.BLE -> "ble"
                             LyricAnimation.BUR -> "bur"
+                            LyricAnimation.FAL -> "fal"
+                            LyricAnimation.ASC -> "asc"
+                            LyricAnimation.CRC -> "crc"
                             LyricAnimation.NONE -> "FX"
                         },
                         color = if (word.animation == LyricAnimation.NONE) Color.White.copy(0.45f) else accent,
@@ -2928,6 +2934,9 @@ private fun animationMarker(animation: LyricAnimation): String = when (animation
     LyricAnimation.ALT -> "{alt}"
     LyricAnimation.BLE -> "{ble}"
     LyricAnimation.BUR -> "{bur}"
+    LyricAnimation.FAL -> "{fal}"
+    LyricAnimation.ASC -> "{asc}"
+    LyricAnimation.CRC -> "{crc}"
     LyricAnimation.NONE -> ""
 }
 
@@ -3027,7 +3036,7 @@ private fun expandEditableWords(words: List<EditableWord>): List<EditableWord> =
 private fun addAnimationMarker(text: String, startOffset: Int, endOffset: Int, animation: LyricAnimation): String {
     val start = startOffset.coerceIn(0, text.length)
     val end = endOffset.coerceIn(start, text.length)
-    val markerRegex = Regex("\\{(?:glo|pop|des|ded|eco|zou|zin|sli|typ|fla|vib|rnb|frz|shd|wav|stt|sqh|ble|bur|alt)\\}", RegexOption.IGNORE_CASE)
+    val markerRegex = Regex("\\{(?:glo|pop|des|ded|eco|zou|zin|sli|typ|fla|vib|rnb|frz|shd|wav|stt|sqh|ble|bur|alt|fal|asc|crc)\\}", RegexOption.IGNORE_CASE)
     var suffixEnd = end
     while (true) {
         val existing = markerRegex.find(text, suffixEnd)?.takeIf { it.range.first == suffixEnd } ?: break

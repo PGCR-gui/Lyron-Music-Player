@@ -13,6 +13,7 @@ import android.graphics.Typeface
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.ColorUtils
 import com.tolete.player.LyricFxPainter
+import com.tolete.player.LyricLeaveFx
 import com.tolete.player.data.LyricAnimation
 import com.tolete.player.data.LyricStageEffect
 import com.tolete.player.data.LyricLine
@@ -177,6 +178,9 @@ class LyricsFrameRenderer(
         .sortedBy { it.timeMs }
     private val hasStageFx: Boolean = stageTimeline.any { it.stageEffect != LyricStageEffect.NONE }
     private val fx = LyricFxPainter()
+    // {crc}: região recortada e pose de cada metade (reaproveitadas a cada quadro).
+    private val crackPath = Path()
+    private val crackPose = FloatArray(5)
 
     private val measure = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = lyricTypeface
@@ -419,6 +423,11 @@ class LyricsFrameRenderer(
             val anim = if (started) w.animation else LyricAnimation.NONE
             val t0 = if (w.timeMs >= 0L) w.timeMs else lay.line.timeMs
             val elapsed = (tMs - t0).coerceAtLeast(0L).toFloat()
+            // {fal} {asc} {crc}: o efeito dispara quando a palavra COMPLETA (mesma regra do Now Playing).
+            val leaveEnd = if (LyricLeaveFx.isLeave(w.animation)) {
+                LyricLeaveFx.wordEndMs(words, seg.wordIdx, lay.line.endMs)
+            } else -1L
+            val leaveEl = if (leaveEnd >= 0L && tMs >= leaveEnd) (tMs - leaveEnd).toFloat() else -1f
 
             var text = seg.text
             var x = x0 + seg.x
@@ -496,8 +505,17 @@ class LyricsFrameRenderer(
                 c.translate(-cx, -cy)
             }
 
+            // {fal}/{asc}: a palavra sai da tela (cai/sobe), inclinando e esmaecendo perto do fim.
+            if (leaveEl >= 0f && anim != LyricAnimation.CRC) {
+                c.translate(0f, LyricLeaveFx.leaveDy(anim, leaveEl, height / scale))
+                c.rotate(LyricLeaveFx.leaveRot(anim, leaveEl), x + segW / 2f, baseline - fontSize * 0.35f)
+            }
+
             // Alpha: Sumir {ded} 1s / 1,5s tradução
             var drawAlpha = alpha
+            if (leaveEl >= 0f && (anim == LyricAnimation.FAL || anim == LyricAnimation.ASC)) {
+                drawAlpha *= LyricLeaveFx.leaveAlpha(leaveEl)
+            }
             if (anim == LyricAnimation.DED && t0 >= 0L) {
                 // Mesmo tempo na letra e na tradução
                 val delay = DED_DELAY_MS
@@ -535,7 +553,36 @@ class LyricsFrameRenderer(
                 }
             }
 
-            when {
+            if (anim == LyricAnimation.CRC && leaveEl >= 0f) {
+                // {crc}: duas metades recortadas pela rachadura em zigue-zague; formam um "Λ", caem e somem.
+                val core = text.trim()
+                if (core.isNotEmpty() && leaveEl < LyricLeaveFx.CRACK_MS) {
+                    val lead = text.length - text.trimStart().length
+                    val leadW = if (lead > 0) fillPaint.measureText(text.substring(0, lead)) else 0f
+                    val coreW = fillPaint.measureText(core)
+                    val fmc = fillPaint.fontMetrics
+                    val tTop = baseline + fmc.ascent
+                    val tBot = baseline + fmc.descent
+                    val l0 = x + leadW
+                    val mid = l0 + coreW / 2f
+                    val amp = LyricLeaveFx.crackAmp(tBot - tTop)
+                    val pad = fontSize * 0.5f
+                    for (hh in 0..1) {
+                        val lh = hh == 0
+                        LyricLeaveFx.crackPose(leaveEl, lh, coreW, tBot - tTop, crackPose)
+                        val ha = drawAlpha * crackPose[3]
+                        if (ha <= 0f) continue
+                        c.save()
+                        c.translate(crackPose[0], crackPose[1])
+                        c.rotate(crackPose[2], if (lh) l0 else l0 + coreW, tBot)
+                        LyricLeaveFx.crackHalfPath(crackPath, l0 - pad, l0 + coreW + pad, tTop, tBot, mid, lh, amp, pad)
+                        c.clipPath(crackPath)
+                        drawText(c, text, x, baseline, lit, ha)
+                        c.restore()
+                    }
+                    fx.drawCrackLine(c, mid, tTop, tBot, amp, crackPose[4], 2f)
+                }
+            } else when {
                 anim == LyricAnimation.GLO -> {
                     val col = ColorUtils.blendARGB(lit, localDim, tri(elapsed / GLO_HALF_PERIOD_MS))
                     drawText(c, text, x, baseline, col, drawAlpha)

@@ -270,9 +270,26 @@ object LastFmScrobbler {
 
     /** Enfileira o scrobble (início da reprodução em [startedAtMs]) e tenta enviar. */
     fun scrobble(track: Track, startedAtMs: Long) {
-        if (!_enabled.value || sessionKey == null || !eligible(track)) return
+        if (!_enabled.value || !eligible(track)) return
         if (ScrobbleEdits.isSkipped(track.artist, track.title)) return
         val meta = metaFor(track)
+        if (sessionKey == null) {
+            // Sem conta no Last.fm: o scrobble vai só para o histórico local (scrobbles history.csv).
+            scope.launch {
+                try {
+                    appCtx?.let { ctx ->
+                        LastFmHistoryStore.appendScrobble(
+                            ctx,
+                            meta.artist,
+                            meta.track,
+                            meta.album.takeIf { it.isNotBlank() },
+                            startedAtMs
+                        )
+                    }
+                } catch (_: Exception) { }
+            }
+            return
+        }
         _scrobbledId.value = track.id
         val entry = Entry(
             artist = meta.artist,

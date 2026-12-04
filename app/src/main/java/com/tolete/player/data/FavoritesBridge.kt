@@ -89,6 +89,11 @@ object FavoritesFile {
         }
     }
 
+    /** Ids de todas as faixas favoritadas (uma leitura só do arquivo). */
+    fun favoriteIds(context: Context): Set<String> = synchronized(lock) {
+        loadFavoriteIds(context).toHashSet()
+    }
+
     fun isFavorite(context: Context, trackId: String): Boolean = synchronized(lock) {
         trackId in loadFavoriteIds(context)
     }

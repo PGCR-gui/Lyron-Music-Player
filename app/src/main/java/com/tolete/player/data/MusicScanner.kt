@@ -342,7 +342,12 @@ class MusicScanner(private val context: Context) {
 
                 if (DocumentsContract.Document.MIME_TYPE_DIR == mime) {
                     val childUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
-                    scanRecursive(childUri, treeUri, sourceTree, tracks, onTrack, existingById, docId)
+                    try {
+                        scanRecursive(childUri, treeUri, sourceTree, tracks, onTrack, existingById, docId)
+                    } catch (e: Exception) {
+                        // uma subpasta ilegível não pode derrubar o resto da árvore
+                        android.util.Log.w("LyronScan", "subpasta ignorada ($docId): ${e.message}")
+                    }
                 } else {
                     val extension = name.substringAfterLast('.', "").lowercase()
                     if (extension in supportedExtensions) {
@@ -491,50 +496,60 @@ class MusicScanner(private val context: Context) {
         }
 
         val retriever = MediaMetadataRetriever()
-        return try {
+        // O retriever falha em alguns arquivos (FLAC/M4A/Opus com cabeçalho incomum). Antes isso
+        // derrubava a faixa INTEIRA do scan, sem aviso; agora ele é só mais uma fonte de dados.
+        val retrieverOk = try {
             retriever.setDataSource(context, uri)
+            true
+        } catch (e: Exception) {
+            android.util.Log.w("LyronScan", "retriever falhou em $fileName: ${e.message}")
+            false
+        }
+        fun md(key: Int): String? =
+            if (!retrieverOk) null else try { retriever.extractMetadata(key) } catch (_: Exception) { null }
+        return try {
 
             val title = jt?.title
-                ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                ?: md(MediaMetadataRetriever.METADATA_KEY_TITLE)
                 ?: fileName.substringBeforeLast('.')
             val artist = jt?.artist
-                ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                ?: md(MediaMetadataRetriever.METADATA_KEY_ARTIST)
                 ?: "Desconhecido"
             val album = jt?.album
-                ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+                ?: md(MediaMetadataRetriever.METADATA_KEY_ALBUM)
                 ?: "Desconhecido"
             val albumArtist = jt?.albumArtist
-                ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
+                ?: md(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
                 ?: ""
             val genre = jt?.genre
-                ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)
+                ?: md(MediaMetadataRetriever.METADATA_KEY_GENRE)
                 ?: "Desconhecido"
             val duration = jt?.durationMs?.takeIf { it > 0 }
-                ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                ?: md(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
                 ?: 0L
             val year = jt?.year?.take(4)?.toIntOrNull()
-                ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)?.toIntOrNull()
+                ?: md(MediaMetadataRetriever.METADATA_KEY_YEAR)?.toIntOrNull()
             val trackNumber = jt?.track?.toIntOrNull()
-                ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
+                ?: md(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
                     ?.substringBefore('/')?.toIntOrNull()
             val discNumber = jt?.disc?.toIntOrNull()
 
             val props = readAudioProps(uri)
             var bitrate = jt?.bitRate?.takeIf { it > 0 }
-                ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull()
+                ?: md(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull()
                 ?: 0
             if (bitrate <= 0) bitrate = props.bitrate
             if (bitrate <= 0 && size > 0 && duration > 0) bitrate = (size * 8 * 1000 / duration).toInt()
             var sampleRate = jt?.sampleRate?.takeIf { it > 0 } ?: props.sampleRate
             if (sampleRate <= 0 && Build.VERSION.SDK_INT >= 31) {
-                sampleRate = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)?.toIntOrNull() ?: 0
+                sampleRate = md(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)?.toIntOrNull() ?: 0
             }
             val channels = jt?.channels?.takeIf { it > 0 } ?: props.channels
             val bitDepth = jt?.bitDepth?.takeIf { it > 0 }
                 ?: refineBitDepth(uri, extension, props, bitrate, sampleRate)
 
             val artPath = try {
-                retriever.embeddedPicture?.let { saveArt(it) }
+                (if (retrieverOk) retriever.embeddedPicture else null)?.let { saveArt(it) }
                     ?: resolvedPath?.let { TagReader.readArtworkBytes(File(it))?.let { b -> saveArt(b) } }
             } catch (e: OutOfMemoryError) {
                 null
@@ -571,10 +586,43 @@ class MusicScanner(private val context: Context) {
                 albumKey = albumKey
             )
         } catch (e: Exception) {
-            null
+            android.util.Log.w("LyronScan", "metadados falharam em $fileName (${e.javaClass.simpleName}: ${e.message}); usando faixa mínima")
+            minimalTrack(uri, docId, fileName, extension, size, sourceTree, lastModified, albumKey, resolvedPath, jt?.durationMs ?: 0L)
         } finally {
-            retriever.release()
+            try { retriever.release() } catch (_: Exception) { }
         }
+    }
+
+    /** Última rede de segurança: um arquivo de áudio suportado nunca some da biblioteca por falha de leitura. */
+    private fun minimalTrack(
+        uri: Uri,
+        docId: String,
+        fileName: String,
+        extension: String,
+        size: Long,
+        sourceTree: String,
+        lastModified: Long,
+        albumKey: String,
+        resolvedPath: String?,
+        durationMs: Long
+    ): Track {
+        val path = resolvedPath ?: fileName
+        return Track(
+            id = UUID.nameUUIDFromBytes(docId.toByteArray()).toString(),
+            title = fileName.substringAfterLast('/').substringBeforeLast('.'),
+            artist = "Desconhecido",
+            album = "Desconhecido",
+            genre = "Desconhecido",
+            duration = durationMs,
+            uri = uri,
+            path = path,
+            folder = path.substringBeforeLast('/', "").substringAfterLast('/').ifBlank { "Raiz" },
+            sourceTree = sourceTree,
+            codec = extension.uppercase().ifEmpty { null },
+            fileSize = size,
+            lastModified = lastModified,
+            albumKey = albumKey
+        )
     }
 
     private fun extractDsfMetadata(

@@ -445,43 +445,25 @@ private fun buildRange(range: LfRange, offset: Int, nowMs: Long): RangeSpec {
     }
 }
 
-/** Carrega contagens por bucket + rankings do intervalo. Resiliente a falhas parciais da API. */
-private suspend fun loadRaw(user: String, spec: RangeSpec, sem: Semaphore): RawData? = coroutineScope {
-    val nowSec = System.currentTimeMillis() / 1000L
-    // "Tempo todo" (vários anos) ou ranking overall: charts sem from/to
-    val isAllTimeYears = spec.title == "Tempo todo" && spec.buckets.size > 1
-    val countJobs = spec.buckets.map { b ->
-        async {
-            when {
-                b.fromSec > nowSec -> 0
-                else -> sem.withPermit { LastFmClient.getScrobbleCount(user, b.fromSec, b.toSec) }
-            }
+/** Contagens por bucket + rankings do intervalo, calculados só a partir do CSV local. */
+@Suppress("UNUSED_PARAMETER")
+private suspend fun loadRaw(user: String, spec: RangeSpec, sem: Semaphore): RawData? =
+    withContext(Dispatchers.Default) {
+        val nowSec = System.currentTimeMillis() / 1000L
+        // "Tempo todo" (vários anos): rankings sobre o histórico inteiro
+        val isAllTimeYears = spec.title == "Tempo todo" && spec.buckets.size > 1
+        val counts = spec.buckets.map { b ->
+            if (b.fromSec > nowSec) 0 else LastFmHistoryStore.countBetween(b.fromSec, b.toSec)
         }
+        val fromForChart = if (isAllTimeYears) null else spec.fromSec
+        val toForChart = if (isAllTimeYears) null else spec.toSec
+        RawData(
+            counts,
+            LastFmHistoryStore.chart(ChartKind.TRACKS, fromForChart, toForChart),
+            LastFmHistoryStore.chart(ChartKind.ARTISTS, fromForChart, toForChart),
+            LastFmHistoryStore.chart(ChartKind.ALBUMS, fromForChart, toForChart)
+        )
     }
-    // Ranking overall no Tempo todo; nos demais períodos usa from/to
-    val fromForChart = if (isAllTimeYears) null else spec.fromSec
-    val toForChart = if (isAllTimeYears) null else spec.toSec
-    val tracksJob = async {
-        sem.withPermit { LastFmClient.getChart(user, ChartKind.TRACKS, fromForChart, toForChart) } ?: emptyList()
-    }
-    val artistsJob = async {
-        sem.withPermit { LastFmClient.getChart(user, ChartKind.ARTISTS, fromForChart, toForChart) } ?: emptyList()
-    }
-    val albumsJob = async {
-        sem.withPermit { LastFmClient.getChart(user, ChartKind.ALBUMS, fromForChart, toForChart) } ?: emptyList()
-    }
-    val counts = countJobs.awaitAll()
-    val tracks = tracksJob.await()
-    val artists = artistsJob.await()
-    val albums = albumsJob.await()
-    // Só falha de verdade se nenhuma contagem veio e rankings estão vazios
-    val anyCount = counts.any { it != null }
-    if (!anyCount && tracks.isEmpty() && artists.isEmpty() && albums.isEmpty()) {
-        null
-    } else {
-        RawData(counts.map { it ?: 0 }, tracks, artists, albums)
-    }
-}
 
 // ---------------------------------------------------------------------------------------------
 // Tela
@@ -509,27 +491,8 @@ fun LastFmDashboardScreen(
     var refreshKey by remember(user) { mutableIntStateOf(if (expiredOnEntry) 1 else 0) }
     val context = LocalContext.current
 
-    // Sobe a cada sync que realmente alterou o CSV, para a lista de scrobbles recarregar
-    var historyVersion by remember(user) { mutableIntStateOf(0) }
-    val syncScope = rememberCoroutineScope()
-
-    suspend fun syncHistory(u: String) {
-        val changed = withContext(Dispatchers.IO) {
-            try {
-                val before = LastFmHistoryStore.csvFile().let { it.lastModified() to it.length() }
-                LastFmHistoryStore.syncOrAwait(context, u)
-                val after = LastFmHistoryStore.csvFile().let { it.lastModified() to it.length() }
-                before != after
-            } catch (_: Exception) { false }
-        }
-        if (changed) historyVersion++
-    }
-
-    // Ao abrir o dashboard: atualiza lastfm history.csv (incremental) em segundo plano
-    LaunchedEffect(user) {
-        val u = user?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
-        syncHistory(u)
-    }
+    // O dashboard lê só o CSV local: sobe a cada novo scrobble/importação para as telas recarregarem.
+    val historyVersion by LastFmHistoryStore.version.collectAsStateWithLifecycle()
 
     LaunchedEffect(user, refreshKey) {
         if (user.isNullOrBlank()) return@LaunchedEffect
@@ -579,38 +542,30 @@ fun LastFmDashboardScreen(
                         Icon(Icons.Rounded.ArrowBack, contentDescription = "Voltar", tint = Color.White)
                     }
                     Column(Modifier.weight(1f)) {
-                        Text("Last.fm", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                        user?.let {
-                            Text("@$it", fontSize = 12.sp, color = Color.White.copy(0.6f), maxLines = 1)
-                        }
+                        Text("Scrobbles", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                        Text(
+                            user?.takeIf { it.isNotBlank() }?.let { "@$it · histórico local" } ?: "histórico local",
+                            fontSize = 12.sp, color = Color.White.copy(0.6f), maxLines = 1
+                        )
                     }
                     IconButton(onClick = {
                         LastFmClient.clearReadCache()
                         user?.takeIf { it.isNotBlank() }?.let(LastFmClient::touchDashboardAccess)
+                        // Só recarrega a partir do CSV local (nada é baixado do Last.fm aqui)
                         refreshKey++
-                        // Botão de atualizar também baixa os scrobbles novos para o CSV
-                        user?.takeIf { it.isNotBlank() }?.let { u -> syncScope.launch { syncHistory(u) } }
                     }) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "Atualizar", tint = appColors.accent)
                     }
                 }
 
-                val u = user
-                if (u.isNullOrBlank()) {
-                    Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-                        Text(
-                            "Entre na sua conta do Last.fm em Configurações → Scrobble para ver seus dados aqui.",
-                            color = Color.White.copy(0.7f),
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                } else {
+                val u = user.orEmpty()
+                run {
                     Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) {
                         when (tab) {
-                            LfTab.SCROBBLES -> ScrobbleList(u, false, refreshKey + historyVersion, resolver, appColors, navPadding)
-                            LfTab.LOVED -> ScrobbleList(u, true, refreshKey, resolver, appColors, navPadding)
-                            LfTab.DATA -> DataTab(u, refreshKey, resolver, appColors, navPadding)
-                            LfTab.PROFILE -> ProfileTab(u, refreshKey, resolver, appColors, navPadding)
+                            LfTab.SCROBBLES -> ScrobbleList(u, false, refreshKey + historyVersion, resolver, appColors, navPadding, tracks)
+                            LfTab.LOVED -> ScrobbleList(u, true, refreshKey, resolver, appColors, navPadding, tracks)
+                            LfTab.DATA -> DataTab(u, refreshKey + historyVersion, resolver, appColors, navPadding)
+                            LfTab.PROFILE -> ProfileTab(u, refreshKey + historyVersion, resolver, appColors, navPadding)
                         }
                     }
                 }
@@ -653,8 +608,10 @@ private fun ScrobbleList(
     refreshKey: Int,
     resolver: OriginalResolver?,
     appColors: AppColors,
-    bottomPadding: Dp
+    bottomPadding: Dp,
+    tracks: List<Track>
 ) {
+    val context = LocalContext.current
     val items = remember(user, loved, refreshKey) { mutableStateListOf<ScrobbleItem>() }
     var page by remember(user, loved, refreshKey) { mutableIntStateOf(0) }
     var totalPages by remember(user, loved, refreshKey) { mutableIntStateOf(1) }
@@ -670,39 +627,35 @@ private fun ScrobbleList(
         loading = true
         failed = false
         scope.launch {
-            val localTotal = if (loved) 0 else withContext(Dispatchers.IO) { LastFmHistoryStore.scrobbleCount() }
-            if (localTotal > 0) {
-                // CSV local é a fonte principal: paginado de 200 em 200 até o fim do arquivo.
-                val pageSize = 200
-                val chunk = withContext(Dispatchers.IO) {
-                    LastFmHistoryStore.scrobblePage(page * pageSize, pageSize)
+            if (loved) {
+                // Favoritos = favoritos do próprio app (a API de faixas amadas do Last.fm agora exige Pro).
+                val favs = withContext(Dispatchers.IO) {
+                    val ids = com.tolete.player.data.FavoritesFile.favoriteIds(context)
+                    tracks.filter { it.id in ids }
+                        .sortedBy { it.title.lowercase(Locale.getDefault()) }
+                        .map { t ->
+                            ScrobbleItem(
+                                title = t.title,
+                                artist = t.artist,
+                                album = t.album.takeIf { a -> a.isNotBlank() }
+                            )
+                        }
                 }
-                if (page == 0) {
-                    // Sobe o "now playing" da API no topo (se houver rede)
-                    val np = LastFmClient.getScrobblePage(user, 1)?.items?.filter { it.nowPlaying }.orEmpty()
-                    items.addAll(np)
+                items.addAll(favs)
+                page = 1
+                totalPages = 1
+                total = favs.size
+            } else {
+                // CSV local é a única fonte: paginado de 200 em 200 até o fim do arquivo.
+                val pageSize = 200
+                val (localTotal, chunk) = withContext(Dispatchers.IO) {
+                    LastFmHistoryStore.scrobbleCount() to
+                        LastFmHistoryStore.scrobblePage(page * pageSize, pageSize)
                 }
                 items.addAll(chunk)
                 page += 1
-                totalPages = (localTotal + pageSize - 1) / pageSize
+                totalPages = ((localTotal + pageSize - 1) / pageSize).coerceAtLeast(1)
                 total = localTotal
-            } else {
-                val r = if (loved) LastFmClient.getLovedPage(user, page + 1)
-                else LastFmClient.getScrobblePage(user, page + 1)
-                if (r == null) {
-                    failed = true
-                } else {
-                    // Evita duplicar o que já veio antes (now playing repetido etc.)
-                    val existingKeys = items.map { "${it.artist}\u0000${it.title}\u0000${it.dateMs}" }.toHashSet()
-                    val toAdd = r.items.filter { sc ->
-                        val k = "${sc.artist}\u0000${sc.title}\u0000${sc.dateMs}"
-                        if (sc.nowPlaying) true else existingKeys.add(k)
-                    }
-                    items.addAll(toAdd)
-                    page = r.page
-                    totalPages = r.totalPages
-                    total = r.total
-                }
             }
             loading = false
         }
@@ -763,8 +716,11 @@ private fun ScrobbleList(
             items.isEmpty() && loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = appColors.accent)
             }
-            items.isEmpty() && failed -> CenterMessage("Não foi possível carregar. Verifique a conexão e toque em atualizar.")
-            items.isEmpty() -> CenterMessage(if (loved) "Nenhuma faixa favorita ainda." else "Nenhum scrobble ainda.")
+            items.isEmpty() && failed -> CenterMessage(withFailureReason("Não foi possível carregar. Verifique a conexão e toque em atualizar."))
+            items.isEmpty() -> CenterMessage(
+                if (loved) "Nenhuma faixa favorita no app ainda."
+                else "Nenhum scrobble no histórico local ainda. Os novos scrobbles são salvos aqui automaticamente."
+            )
             filtered.isEmpty() -> CenterMessage("Nenhum resultado para “$searchQuery”.")
             else -> LazyColumn(
                 contentPadding = PaddingValues(bottom = bottomPadding),
@@ -990,7 +946,7 @@ private fun DataTab(
             }
             data == null -> item {
                 Text(
-                    "Não foi possível carregar os dados. Toque em atualizar para tentar de novo.",
+                    withFailureReason("Não foi possível carregar os dados. Toque em atualizar para tentar de novo."),
                     color = Color.White.copy(0.7f),
                     modifier = Modifier.padding(16.dp)
                 )
@@ -1199,7 +1155,7 @@ private fun PeriodSummarySheet(
                             CircularProgressIndicator(color = appColors.accent, modifier = Modifier.size(28.dp))
                         } else {
                             Text(
-                                "Não foi possível carregar os dados deste intervalo.",
+                                withFailureReason("Não foi possível carregar os dados deste intervalo."),
                                 color = Color.White.copy(0.65f),
                                 fontSize = 13.sp
                             )
@@ -1972,26 +1928,40 @@ private fun ProfileTab(
 ) {
     val context = LocalContext.current
     var detailTarget by remember(user, refreshKey) { mutableStateOf<DetailTarget?>(null) }
-    var failed by remember(user, refreshKey) { mutableStateOf(false) }
-    val info by produceState<LastFmClient.UserInfo?>(null, user, refreshKey) {
-        val r = LastFmClient.getUserInfo(user)
-        failed = r == null
-        value = r
+    val local by produceState<LastFmHistoryStore.Summary?>(null, user, refreshKey) {
+        value = withContext(Dispatchers.Default) { LastFmHistoryStore.summary() }
+    }
+    // Foto/nome/país vêm do Last.fm só como enfeite; falha silenciosa (a API agora exige Pro).
+    val remote by produceState<LastFmClient.UserInfo?>(null, user, refreshKey) {
+        value = if (user.isBlank()) null else LastFmClient.getUserInfo(user)
     }
     val topArtists by produceState<List<ChartItem>?>(null, user, refreshKey) {
-        value = LastFmClient.getChart(user, ChartKind.ARTISTS, null, null, 5)
+        value = withContext(Dispatchers.Default) { LastFmHistoryStore.chart(ChartKind.ARTISTS, null, null, 5) }
     }
     val topTracks by produceState<List<ChartItem>?>(null, user, refreshKey) {
-        value = LastFmClient.getChart(user, ChartKind.TRACKS, null, null, 5)
+        value = withContext(Dispatchers.Default) { LastFmHistoryStore.chart(ChartKind.TRACKS, null, null, 5) }
     }
     val topAlbums by produceState<List<ChartItem>?>(null, user, refreshKey) {
-        value = LastFmClient.getChart(user, ChartKind.ALBUMS, null, null, 5)
+        value = withContext(Dispatchers.Default) { LastFmHistoryStore.chart(ChartKind.ALBUMS, null, null, 5) }
     }
+    val favCount = remember(refreshKey) { com.tolete.player.data.FavoritesFile.favoriteIds(context).size.toLong() }
 
-    val i = info
+    val sum = local
+    val i: LastFmClient.UserInfo? = if (sum == null) null else LastFmClient.UserInfo(
+        name = remote?.name ?: user.ifBlank { "Histórico local" },
+        realName = remote?.realName,
+        url = remote?.url ?: user.takeIf { it.isNotBlank() }?.let { "https://www.last.fm/user/$it" },
+        country = remote?.country,
+        imageUrl = remote?.imageUrl,
+        playCount = sum.plays,
+        artistCount = sum.artists,
+        trackCount = sum.tracks,
+        albumCount = sum.albums,
+        lovedCount = remote?.lovedCount ?: favCount,
+        registeredAtMs = remote?.registeredAtMs ?: sum.firstMs
+    )
     if (i == null) {
-        if (failed) CenterMessage("Não foi possível carregar o perfil.")
-        else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = appColors.accent)
         }
         return
@@ -2026,7 +1996,7 @@ private fun ProfileTab(
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(i.realName ?: i.name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("@${i.name}", color = Color.White.copy(0.6f), fontSize = 13.sp)
+                    if (user.isNotBlank()) Text("@${i.name}", color = Color.White.copy(0.6f), fontSize = 13.sp)
                     val extra = listOfNotNull(
                         i.country,
                         i.registeredAtMs?.let { "desde ${fmtDate.format(java.util.Date(it))}" }
@@ -2350,6 +2320,10 @@ private fun SectionTitle(text: String) {
     )
 }
 
+/** Anexa à mensagem o motivo real da última falha de leitura do Last.fm (se houver). */
+private fun withFailureReason(base: String): String =
+    LastFmClient.lastError?.let { "$base\n\n($it)" } ?: base
+
 @Composable
 private fun CenterMessage(text: String) {
     Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
@@ -2371,6 +2345,15 @@ private fun formatWhen(ms: Long): String {
         }
     }
 }
+
+/** Sem dados globais do Last.fm (API Pro), mostra só os scrobbles locais. */
+private fun entityStatRows(user: Long, listeners: Long, global: Long): Array<Pair<String, String>> =
+    if (listeners == 0L && global == 0L) arrayOf("Seus scrobbles" to formatCount(user))
+    else arrayOf(
+        "Seus scrobbles" to formatCount(user),
+        "Ouvintes" to formatCount(listeners),
+        "Scrobbles totais" to formatCount(global)
+    )
 
 private fun formatCount(n: Long): String = java.text.NumberFormat
     .getIntegerInstance(ptBr)
@@ -2416,15 +2399,38 @@ internal fun LfEntityDetailSheet(
     }
     val trackStats by produceState<LastFmClient.TrackStats?>(null, queryTrack, user) {
         value = if (queryTrack.second.isBlank()) null else withContext(Dispatchers.IO) {
-            LastFmClient.getTrackStats(queryTrack.first, queryTrack.second, user)
+            val local = trackDateCandidates.maxOfOrNull { (a, t) -> LastFmHistoryStore.trackPlays(a, t) } ?: 0
+            val remote = LastFmClient.getTrackStats(queryTrack.first, queryTrack.second, user.takeIf { it.isNotBlank() })
+            remote?.copy(userPlayCount = maxOf(remote.userPlayCount, local.toLong()))
+                ?: LastFmClient.TrackStats(
+                    title = queryTrack.second, artist = queryTrack.first, album = null,
+                    userPlayCount = local.toLong(), listeners = 0L, globalPlayCount = 0L,
+                    url = null, imageUrl = null
+                )
         }
     }
     val artistStats by produceState<LastFmClient.EntityStats?>(null, queryArtist, user) {
-        value = withContext(Dispatchers.IO) { LastFmClient.getArtistStats(queryArtist, user) }
+        value = withContext(Dispatchers.IO) {
+            val local = LastFmHistoryStore.artistPlays(queryArtist)
+            val remote = LastFmClient.getArtistStats(queryArtist, user.takeIf { it.isNotBlank() })
+            remote?.copy(userPlayCount = maxOf(remote.userPlayCount, local.toLong()))
+                ?: LastFmClient.EntityStats(
+                    name = queryArtist, userPlayCount = local.toLong(), listeners = 0L,
+                    globalPlayCount = 0L, url = null, imageUrl = null
+                )
+        }
     }
     val albumStats by produceState<LastFmClient.EntityStats?>(null, queryAlbum, user) {
         value = queryAlbum?.let { (queryArtist, queryAlbumName) ->
-            withContext(Dispatchers.IO) { LastFmClient.getAlbumStats(queryArtist, queryAlbumName, user) }
+            withContext(Dispatchers.IO) {
+                val local = LastFmHistoryStore.albumPlays(queryArtist, queryAlbumName)
+                val remote = LastFmClient.getAlbumStats(queryArtist, queryAlbumName, user.takeIf { it.isNotBlank() })
+                remote?.copy(userPlayCount = maxOf(remote.userPlayCount, local.toLong()))
+                    ?: LastFmClient.EntityStats(
+                        name = queryAlbumName, artist = queryArtist, userPlayCount = local.toLong(),
+                        listeners = 0L, globalPlayCount = 0L, url = null, imageUrl = null
+                    )
+            }
         }
     }
 
@@ -2488,12 +2494,7 @@ internal fun LfEntityDetailSheet(
                     if (s == null) {
                         CircularProgressIndicator(color = appColors.accent, modifier = Modifier.size(28.dp))
                     } else {
-                        StatsGrid(
-                            appColors,
-                            "Seus scrobbles" to formatCount(s.userPlayCount),
-                            "Ouvintes" to formatCount(s.listeners),
-                            "Scrobbles totais" to formatCount(s.globalPlayCount)
-                        )
+                        StatsGrid(appColors, *entityStatRows(s.userPlayCount, s.listeners, s.globalPlayCount))
                         s.url?.let { url ->
                             Spacer(Modifier.height(14.dp))
                             Text(
@@ -2572,12 +2573,7 @@ internal fun LfEntityDetailSheet(
                     if (s == null) {
                         CircularProgressIndicator(color = appColors.accent, modifier = Modifier.size(28.dp))
                     } else {
-                        StatsGrid(
-                            appColors,
-                            "Seus scrobbles" to formatCount(s.userPlayCount),
-                            "Ouvintes" to formatCount(s.listeners),
-                            "Scrobbles totais" to formatCount(s.globalPlayCount)
-                        )
+                        StatsGrid(appColors, *entityStatRows(s.userPlayCount, s.listeners, s.globalPlayCount))
                         s.url?.let { url ->
                             Spacer(Modifier.height(14.dp))
                             Text(
@@ -2628,7 +2624,7 @@ internal fun LfEntityDetailSheet(
                     Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                     Text(artist, color = Color.White.copy(0.7f), fontSize = 14.sp)
                     Spacer(Modifier.height(16.dp))
-                    // Prefere o espelho local (lastfm history.csv); se vazio, cai na API.
+                    // Usa o histórico local (scrobbles history.csv); se vazio, tenta a página pública do Last.fm.
                     val localTimes by produceState(emptyList<Long>(), queryTrack, trackDateCandidates) {
                         value = withContext(Dispatchers.IO) {
                             var best: List<Long> = emptyList()
@@ -2674,12 +2670,12 @@ internal fun LfEntityDetailSheet(
                     Text(
                         when {
                             localTimes.isNotEmpty() ->
-                                "Fonte: lastfm history.csv · ${localTimes.size} scrobble(s) local(is)"
+                                "Fonte: scrobbles history.csv · ${localTimes.size} scrobble(s) local(is)"
                             lfDates == null ->
-                                "Sem dados locais. Sincronize o histórico em Configurações → Scrobbling, ou confira a conexão."
+                                "Sem dados locais desta faixa. Os novos scrobbles são salvos automaticamente; para trazer o histórico antigo, veja o aviso em Configurações → Scrobbling."
                             lfDates?.firstPlayedMs == null && lfDates?.lastPlayedMs == null ->
                                 "Nenhum scrobble correspondente encontrado."
-                            else -> "Fonte: API Last.fm (sync local recomendado para lista completa)"
+                            else -> "Fonte: página pública do Last.fm (importar o histórico dá a lista completa)"
                         },
                         color = Color.White.copy(0.45f),
                         fontSize = 12.sp,
@@ -2779,12 +2775,7 @@ internal fun LfEntityDetailSheet(
                     if (s == null) {
                         CircularProgressIndicator(color = appColors.accent, modifier = Modifier.size(28.dp))
                     } else {
-                        StatsGrid(
-                            appColors,
-                            "Seus scrobbles" to formatCount(s.userPlayCount),
-                            "Ouvintes" to formatCount(s.listeners),
-                            "Scrobbles totais" to formatCount(s.globalPlayCount)
-                        )
+                        StatsGrid(appColors, *entityStatRows(s.userPlayCount, s.listeners, s.globalPlayCount))
                         s.url?.let { url ->
                             Spacer(Modifier.height(14.dp))
                             Text(
