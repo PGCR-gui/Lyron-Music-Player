@@ -51,10 +51,14 @@ object LyricsPopupNotifier {
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
 
-        fun action(action: String, requestCode: Int): PendingIntent {
-            val i = Intent(ctx, LyricsPopupActionReceiver::class.java).setAction(action)
-            return PendingIntent.getBroadcast(ctx, requestCode, i, flags)
-        }
+        // Botões fecham a barra de notificações (PendingIntent de activity, direto ou via trampolim).
+        fun action(action: String, requestCode: Int): PendingIntent =
+            NotificationActionActivity.broadcastAndCollapse(ctx, requestCode, LyricsPopupActionReceiver::class.java, action)
+
+        val customizeIntent = NotificationActionActivity.openActivity(
+            ctx, 553,
+            Intent(ctx, LyricsPopupCustomizeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
 
         val notif = NotificationCompat.Builder(ctx, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_lyrics_popup)
@@ -71,7 +75,7 @@ object LyricsPopupNotifier {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .addAction(0, "Desligar", action(ACTION_DISABLE, 551))
             .addAction(0, if (locked) "Desbloquear" else "Bloquear", action(ACTION_TOGGLE_LOCK, 552))
-            .addAction(0, "Personalizar", action(ACTION_CUSTOMIZE, 553))
+            .addAction(0, "Personalizar", customizeIntent)
             .build()
 
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -85,10 +89,14 @@ object LyricsPopupNotifier {
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
 
-        fun action(action: String, requestCode: Int): PendingIntent {
-            val i = Intent(ctx, LyricsPopupActionReceiver::class.java).setAction(action)
-            return PendingIntent.getBroadcast(ctx, requestCode, i, flags)
-        }
+        fun action(action: String, requestCode: Int): PendingIntent =
+            NotificationActionActivity.broadcastAndCollapse(ctx, requestCode, LyricsPopupActionReceiver::class.java, action)
+
+        val manualSearchIntent = NotificationActionActivity.openActivity(
+            ctx, 562,
+            Intent(ctx, LyricsManualSearchActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        )
 
         val notif = NotificationCompat.Builder(ctx, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_lyrics_popup)
@@ -99,7 +107,7 @@ object LyricsPopupNotifier {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .addAction(0, "Pular nesta música", action(ACTION_SKIP_UNTIL_NEXT, 561))
-            .addAction(0, "Busca manual", action(ACTION_MANUAL_SEARCH, 562))
+            .addAction(0, "Busca manual", manualSearchIntent)
             .addAction(0, "Desligar popup", action(ACTION_DISABLE, 563))
             .build()
 

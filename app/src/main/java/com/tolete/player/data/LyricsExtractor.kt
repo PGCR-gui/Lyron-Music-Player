@@ -292,7 +292,7 @@ object LyricsExtractor {
     private val wordRegex = Regex("""<(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?>""")
     private val headerTagRegex = Regex("""^\[[A-Za-z#]{1,12}:[^\]]*]$""")
     private val extraTimestampRegex = Regex("""^\s*\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?]""")
-    private val lineTypeMarkerRegex = Regex("^\\s*\\{(tr|bg|fwk|fir|trl|spk|mix|rai|sno|pet)\\}", RegexOption.IGNORE_CASE)
+    private val lineTypeMarkerRegex = Regex("^\\s*\\{(tr|bg|fwk|fir|trl|spk|mix|rai|sno|pet|brk|ceu)\\}", RegexOption.IGNORE_CASE)
     /** Prefixos de cantor (v1:, v2:, V3: …) que algumas fontes embutem no texto da letra. */
     private val singerMarkerRegex = Regex("""^\s*v\d+\s*:\s*""", RegexOption.IGNORE_CASE)
     private val whitespaceRegex = Regex("\\s+")
@@ -336,6 +336,8 @@ object LyricsExtractor {
                     "rai" -> stageEffect = LyricStageEffect.RAIN
                     "sno" -> stageEffect = LyricStageEffect.SNOW
                     "pet" -> stageEffect = LyricStageEffect.PETALS
+                    "brk" -> stageEffect = LyricStageEffect.CRACKED
+                    "ceu" -> stageEffect = LyricStageEffect.CELESTIAL
                 }
                 lyricPart = lyricPart.substring(marker.range.last + 1)
             }
@@ -465,7 +467,7 @@ object LyricsExtractor {
     }
 
     /** {nt} = "no time": a palavra seguinte NÃO tem tempo (sincronização parcial palavra por palavra). */
-    private val wordMarkerRegex = Regex("\\{(sil|nt|glo|pop|des|ded|eco|zou|zin|sli|typ|fla|vib|rnb|frz|shd|wav|stt|sqh|ble|bur|alt|fal|asc|crc)\\}", RegexOption.IGNORE_CASE)
+    private val wordMarkerRegex = Regex("\\{(sil|nt|glo|pop|des|ded|eco|zou|zin|sli|typ|fla|vib|rnb|frz|shd|wav|stt|sqh|ble|bur|alt|fal|asc|crc|div)\\}", RegexOption.IGNORE_CASE)
 
     /** Converte um trecho e seus marcadores em palavras, sem criar timestamps artificiais. */
     private fun appendWordSegment(words: MutableList<LyricWord>, raw: String, timeMs: Long) {
@@ -519,6 +521,7 @@ object LyricsExtractor {
                 "fal" -> if (words.isNotEmpty()) words[words.lastIndex] = words.last().copy(animation = LyricAnimation.FAL)
                 "asc" -> if (words.isNotEmpty()) words[words.lastIndex] = words.last().copy(animation = LyricAnimation.ASC)
                 "crc" -> if (words.isNotEmpty()) words[words.lastIndex] = words.last().copy(animation = LyricAnimation.CRC)
+                "div" -> if (words.isNotEmpty()) words[words.lastIndex] = words.last().copy(animation = LyricAnimation.DIV)
             }
             cursor = match.range.last + 1
         }

@@ -698,6 +698,8 @@ internal object LyricsPopupOverlay {
         var stageEffect: LyricStageEffect = LyricStageEffect.NONE
         var lineStartMs: Long = 0L
         var fxSeed: Int = 0
+        /** {ceu} seguido de outro {ceu}: o efeito continua na pilha nova, esta não o desenha mais. */
+        var fxContinued = false
     }
 
     private class XGroup(var text: String, var startMs: Long, var endMs: Long, var anim: LyricAnimation) {
@@ -826,8 +828,21 @@ internal object LyricsPopupOverlay {
             val m = f.main?.takeIf { it.text.isNotBlank() || it.stageEffect != LyricStageEffect.NONE }
             val mKey = m?.let { keyOf(it) }
             if (mainStage?.key != mKey) {
-                retire(mainStage)
-                mainStage = m?.let { buildStage(f, it, false, emptyList()) }
+                val prev = mainStage
+                val next = m?.let { buildStage(f, it, false, emptyList()) }
+                // {ceu} em linhas seguidas: não reinicia (mesmo tempo-base e mesma semente), então
+                // os feixes e as nuvens seguem de onde estavam em vez de recomeçar do zero.
+                if (prev != null && next != null &&
+                    prev.stageEffect == LyricStageEffect.CELESTIAL &&
+                    next.stageEffect == LyricStageEffect.CELESTIAL &&
+                    prev.fadeStartUptime < 0L && stageAlpha(prev, currentPos()) > 0f
+                ) {
+                    next.lineStartMs = prev.lineStartMs
+                    next.fxSeed = prev.fxSeed
+                    prev.fxContinued = true
+                }
+                retire(prev)
+                mainStage = next
             }
             val b = f.backing?.takeIf { it.text.isNotBlank() }
             val bKey = b?.let { keyOf(it) }
@@ -1188,7 +1203,7 @@ internal object LyricsPopupOverlay {
         }
 
         private fun drawStageFx(canvas: Canvas, st: XStage, pos: Long, alpha: Float) {
-            if (st.stageEffect == LyricStageEffect.NONE || alpha <= 0f) return
+            if (st.stageEffect == LyricStageEffect.NONE || alpha <= 0f || st.fxContinued) return
             fx.drawStage(
                 canvas, st.stageEffect, width.toFloat(), height.toFloat(),
                 (pos - st.lineStartMs).coerceAtLeast(0L), st.fxSeed, density, alpha
@@ -1332,16 +1347,18 @@ internal object LyricsPopupOverlay {
                 // {fal} {asc} {crc}: saem de cena quando a palavra termina de ser cantada.
                 var leaveRotDeg = 0f
                 var crackEl = -1f
+                var leaveEl = -1f
                 if (!pending && LyricLeaveFx.isLeave(anim)) {
                     val wEnd = minOf(if (w.endMs > w.startMs) w.endMs else w.startMs + 900L, w.startMs + 2200L)
                     val le = (pos - wEnd).toFloat()
                     if (le >= 0f) {
+                        leaveEl = le
                         if (anim == LyricAnimation.CRC) {
                             crackEl = le
                         } else {
                             dy += LyricLeaveFx.leaveDy(anim, le, height.toFloat())
                             leaveRotDeg = LyricLeaveFx.leaveRot(anim, le)
-                            alpha *= LyricLeaveFx.leaveAlpha(le)
+                            alpha *= LyricLeaveFx.leaveAlpha(anim, le)
                         }
                     }
                 }
@@ -1473,6 +1490,15 @@ internal object LyricsPopupOverlay {
                         fx.drawBurn(canvas, left, baseline + fm.ascent, left + fullW, baseline + fm.descent, elapsed, fxSeed, fxD, fxA)
                     }
                 }
+                if (anim == LyricAnimation.DIV && leaveEl >= 0f) {
+                    val fxD = d * (size / refPx).coerceIn(1f, 2.2f)
+                    val fxSeed = w.text.hashCode() + w.startMs.toInt()
+                    fx.drawDivine(
+                        canvas, left, baseline + fm.ascent, left + fullW, baseline + fm.descent,
+                        leaveEl, fxSeed, fxD, a.coerceIn(0f, 1f)
+                    )
+                }
+
                 canvas.restore()
             }
         }
@@ -1841,7 +1867,7 @@ internal object LyricsPopupOverlay {
                         val dist = height.toFloat().coerceAtLeast(textSizePx * 3f)
                         drawY += LyricLeaveFx.leaveDy(word.animation, leaveEl, dist)
                         leaveRot = LyricLeaveFx.leaveRot(word.animation, leaveEl)
-                        alpha = (alpha * LyricLeaveFx.leaveAlpha(leaveEl)).toInt().coerceIn(0, 255)
+                        alpha = (alpha * LyricLeaveFx.leaveAlpha(word.animation, leaveEl)).toInt().coerceIn(0, 255)
                     }
                     canvas.save()
                     if (leaveRot != 0f) canvas.rotate(leaveRot, drawX, drawY)
@@ -1910,6 +1936,17 @@ internal object LyricsPopupOverlay {
                             fx.drawBurn(canvas, drawX - halfW, drawY + fmx.ascent, drawX + halfW, drawY + fmx.descent, elapsed, fxSeed, dens, fxA)
                         }
                     }
+                    if (leaveEl >= 0f && word.animation == LyricAnimation.DIV) {
+                        val fmx = paint.fontMetrics
+                        val halfW = paint.measureText(drawStr) / 2f
+                        val dens = resources.displayMetrics.density
+                        val fxA = (alpha / 255f)
+                        fx.drawDivine(
+                            canvas, drawX - halfW, drawY + fmx.ascent, drawX + halfW, drawY + fmx.descent,
+                            leaveEl, word.text.hashCode(), dens, fxA
+                        )
+                    }
+
                     canvas.restore()
                     paint.setShadowLayer(0f, 0f, 0f, 0)
                     paint.alpha = 255

@@ -34,7 +34,9 @@ object TopStatsShareHelper {
         context: Context,
         kind: MostPlayedKind,
         period: StatsPeriod,
-        items: List<RankedItem>
+        items: List<RankedItem>,
+        /** Rótulo do período quando é um filtro de mês/ano (ex.: "Março de 2024"). */
+        periodText: String? = null
     ) {
         val appCtx = context.applicationContext
         val top = items.take(10)
@@ -45,7 +47,7 @@ object TopStatsShareHelper {
         Toast.makeText(appCtx, "Gerando imagem…", Toast.LENGTH_SHORT).show()
         Thread {
         try {
-            val bmp = render(appCtx, top, kind, period)
+            val bmp = render(appCtx, top, kind, period, periodText)
             val dir = File(appCtx.cacheDir, "updates").apply { mkdirs() }
             val file = File(dir, "top_${System.currentTimeMillis()}.png")
             FileOutputStream(file).use { out ->
@@ -111,7 +113,8 @@ object TopStatsShareHelper {
         context: Context,
         items: List<RankedItem>,
         kind: MostPlayedKind,
-        period: StatsPeriod
+        period: StatsPeriod,
+        periodText: String? = null
     ): Bitmap {
         val w = 1080
         val rowH = 110
@@ -163,7 +166,7 @@ object TopStatsShareHelper {
         }
 
         c.drawText("Mais tocadas", pad.toFloat(), 90f, titlePaint)
-        c.drawText("${kindLabel(kind)} · ${periodLabel(period)}", pad.toFloat(), 150f, subPaint)
+        c.drawText("${kindLabel(kind)} · ${periodText ?: periodLabel(period)}", pad.toFloat(), 150f, subPaint)
 
         var y = headerH.toFloat()
         items.forEachIndexed { i, item ->

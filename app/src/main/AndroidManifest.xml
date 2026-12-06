@@ -75,7 +75,16 @@
             </intent-filter>
         </activity>
 
-        <!-- Abre pelo botão "Gerenciar espaço" nas configurações do sistema (no lugar de "Limpar dados").
+        <!-- Trampolim dos botões de notificação: repassa o broadcast e termina; assim o botão abre uma
+             activity (invisível) e o Android fecha a barra de notificações. -->
+        <activity
+            android:name=".NotificationActionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" /><!-- Abre pelo botão "Gerenciar espaço" nas configurações do sistema (no lugar de "Limpar dados").
              Precisa ser exported para o sistema conseguir iniciá-la.
              O namespace (com.tolete.player) é diferente do applicationId (gui.pgcr.music): por isso o
              android:manageSpaceActivity do <application> usa o nome COMPLETO da classe. Com ".ManageSpaceActivity"

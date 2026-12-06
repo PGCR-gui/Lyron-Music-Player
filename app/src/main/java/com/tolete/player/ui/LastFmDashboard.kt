@@ -331,7 +331,10 @@ private data class DetailTarget(
     val artist: String,
     val title: String,
     val album: String? = null,
-    val mode: String = "track"
+    val mode: String = "track",
+    /** Nomes EXATOS da linha no CSV (a lista mostra os nomes originais da biblioteca, que podem diferir). */
+    val rawArtist: String? = null,
+    val rawTitle: String? = null
 )
 
 private val weekdayNames = arrayOf("Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb")
@@ -473,7 +476,9 @@ private suspend fun loadRaw(user: String, spec: RangeSpec, sem: Semaphore): RawD
 fun LastFmDashboardScreen(
     tracks: List<Track>,
     appColors: AppColors,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    /** Adiciona faixas (ids da biblioteca) aos favoritos do app; devolve quantas eram novas. */
+    onAddFavorites: (List<String>) -> Int = { 0 }
 ) {
     val retroVideoState by com.tolete.player.video.RetrospectiveVideoGenerator.state.collectAsState()
     val retroVideoRunning = retroVideoState as? com.tolete.player.video.RetrospectiveVideoGenerator.State.Running
@@ -489,6 +494,8 @@ fun LastFmDashboardScreen(
         user?.takeIf { it.isNotBlank() }?.let(LastFmClient::beginDashboardSession) ?: false
     }
     var refreshKey by remember(user) { mutableIntStateOf(if (expiredOnEntry) 1 else 0) }
+    // Sobe após importar favoritos para a lista da aba Favoritos recarregar.
+    var favoritesVersion by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
 
     // O dashboard lê só o CSV local: sobe a cada novo scrobble/importação para as telas recarregarem.
@@ -563,7 +570,11 @@ fun LastFmDashboardScreen(
                     Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) {
                         when (tab) {
                             LfTab.SCROBBLES -> ScrobbleList(u, false, refreshKey + historyVersion, resolver, appColors, navPadding, tracks)
-                            LfTab.LOVED -> ScrobbleList(u, true, refreshKey, resolver, appColors, navPadding, tracks)
+                            LfTab.LOVED -> ScrobbleList(
+                                u, true, refreshKey + favoritesVersion, resolver, appColors, navPadding, tracks,
+                                onAddFavorites = onAddFavorites,
+                                onFavoritesImported = { favoritesVersion++ }
+                            )
                             LfTab.DATA -> DataTab(u, refreshKey + historyVersion, resolver, appColors, navPadding)
                             LfTab.PROFILE -> ProfileTab(u, refreshKey + historyVersion, resolver, appColors, navPadding)
                         }
@@ -609,7 +620,9 @@ private fun ScrobbleList(
     resolver: OriginalResolver?,
     appColors: AppColors,
     bottomPadding: Dp,
-    tracks: List<Track>
+    tracks: List<Track>,
+    onAddFavorites: (List<String>) -> Int = { 0 },
+    onFavoritesImported: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val items = remember(user, loved, refreshKey) { mutableStateListOf<ScrobbleItem>() }
@@ -677,7 +690,79 @@ private fun ScrobbleList(
         }
     }
 
+    // ---- Importar favoritos (faixas amadas) do Last.fm para os favoritos do app ----
+    var importing by remember { mutableStateOf(false) }
+    var importMsg by remember(user) { mutableStateOf<String?>(null) }
+    fun importLoved() {
+        if (importing || user.isBlank()) return
+        importing = true
+        importMsg = "Buscando favoritos no Last.fm…"
+        scope.launch {
+            val res = LastFmClient.getAllLoved(user) { n, tot -> importMsg = "Lendo favoritos do Last.fm… $n/$tot" }
+            if (res.items.isEmpty()) {
+                importMsg = if (res.error != null)
+                    "Não foi possível importar: ${res.error}\n\nO Last.fm pode restringir a lista de faixas amadas na API (ex.: contas Pro)."
+                else "Você ainda não tem faixas favoritas no Last.fm."
+                importing = false
+                return@launch
+            }
+            // Casa cada faixa amada com uma faixa da biblioteca (nome do Last.fm → arquivo local).
+            val (ids, missing) = withContext(Dispatchers.Default) {
+                val r = resolver ?: OriginalResolver(tracks)
+                val found = LinkedHashSet<String>()
+                var miss = 0
+                for (it in res.items) {
+                    val t = r.trackRef(it.artist, it.title)
+                    if (t != null) found.add(t.id) else miss++
+                }
+                found.toList() to miss
+            }
+            val added = withContext(Dispatchers.Main) { onAddFavorites(ids) }
+            onFavoritesImported()
+            importMsg = buildString {
+                append("$added favorito(s) importado(s)")
+                val already = ids.size - added
+                if (already > 0) append(" · $already já era(m) favorito(s)")
+                if (missing > 0) append(" · $missing não encontrado(s) na biblioteca")
+                if (!res.complete) append("\nLeitura incompleta (${res.items.size} de ${res.total})${res.error?.let { e -> ": $e" } ?: ""}.")
+            }
+            importing = false
+        }
+    }
+
     Column(Modifier.fillMaxSize()) {
+        if (loved && user.isNotBlank()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(appColors.accent.copy(0.15f))
+                    .clickable(enabled = !importing) { importLoved() }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                if (importing) {
+                    CircularProgressIndicator(color = appColors.accent, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp))
+                }
+                Text(
+                    "Importar favoritos do Last.fm",
+                    color = appColors.accent,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp
+                )
+            }
+            importMsg?.let {
+                Text(
+                    it,
+                    color = Color.White.copy(0.6f),
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp)
+                )
+            }
+        }
         androidx.compose.foundation.text.BasicTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
@@ -748,10 +833,10 @@ private fun ScrobbleList(
                         trailingColor = if (it.nowPlaying) appColors.accent else Color.White.copy(0.5f),
                         nowPlaying = it.nowPlaying,
                         art = { TrackArt(resolver, it.artist, it.title, it.album) },
-                        onClick = { detail = DetailTarget(artist, title, album) },
-                        onSubtitleClick = { detail = DetailTarget(artist, "", mode = "artist") },
+                        onClick = { detail = DetailTarget(artist, title, album, rawArtist = it.artist, rawTitle = it.title) },
+                        onSubtitleClick = { detail = DetailTarget(artist, "", mode = "artist", rawArtist = it.artist) },
                         onSecondarySubtitleClick = {
-                            album?.let { al -> detail = DetailTarget(artist, al, al, "album") }
+                            album?.let { al -> detail = DetailTarget(artist, al, al, "album", rawArtist = it.artist) }
                         },
                         onEdit = if (it.nowPlaying) {
                             {
@@ -810,6 +895,8 @@ private fun ScrobbleList(
             resolver = resolver,
             initialMode = target.mode,
             appColors = appColors,
+            rawArtist = target.rawArtist,
+            rawTitle = target.rawTitle,
             onDismiss = { detail = null }
         )
     }
@@ -2372,6 +2459,8 @@ internal fun LfEntityDetailSheet(
     firstPlayedAt: Long? = null,
     lastPlayedAt: Long = 0L,
     trackRef: Track? = null,
+    rawArtist: String? = null,
+    rawTitle: String? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -2386,8 +2475,10 @@ internal fun LfEntityDetailSheet(
         if (album.isNullOrBlank()) null else resolver?.scrobbleAlbum(artist, album) ?: (artist to album)
     }
     val historyTrackRef = trackRef ?: resolver?.trackRef(artist, title)
-    val trackDateCandidates = remember(queryTrack, artist, title, historyTrackRef) {
+    val trackDateCandidates = remember(queryTrack, artist, title, historyTrackRef, rawArtist, rawTitle) {
         buildList {
+            // Nomes exatos da linha tocada (como estão no CSV) têm prioridade sobre os mapeados.
+            if (!rawArtist.isNullOrBlank() && !rawTitle.isNullOrBlank()) add(rawArtist to rawTitle)
             add(queryTrack)
             add(artist to title)
             historyTrackRef?.let { local ->
@@ -2411,7 +2502,10 @@ internal fun LfEntityDetailSheet(
     }
     val artistStats by produceState<LastFmClient.EntityStats?>(null, queryArtist, user) {
         value = withContext(Dispatchers.IO) {
-            val local = LastFmHistoryStore.artistPlays(queryArtist)
+            val local = maxOf(
+                LastFmHistoryStore.artistPlays(queryArtist),
+                rawArtist?.let { LastFmHistoryStore.artistPlays(it) } ?: 0
+            )
             val remote = LastFmClient.getArtistStats(queryArtist, user.takeIf { it.isNotBlank() })
             remote?.copy(userPlayCount = maxOf(remote.userPlayCount, local.toLong()))
                 ?: LastFmClient.EntityStats(
@@ -2423,7 +2517,10 @@ internal fun LfEntityDetailSheet(
     val albumStats by produceState<LastFmClient.EntityStats?>(null, queryAlbum, user) {
         value = queryAlbum?.let { (queryArtist, queryAlbumName) ->
             withContext(Dispatchers.IO) {
-                val local = LastFmHistoryStore.albumPlays(queryArtist, queryAlbumName)
+                val local = maxOf(
+                    LastFmHistoryStore.albumPlays(queryArtist, queryAlbumName),
+                    rawArtist?.let { LastFmHistoryStore.albumPlays(it, queryAlbumName) } ?: 0
+                )
                 val remote = LastFmClient.getAlbumStats(queryArtist, queryAlbumName, user.takeIf { it.isNotBlank() })
                 remote?.copy(userPlayCount = maxOf(remote.userPlayCount, local.toLong()))
                     ?: LastFmClient.EntityStats(
@@ -2621,6 +2718,35 @@ internal fun LfEntityDetailSheet(
                     val dateFmt = remember {
                         java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.getDefault())
                     }
+                    // O histórico vale para a música, o artista e o álbum (quando há álbum).
+                    var histScope by remember(initialMode) { mutableStateOf("track") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("track" to "Música", "artist" to "Artista", "album" to "Álbum").forEach { (key, label) ->
+                            if (key == "album" && album.isNullOrBlank()) return@forEach
+                            Chip(label, histScope == key, appColors) { histScope = key }
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    if (histScope == "artist") {
+                        val times by produceState(emptyList<Long>(), queryArtist, rawArtist) {
+                            value = withContext(Dispatchers.IO) {
+                                val a = LastFmHistoryStore.artistTimes(queryArtist)
+                                val b = rawArtist?.let { LastFmHistoryStore.artistTimes(it) }.orEmpty()
+                                if (b.size > a.size) b else a
+                            }
+                        }
+                        PlayTimesSection(appColors, artist, null, times, dateFmt, "artist")
+                    } else if (histScope == "album" && !album.isNullOrBlank()) {
+                        val times by produceState(emptyList<Long>(), queryAlbum, rawArtist) {
+                            value = withContext(Dispatchers.IO) {
+                                val (qa, qal) = queryAlbum ?: (artist to album.orEmpty())
+                                val a = LastFmHistoryStore.albumTimes(qa, qal)
+                                val b = rawArtist?.let { LastFmHistoryStore.albumTimes(it, qal) }.orEmpty()
+                                if (b.size > a.size) b else a
+                            }
+                        }
+                        PlayTimesSection(appColors, album.orEmpty(), artist, times, dateFmt, "album")
+                    } else {
                     Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                     Text(artist, color = Color.White.copy(0.7f), fontSize = 14.sp)
                     Spacer(Modifier.height(16.dp))
@@ -2766,6 +2892,7 @@ internal fun LfEntityDetailSheet(
                             fontWeight = FontWeight.SemiBold
                         )
                     }
+                    }
                 }
                 else -> {
                     val s = albumStats
@@ -2821,6 +2948,78 @@ internal fun LfEntityDetailSheet(
                 }
             }
             Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+/**
+ * Histórico local de um artista ou álbum: primeira/última reprodução e a lista de todas as
+ * reproduções (recolhível). Usa só o history.csv, como a aba de histórico da música.
+ */
+@Composable
+private fun PlayTimesSection(
+    appColors: AppColors,
+    heading: String,
+    subtitle: String?,
+    times: List<Long>,
+    dateFmt: java.text.DateFormat,
+    scopeKey: String
+) {
+    Text(heading, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+    subtitle?.let { Text(it, color = Color.White.copy(0.7f), fontSize = 14.sp) }
+    Spacer(Modifier.height(16.dp))
+    val first = times.minOrNull()?.takeIf { it > 0L }?.let { dateFmt.format(java.util.Date(it)) } ?: "—"
+    val last = times.maxOrNull()?.takeIf { it > 0L }?.let { dateFmt.format(java.util.Date(it)) } ?: "—"
+    StatsGrid(
+        appColors,
+        "Primeira vez reproduzido" to first,
+        "Última vez reproduzido" to last,
+        "Reproduções locais" to times.size.toString()
+    )
+    Text(
+        if (times.isEmpty())
+            "Sem dados locais. Os novos scrobbles são salvos automaticamente; para trazer o histórico antigo, veja o aviso em Configurações → Scrobbling."
+        else "Fonte: scrobbles history.csv",
+        color = Color.White.copy(0.45f),
+        fontSize = 12.sp,
+        modifier = Modifier.padding(top = 8.dp)
+    )
+    if (times.isNotEmpty()) {
+        Spacer(Modifier.height(14.dp))
+        var expanded by remember(scopeKey, heading) { mutableStateOf(false) }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { expanded = !expanded }
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "Todas as reproduções (${times.size})",
+                color = Color.White.copy(0.85f),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = Color.White.copy(0.7f)
+            )
+        }
+        androidx.compose.animation.AnimatedVisibility(visible = expanded) {
+            // Lazy: um artista pode ter milhares de reproduções.
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 240.dp)) {
+                items(times) { ts ->
+                    Text(
+                        dateFmt.format(java.util.Date(ts)),
+                        color = Color.White.copy(0.75f),
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(vertical = 3.dp)
+                    )
+                }
+            }
         }
     }
 }

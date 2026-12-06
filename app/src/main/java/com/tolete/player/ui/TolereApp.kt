@@ -89,6 +89,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.ui.zIndex
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Delete
@@ -1255,17 +1257,19 @@ fun TolereApp(
                                         onTrackLongClick = { track ->
                                             selectedTrackIds = selectedTrackIds + track.id
                                         },
-                                        mostPlayedRanked = { kind, period -> vm.mostPlayedRanked(kind, period) },
-                                        historyInPeriod = { period -> vm.historyInPeriod(period) },
-                                        onExportTopStats = { kind, period, items ->
+                                        mostPlayedRanked = { kind, filter -> vm.mostPlayedRanked(kind, filter) },
+                                        historyInPeriod = { filter -> vm.historyInPeriod(filter) },
+                                        onExportTopStats = { kind, filter, items ->
                                             TopStatsShareHelper.share(
                                                 context = rootContext,
                                                 kind = kind,
-                                                period = period,
-                                                items = items
+                                                period = filter.period,
+                                                items = items,
+                                                periodText = filter.label().takeIf { filter.isCustom }
                                             )
                                         },
-                                        periodPlayCount = vm::playCountTotal,
+                                        periodPlayCount = { filter -> vm.playCountTotal(filter) },
+                                        availableYears = { vm.availableYears() },
                                         onOpenLastFm = { showLastFm = true },
                                         nowPlayingOpen = showNowPlaying
                                     )
@@ -1440,7 +1444,8 @@ fun TolereApp(
                 LastFmDashboardScreen(
                     tracks = tracks,
                     appColors = appColors,
-                    onBack = { showLastFm = false }
+                    onBack = { showLastFm = false },
+                    onAddFavorites = { ids -> vm.addFavorites(ids) }
                 )
             }
 
@@ -6562,10 +6567,11 @@ private fun LysPlaceHome(
     selectionMode: Boolean = false,
     onTrackClick: (List<Track>, Int, Track) -> Unit = { list, idx, _ -> onPlayTracks(list, idx) },
     onTrackLongClick: (Track) -> Unit = {},
-    mostPlayedRanked: (MusicViewModel.MostPlayedKind, MusicViewModel.StatsPeriod) -> List<MusicViewModel.RankedItem> = { _, _ -> emptyList() },
-    historyInPeriod: (MusicViewModel.StatsPeriod) -> List<Track> = { emptyList() },
-    onExportTopStats: (MusicViewModel.MostPlayedKind, MusicViewModel.StatsPeriod, List<MusicViewModel.RankedItem>) -> Unit = { _, _, _ -> },
-    periodPlayCount: (MusicViewModel.StatsPeriod) -> Int = { 0 },
+    mostPlayedRanked: (MusicViewModel.MostPlayedKind, MusicViewModel.StatsFilter) -> List<MusicViewModel.RankedItem> = { _, _ -> emptyList() },
+    historyInPeriod: (MusicViewModel.StatsFilter) -> List<Track> = { emptyList() },
+    onExportTopStats: (MusicViewModel.MostPlayedKind, MusicViewModel.StatsFilter, List<MusicViewModel.RankedItem>) -> Unit = { _, _, _ -> },
+    periodPlayCount: (MusicViewModel.StatsFilter) -> Int = { 0 },
+    availableYears: () -> List<Int> = { emptyList() },
     onOpenLastFm: () -> Unit = {},
     nowPlayingOpen: Boolean = false
 ) {
@@ -6573,8 +6579,10 @@ private fun LysPlaceHome(
     val homeTextColor = Color(homeButtonColor)
     var section by remember { mutableStateOf<String?>(null) }
     var mostKind by remember { mutableStateOf(MusicViewModel.MostPlayedKind.TRACKS) }
-    var mostPeriod by remember { mutableStateOf(MusicViewModel.StatsPeriod.ALL_TIME) }
-    var historyPeriod by remember { mutableStateOf(MusicViewModel.StatsPeriod.ALL_TIME) }
+    var mostPeriod by remember { mutableStateOf(MusicViewModel.StatsFilter()) }
+    var historyPeriod by remember { mutableStateOf(MusicViewModel.StatsFilter()) }
+    // Anos com plays no histórico (do mais antigo ao mais recente), para os filtros de ano/mês.
+    val statsYears = remember(history, mostPlayed) { availableYears() }
     var showLocalRetrospective by remember { mutableStateOf(false) }
     val context = LocalContext.current
     // Não intercepta o voltar enquanto o Now Playing está aberto por cima
@@ -6755,10 +6763,11 @@ private fun LysPlaceHome(
                                 }
                             }
                             // Períodos
-                            StatsPeriodRow(
-                                selected = mostPeriod,
+                            StatsFilterBar(
+                                filter = mostPeriod,
+                                years = statsYears,
                                 accent = appColors.accent,
-                                onSelect = { mostPeriod = it }
+                                onChange = { mostPeriod = it }
                             )
                             Row(
                                 Modifier
@@ -6893,10 +6902,11 @@ private fun LysPlaceHome(
                     "history" -> {
                         val hist = remember(historyPeriod, history) { historyInPeriod(historyPeriod) }
                         Column(Modifier.fillMaxSize()) {
-                            StatsPeriodRow(
-                                selected = historyPeriod,
+                            StatsFilterBar(
+                                filter = historyPeriod,
+                                years = statsYears,
                                 accent = appColors.accent,
-                                onSelect = { historyPeriod = it }
+                                onChange = { historyPeriod = it }
                             )
                             Spacer(Modifier.height(8.dp))
                             if (hist.isEmpty()) {
@@ -6953,7 +6963,7 @@ private fun LysPlaceHome(
         }
     }
     if (showLocalRetrospective) {
-        val periodTitle = when (mostPeriod) {
+        val periodTitle = if (mostPeriod.isCustom) mostPeriod.label() else when (mostPeriod.period) {
             MusicViewModel.StatsPeriod.ALL_TIME -> "Todo o período"
             MusicViewModel.StatsPeriod.THIS_WEEK -> "Esta semana"
             MusicViewModel.StatsPeriod.LAST_WEEK -> "Semana passada"
@@ -7323,9 +7333,120 @@ private class ArchShape(private val bottomCornerDp: Float) : Shape {
     }
 }
 
+/**
+ * Filtros do Histórico / Mais tocadas: períodos prontos, mês (expansível, janeiro a dezembro) e ano
+ * (do mais antigo ao mais recente do histórico). Mês e ano podem ser combinados (março de 2024) ou o
+ * ano pode ficar sozinho (2023). Escolher só o mês usa o ano mais recente do histórico.
+ */
+@Composable
+private fun StatsFilterBar(
+    filter: MusicViewModel.StatsFilter,
+    years: List<Int>,
+    accent: Color,
+    onChange: (MusicViewModel.StatsFilter) -> Unit
+) {
+    var monthsOpen by remember { mutableStateOf(false) }
+    @Composable
+    fun Pill(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+        Text(
+            label,
+            color = if (selected) Color.Black else Color.White.copy(0.8f),
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            textAlign = TextAlign.Center,
+            modifier = modifier
+                .clip(RoundedCornerShape(16.dp))
+                .background(if (selected) accent else Color.White.copy(0.1f))
+                .clickable { onClick() }
+                .padding(horizontal = 12.dp, vertical = 7.dp)
+        )
+    }
+    Column(Modifier.fillMaxWidth()) {
+        StatsPeriodRow(
+            selected = if (filter.isCustom) null else filter.period,
+            accent = accent,
+            onSelect = { onChange(MusicViewModel.StatsFilter(it)) }
+        )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val monthSel = filter.month != null
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (monthSel) accent else Color.White.copy(0.1f))
+                    .clickable { monthsOpen = !monthsOpen }
+                    .padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    filter.month?.let { MONTH_NAMES_PT[it - 1] } ?: "Mês",
+                    color = if (monthSel) Color.Black else Color.White.copy(0.8f),
+                    fontSize = 12.sp,
+                    fontWeight = if (monthSel) FontWeight.SemiBold else FontWeight.Normal
+                )
+                Icon(
+                    if (monthsOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = if (monthSel) Color.Black else Color.White.copy(0.8f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            androidx.compose.foundation.lazy.LazyRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(years.size) { i ->
+                    val y = years[i]
+                    val sel = filter.year == y
+                    Pill(y.toString(), sel) {
+                        // tocar no ano já escolhido desfaz o filtro; senão troca o ano mantendo o mês
+                        onChange(
+                            if (sel) MusicViewModel.StatsFilter()
+                            else MusicViewModel.StatsFilter(year = y, month = filter.month)
+                        )
+                    }
+                }
+            }
+        }
+        AnimatedVisibility(visible = monthsOpen) {
+            Column(
+                Modifier.padding(top = 4.dp, bottom = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                for (row in 0 until 3) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (col in 0 until 4) {
+                            val m = row * 4 + col + 1
+                            val sel = filter.month == m
+                            Pill(MONTH_NAMES_PT[m - 1], sel, Modifier.weight(1f)) {
+                                val y = filter.year ?: years.lastOrNull()
+                                onChange(
+                                    when {
+                                        // tocar no mês escolhido tira o mês e deixa só o ano
+                                        sel -> filter.year?.let { MusicViewModel.StatsFilter(year = it) }
+                                            ?: MusicViewModel.StatsFilter()
+                                        // só o mês: usa automaticamente o ano mais recente do histórico
+                                        y != null -> MusicViewModel.StatsFilter(year = y, month = m)
+                                        else -> filter
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun StatsPeriodRow(
-    selected: MusicViewModel.StatsPeriod,
+    selected: MusicViewModel.StatsPeriod?,
     accent: Color,
     onSelect: (MusicViewModel.StatsPeriod) -> Unit
 ) {

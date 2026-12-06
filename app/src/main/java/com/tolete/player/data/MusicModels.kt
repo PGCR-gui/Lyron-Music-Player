@@ -122,13 +122,15 @@ enum class LyricAnimation {
     /** Ascensão: quando a palavra termina de ser cantada, ela sobe para fora da tela. */
     ASC,
     /** Quebrar: quando a palavra termina de ser cantada, ela quebra no meio. */
-    CRC
+    CRC,
+    /** Ascensão divina: sobe como {asc}, com auréola (e asas, se o render permitir). */
+    DIV
 }
 
 /**
  * Efeito de linha (tela cheia) para o modo letras expressivas.
  * Substitui o texto da linha por partículas/animações espalhadas pela tela.
- * Marcadores LRC: {fwk} {fir} {trl} {spk} {mix} {rai} {sno} {pet}
+ * Marcadores LRC: {fwk} {fir} {trl} {spk} {mix} {rai} {sno} {pet} {brk} {ceu}
  */
 enum class LyricStageEffect {
     NONE,
@@ -147,7 +149,11 @@ enum class LyricStageEffect {
     /** Neve. */
     SNOW,
     /** Pétalas ao vento. */
-    PETALS
+    PETALS,
+    /** Tela quebrada: vidro rachado em tela cheia. */
+    CRACKED,
+    /** Celestial: raios de luz divinos do topo (e nuvens, se o render permitir). */
+    CELESTIAL
 }
 
 data class LyricWord(

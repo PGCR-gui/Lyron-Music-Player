@@ -243,6 +243,12 @@ class LyricsFrameRenderer(
         }
         if (withFx < 0) return
         val line = stageTimeline[withFx]
+        // {ceu} em linhas seguidas continua de onde estava: usa a primeira linha da sequência como base.
+        var chain = withFx
+        if (line.stageEffect == LyricStageEffect.CELESTIAL) {
+            while (chain > 0 && stageTimeline[chain - 1].stageEffect == LyricStageEffect.CELESTIAL) chain--
+        }
+        val base = stageTimeline[chain]
         val alpha = if (current == withFx) 1f
         else (1f - (tMs - stageTimeline[current].timeMs) / 400f).coerceIn(0f, 1f)
         if (alpha <= 0.01f) return
@@ -250,8 +256,8 @@ class LyricsFrameRenderer(
         val density = min(width, height) / 390f
         fx.drawStage(
             c, line.stageEffect, width.toFloat(), height.toFloat(),
-            (tMs - line.timeMs).coerceAtLeast(0L),
-            "${line.timeMs}|${line.text}".hashCode(), density, alpha
+            (tMs - base.timeMs).coerceAtLeast(0L),
+            "${base.timeMs}|${base.text}".hashCode(), density, alpha
         )
     }
 
@@ -513,8 +519,8 @@ class LyricsFrameRenderer(
 
             // Alpha: Sumir {ded} 1s / 1,5s tradução
             var drawAlpha = alpha
-            if (leaveEl >= 0f && (anim == LyricAnimation.FAL || anim == LyricAnimation.ASC)) {
-                drawAlpha *= LyricLeaveFx.leaveAlpha(leaveEl)
+            if (leaveEl >= 0f && (anim == LyricAnimation.FAL || anim == LyricAnimation.ASC || anim == LyricAnimation.DIV)) {
+                drawAlpha *= LyricLeaveFx.leaveAlpha(anim, leaveEl)
             }
             if (anim == LyricAnimation.DED && t0 >= 0L) {
                 // Mesmo tempo na letra e na tradução
@@ -582,6 +588,24 @@ class LyricsFrameRenderer(
                     }
                     fx.drawCrackLine(c, mid, tTop, tBot, amp, crackPose[4], 2f)
                 }
+            
+            } else if (anim == LyricAnimation.DIV && leaveEl >= 0f) {
+                // {div}: ascensão divina com auréola e asas
+                val core = text.trim()
+                if (core.isNotEmpty()) {
+                    val lead = text.length - text.trimStart().length
+                    val leadW = if (lead > 0) fillPaint.measureText(text.substring(0, lead)) else 0f
+                    val coreW = fillPaint.measureText(core)
+                    val fmc = fillPaint.fontMetrics
+                    val tTop = baseline + fmc.ascent
+                    val tBot = baseline + fmc.descent
+                    val l0 = x + leadW
+                    val gold = android.graphics.Color.rgb(255, 224, 138)
+                    val tint = ColorUtils.blendARGB(lit, gold, 0.25f + 0.35f * (leaveEl / 500f).coerceIn(0f, 1f))
+                    drawText(c, text, x, baseline, tint, drawAlpha)
+                    fx.drawDivine(c, l0, tTop, l0 + coreW, tBot, leaveEl, text.hashCode(), 1f, drawAlpha)
+                }
+
             } else when {
                 anim == LyricAnimation.GLO -> {
                     val col = ColorUtils.blendARGB(lit, localDim, tri(elapsed / GLO_HALF_PERIOD_MS))

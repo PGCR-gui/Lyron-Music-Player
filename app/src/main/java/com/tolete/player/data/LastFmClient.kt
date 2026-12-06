@@ -533,6 +533,50 @@ object LastFmClient {
         }
 
 
+    /** Resultado da leitura completa das faixas amadas do usuário. */
+    data class LovedImport(
+        /** Mais recentes primeiro. */
+        val items: List<ScrobbleItem>,
+        /** Total informado pelo Last.fm (pode ser maior que [items] se a leitura parou antes). */
+        val total: Int,
+        /** True se todas as páginas foram lidas. */
+        val complete: Boolean,
+        /** Motivo da falha (API sem suporte/Pro, rede, usuário inválido) quando [items] está vazio ou incompleto. */
+        val error: String? = null
+    )
+
+    /**
+     * Lê TODAS as faixas amadas do usuário (user.getLovedTracks, 200 por página). Ignora o cache de
+     * leitura para trazer o estado atual. Se a API recusar (ex.: recurso restrito a contas Pro),
+     * devolve o que conseguiu ler e o motivo em [LovedImport.error].
+     */
+    suspend fun getAllLoved(
+        user: String,
+        onProgress: (loaded: Int, total: Int) -> Unit = { _, _ -> }
+    ): LovedImport = withContext(Dispatchers.IO) {
+        if (user.isBlank()) return@withContext LovedImport(emptyList(), 0, false, "Entre no Last.fm primeiro.")
+        clearReadCache()
+        val all = ArrayList<ScrobbleItem>()
+        var page = 1
+        var totalPages = 1
+        var total = 0
+        while (page <= totalPages) {
+            val res = getLovedPage(user, page, 200)
+            if (res == null) {
+                val reason = lastError ?: "sem resposta do Last.fm"
+                return@withContext LovedImport(all, total.coerceAtLeast(all.size), false, reason)
+            }
+            all.addAll(res.items)
+            totalPages = res.totalPages.coerceAtLeast(1)
+            total = res.total
+            onProgress(all.size, total.coerceAtLeast(all.size))
+            // página vazia antes do fim = o Last.fm parou de entregar: evita laço infinito
+            if (res.items.isEmpty()) break
+            page++
+        }
+        LovedImport(all, total.coerceAtLeast(all.size), page > totalPages || all.size >= total, null)
+    }
+
     data class TrackPlayDates(
         val firstPlayedMs: Long?,
         val lastPlayedMs: Long?,

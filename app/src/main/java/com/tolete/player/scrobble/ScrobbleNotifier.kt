@@ -71,6 +71,12 @@ object ScrobbleNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+    /** Botão que executa a ação e fecha a barra de notificações (via activity-trampolim). */
+    private fun collapsing(ctx: Context, action: String, code: Int): PendingIntent =
+        com.tolete.player.NotificationActionActivity.broadcastAndCollapse(
+            ctx, code, ScrobbleActionReceiver::class.java, action
+        )
+
     fun cancel(ctx: Context) {
         (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
             .cancel(NOTIFICATION_ID)
@@ -157,7 +163,7 @@ object ScrobbleNotifier {
         b.addAction(
             R.drawable.ic_notif_skip_scrobble,
             SYMBOL_SKIP,
-            broadcast(ctx, ACTION_SKIP, 1)
+            collapsing(ctx, ACTION_SKIP, 1)
         )
         b.addAction(
             R.drawable.ic_notif_edit,
@@ -172,7 +178,7 @@ object ScrobbleNotifier {
         b.addAction(
             if (isFavorite) R.drawable.ic_notif_favorite else R.drawable.ic_notif_favorite_border,
             if (isFavorite) SYMBOL_FAVORITE_ON else SYMBOL_FAVORITE_OFF,
-            broadcast(ctx, ACTION_FAVORITE, 3)
+            collapsing(ctx, ACTION_FAVORITE, 3)
         )
     }
 

@@ -4795,7 +4795,7 @@ internal fun lyricFxSettleMs(animation: LyricAnimation, textLen: Int): Long = wh
     LyricAnimation.BLE -> 1800L
     LyricAnimation.BUR -> 1600L
     // {fal} {asc} {crc}: o tempo conta a partir do FIM da palavra e a palavra sai de cena.
-    LyricAnimation.FAL, LyricAnimation.ASC, LyricAnimation.CRC -> LyricLeaveFx.settleMs(animation)
+    LyricAnimation.FAL, LyricAnimation.ASC, LyricAnimation.DIV, LyricAnimation.CRC -> LyricLeaveFx.settleMs(animation)
     LyricAnimation.DES, LyricAnimation.FRZ, LyricAnimation.NONE -> 0L
     else -> -1L // GLO, POP, WAV, RNB: contínuos
 }
@@ -4846,8 +4846,9 @@ internal fun KaraokeWord(
     // {fal} cai, {asc} sobe (ambos para fora da tela) e {crc} quebra no meio — sempre ao completar a palavra.
     val isFal = animation == LyricAnimation.FAL && effectStarted
     val isAsc = animation == LyricAnimation.ASC && effectStarted
+    val isDiv = animation == LyricAnimation.DIV && effectStarted
     val isCrc = animation == LyricAnimation.CRC && effectStarted
-    val isLeaveV = isFal || isAsc
+    val isLeaveV = isFal || isAsc || isDiv
     val screenHeightPx = LocalConfiguration.current.screenHeightDp * dp
 
     // Flash: clarão com brilho (halo) que pisca duas vezes enquanto some. Antes era só uma mistura
@@ -4882,6 +4883,10 @@ internal fun KaraokeWord(
             if (elF > 1600f) Color(0xFFFFB066)
             else androidx.compose.ui.graphics.lerp(Color(0xFFFF8A1F), Color(0xFFFFD34D), 0.5f + 0.5f * sin(elF / 70f)),
             0.45f + 0.35f * (elF / 400f).coerceIn(0f, 1f)
+        )
+        isDiv -> androidx.compose.ui.graphics.lerp(
+            baseColor, Color(0xFFFFE08A),
+            0.25f + 0.35f * (elF / 500f).coerceIn(0f, 1f)
         )
         else -> baseColor
     }
@@ -4931,7 +4936,7 @@ internal fun KaraokeWord(
     } else 0f
     val shakeT = fxTri(elF / 110f)
 
-    val leaveAlpha = if (isLeaveV) LyricLeaveFx.leaveAlpha(elF) else 1f
+    val leaveAlpha = if (isLeaveV) LyricLeaveFx.leaveAlpha(animation, elF) else 1f
     val wordLayer = Modifier.graphicsLayer {
         alpha = dedAlpha * leaveAlpha
         scaleX = scaleXEff
@@ -4993,14 +4998,19 @@ internal fun KaraokeWord(
     }
     // Sangrar / queimar: desenhado por cima da palavra pelo motor compartilhado (LyricFxPainter), sem
     // mudar o layout (nada de Canvas com fillMaxWidth, que alargava a palavra e quebrava a linha).
-    val fxPainter = if (isBle || isBur) remember { com.tolete.player.LyricFxPainter() } else null
+    val fxPainter = if (isBle || isBur || isDiv) remember { com.tolete.player.LyricFxPainter() } else null
     val fxSeed = text.hashCode()
     val fxModifier = if (fxPainter != null) {
         Modifier.drawWithContent {
             drawContent()
             drawIntoCanvas { cv ->
-                if (isBle) fxPainter.drawBleed(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
-                else fxPainter.drawBurn(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
+                when {
+                    isBle -> fxPainter.drawBleed(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
+                    isBur -> fxPainter.drawBurn(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
+                    isDiv -> fxPainter.drawDivine(
+                        cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha * leaveAlpha
+                    )
+                }
             }
         }
     } else Modifier

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Placeholder: o PNG original do diff era binário e não veio no patch de texto. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#F5E6D3"
+        android:pathData="M30,28h48v8H30zM30,50h48v8H30zM30,72h32v8H30z"/>
+    <path
+        android:fillColor="#E8B86D"
+        android:pathData="M74,68m-10,0a10,10 0,1 1,20 0a10,10 0,1 1,-20 0"/>
+</vector>

@@ -5,16 +5,27 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import com.tolete.player.data.LyricAnimation
 import com.tolete.player.data.LyricStageEffect
 import com.tolete.player.data.LyricWord
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
+
+private const val MAX_CRACK_RAYS = 14
+private const val CRACK_SEGS = 14
+/** Índices (nos raios) onde passam as rachaduras em anel. */
+private val CRACK_RINGS = intArrayOf(2, 4, 6, 9, 12)
+/** Índices (nos raios) de onde saem ramificações laterais. */
+private val CRACK_BRANCHES = intArrayOf(3, 7, 10)
 
 /**
  * Motor procedural dos efeitos visuais de letra, compartilhado pelo Now Playing (Compose, via
@@ -94,17 +105,19 @@ class LyricFxPainter {
     ) {
         if (w <= 1f || h <= 1f || alpha <= 0.01f) return
         val resolved = if (effect == LyricStageEffect.MIX) {
-            when (abs(seed) % 7) {
+            when (abs(seed) % 8) {
                 0 -> LyricStageEffect.FIREWORKS
                 1 -> LyricStageEffect.FIRE
                 2 -> LyricStageEffect.TRAILS
                 3 -> LyricStageEffect.SPARKS
                 4 -> LyricStageEffect.RAIN
                 5 -> LyricStageEffect.SNOW
-                else -> LyricStageEffect.PETALS
+                6 -> LyricStageEffect.PETALS
+                else -> LyricStageEffect.CELESTIAL
             }
         } else effect
-        val fadeIn = smooth(tMs / 320f)
+        // {brk}: o impacto tem que ser seco, sem aparecer devagar.
+        val fadeIn = if (resolved == LyricStageEffect.CRACKED) 1f else smooth(tMs / 320f)
         val a = alpha * fadeIn
         val t = tMs.toFloat()
         when (resolved) {
@@ -115,6 +128,8 @@ class LyricFxPainter {
             LyricStageEffect.RAIN -> rain(c, w, h, t, seed, density, a)
             LyricStageEffect.SNOW -> snow(c, w, h, t, seed, density, a)
             LyricStageEffect.PETALS -> petals(c, w, h, t, seed, density, a)
+            LyricStageEffect.CRACKED -> brokenScreen(c, w, h, t, seed, density, a)
+            LyricStageEffect.CELESTIAL -> celestial(c, w, h, t, seed, density, a)
             else -> Unit
         }
         p.shader = null
@@ -620,11 +635,476 @@ class LyricFxPainter {
         p.shader = null
     }
 
+    // {brk} Tela quebrada (vidro rachado em tela cheia)
+    // ---------------------------------------------------------------------------------------------
+
+    private val crackPts = FloatArray(MAX_CRACK_RAYS * (CRACK_SEGS + 1) * 2)
+    private val crackReach = FloatArray(MAX_CRACK_RAYS)
+
+    private fun easeOut3(x: Float): Float {
+        val k = 1f - x.coerceIn(0f, 1f)
+        return 1f - k * k * k
+    }
+
+    /**
+     * Vidro de tela rachado, todo procedural: um impacto principal (e um menor, logo depois) de onde
+     * saem rachaduras radiais irregulares que se espalham até as bordas, anéis de trincas quebrados,
+     * ramificações laterais, estilhaços que refletem luz e lascas que caem. Fica na tela enquanto a
+     * linha durar, com um brilho sutil nos estilhaços.
+     */
+    private fun brokenScreen(c: Canvas, w: Float, h: Float, t: Float, seed: Int, d: Float, a: Float) {
+        val minSide = min(w, h)
+        for (k in 0 until 2) {
+            val delay = if (k == 0) 0f else 240f + hash01(seed, 91) * 140f
+            val tt = t - delay
+            if (tt < 0f) continue
+            val scale = if (k == 0) 1f else 0.6f
+            val sd = seed + k * 7919
+            val cx = w * (0.20f + 0.60f * hash01(sd, 1))
+            val cy = h * (0.20f + 0.60f * hash01(sd, 2))
+            val farthest = sqrt(max(cx, w - cx) * max(cx, w - cx) + max(cy, h - cy) * max(cy, h - cy))
+            val rayLen = farthest * 1.05f * scale
+            val rays = (9 + (hash01(sd, 3) * 5f).toInt()).coerceAtMost(MAX_CRACK_RAYS)
+            val twoPi = 6.2831855f
+            val spin = hash01(sd, 4) * twoPi
+
+            // 1) geometria dos raios (polilinhas com desvios) e o quanto cada um já cresceu
+            var segLenAvg = 0f
+            for (r in 0 until rays) {
+                val ang0 = (r + (hash01(sd, 10 + r) - 0.5f) * 0.55f) * (twoPi / rays) + spin
+                val len = rayLen * (0.72f + 0.5f * hash01(sd, 30 + r))
+                val grow = easeOut3(tt / (360f + 240f * hash01(sd, 50 + r)))
+                crackReach[r] = grow * CRACK_SEGS
+                val seg = len / CRACK_SEGS
+                segLenAvg += seg
+                var x = cx
+                var y = cy
+                var ang = ang0
+                var o = r * (CRACK_SEGS + 1) * 2
+                crackPts[o] = x; crackPts[o + 1] = y
+                for (i in 1..CRACK_SEGS) {
+                    ang += (hash01(sd + r * 131, 200 + i) - 0.5f) * 0.30f
+                    val sl = seg * (0.75f + 0.5f * hash01(sd + r * 17, 300 + i))
+                    x += cos(ang) * sl
+                    y += sin(ang) * sl
+                    o += 2
+                    crackPts[o] = x; crackPts[o + 1] = y
+                }
+            }
+            segLenAvg /= rays
+
+            // 2) estilhaços que pegam luz (faces entre raios vizinhos e anéis), com brilho sutil
+            val settle = smooth((tt - 140f) / 260f)
+            for (j in CRACK_RINGS.indices) {
+                val i1 = CRACK_RINGS[j]
+                val i0 = if (j == 0) 1 else CRACK_RINGS[j - 1]
+                for (r in 0 until rays) {
+                    val r2 = if (r + 1 == rays) 0 else r + 1
+                    if (crackReach[r] < i1 || crackReach[r2] < i1) continue
+                    val hh = hash01(sd + r * 29, 600 + j)
+                    if (hh > 0.62f) continue
+                    val shimmer = 0.5f + 0.5f * sin(t / 650f + hash01(sd + r, 650 + j) * twoPi)
+                    val fa = (0.020f + 0.055f * hash01(sd + r * 7, 620 + j) + 0.030f * shimmer) * a * settle
+                    val a0 = (r * (CRACK_SEGS + 1) + i0) * 2
+                    val a1 = (r * (CRACK_SEGS + 1) + i1) * 2
+                    val b0 = (r2 * (CRACK_SEGS + 1) + i0) * 2
+                    val b1 = (r2 * (CRACK_SEGS + 1) + i1) * 2
+                    path.reset()
+                    path.moveTo(crackPts[a0], crackPts[a0 + 1])
+                    path.lineTo(crackPts[a1], crackPts[a1 + 1])
+                    path.lineTo(crackPts[b1], crackPts[b1 + 1])
+                    path.lineTo(crackPts[b0], crackPts[b0 + 1])
+                    path.close()
+                    fill(rgba(0xDFF1FF, fa))
+                    c.drawPath(path, p)
+                }
+            }
+
+            // 3) todas as rachaduras num único Path: raios, ramificações e anéis quebrados
+            path.reset()
+            for (r in 0 until rays) {
+                val base = r * (CRACK_SEGS + 1) * 2
+                val reach = crackReach[r]
+                val full = reach.toInt().coerceAtMost(CRACK_SEGS)
+                path.moveTo(crackPts[base], crackPts[base + 1])
+                for (i in 1..full) path.lineTo(crackPts[base + i * 2], crackPts[base + i * 2 + 1])
+                if (full < CRACK_SEGS) {
+                    val f = reach - full
+                    val o0 = base + full * 2
+                    val o1 = o0 + 2
+                    path.lineTo(crackPts[o0] + (crackPts[o1] - crackPts[o0]) * f, crackPts[o0 + 1] + (crackPts[o1 + 1] - crackPts[o0 + 1]) * f)
+                }
+                // ramificações laterais curtas
+                for (bi in CRACK_BRANCHES) {
+                    if (reach <= bi + 0.5f || hash01(sd + r * 5, 700 + bi) > 0.55f) continue
+                    val o = base + bi * 2
+                    val ox = crackPts[o]
+                    val oy = crackPts[o + 1]
+                    val dir = atan2(oy - crackPts[o - 1], ox - crackPts[o - 2])
+                    val side = if (hash01(sd + r, 720 + bi) < 0.5f) -1f else 1f
+                    val ang = dir + side * (0.55f + 0.45f * hash01(sd + r, 740 + bi))
+                    val bl = segLenAvg * (2.0f + 2.2f * hash01(sd + r, 760 + bi)) *
+                        easeOut3((reach - bi) / 3f)
+                    val mx = ox + cos(ang) * bl * 0.5f + (hash01(sd + r, 780 + bi) - 0.5f) * bl * 0.25f
+                    val my = oy + sin(ang) * bl * 0.5f + (hash01(sd + r, 781 + bi) - 0.5f) * bl * 0.25f
+                    path.moveTo(ox, oy)
+                    path.lineTo(mx, my)
+                    path.lineTo(ox + cos(ang) * bl, oy + sin(ang) * bl)
+                }
+            }
+            for (j in CRACK_RINGS.indices) {
+                val i = CRACK_RINGS[j]
+                for (r in 0 until rays) {
+                    val r2 = if (r + 1 == rays) 0 else r + 1
+                    if (crackReach[r] < i + 1f || crackReach[r2] < i + 1f) continue
+                    if (hash01(sd + r * 3, 800 + j) > 0.72f) continue // anéis incompletos, como vidro de verdade
+                    val o1 = (r * (CRACK_SEGS + 1) + i) * 2
+                    val o2 = (r2 * (CRACK_SEGS + 1) + i) * 2
+                    val x1 = crackPts[o1]; val y1 = crackPts[o1 + 1]
+                    val x2 = crackPts[o2]; val y2 = crackPts[o2 + 1]
+                    val jit = (hash01(sd + r * 3, 820 + j) - 0.5f) * 0.22f
+                    val mx = (x1 + x2) * 0.5f - (y2 - y1) * jit
+                    val my = (y1 + y2) * 0.5f + (x2 - x1) * jit
+                    path.moveTo(x1, y1)
+                    path.lineTo(mx, my)
+                    path.lineTo(x2, y2)
+                }
+            }
+            // sombra, linha clara e fio brilhante no centro de cada rachadura
+            c.save()
+            c.translate(0.9f * d, 1.2f * d)
+            stroke(rgba(0x000000, 0.42f * a), 2.5f * d)
+            c.drawPath(path, p)
+            c.restore()
+            stroke(rgba(0xE8F4FF, 0.86f * a), 1.2f * d)
+            c.drawPath(path, p)
+            stroke(rgba(0xFFFFFF, 0.95f * a), 0.5f * d)
+            c.drawPath(path, p)
+
+            // 4) ponto de impacto: clarão rápido + cratera de vidro moído
+            if (tt < 220f) {
+                val f = 1f - tt / 220f
+                fill(rgba(0xFFFFFF, 0.50f * f * a))
+                c.drawCircle(cx, cy, minSide * 0.20f * scale * (1.35f - 0.75f * f), p)
+                fill(rgba(0xFFFFFF, 0.85f * f * a))
+                c.drawCircle(cx, cy, minSide * 0.07f * scale * (1.2f - 0.5f * f), p)
+            }
+            val r0 = minSide * 0.017f * scale
+            path.reset()
+            for (v in 0 until 9) {
+                val ang = v * (twoPi / 9f)
+                val rr = r0 * (0.65f + 0.7f * hash01(sd, 900 + v))
+                val x = cx + cos(ang) * rr
+                val y = cy + sin(ang) * rr
+                if (v == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            path.close()
+            fill(rgba(0x080C12, 0.66f * a * settle))
+            c.drawPath(path, p)
+            stroke(rgba(0xFFFFFF, 0.8f * a * settle), 0.8f * d)
+            c.drawPath(path, p)
+
+            // 5) lascas de vidro que se soltam e caem
+            for (ch in 0 until 7) {
+                val t0 = 380f + ch * 70f + hash01(sd, 950 + ch) * 130f
+                val local = tt - t0
+                if (local <= 0f || local > 1500f) continue
+                val r = (hash01(sd, 960 + ch) * rays).toInt().coerceAtMost(rays - 1)
+                val idx = 3 + (hash01(sd, 970 + ch) * 4f).toInt()
+                val o = (r * (CRACK_SEGS + 1) + idx) * 2
+                val sec = local / 1000f
+                val x = crackPts[o] + (hash01(sd, 980 + ch) - 0.5f) * 0.18f * w * sec
+                val y = crackPts[o + 1] + 0.5f * h * 2.0f * sec * sec
+                val sz = (4f + 6f * hash01(sd, 990 + ch)) * d
+                val fa = (1f - local / 1500f).coerceIn(0f, 1f) * 0.85f * a
+                c.save()
+                c.rotate(local * 0.22f * (if (ch % 2 == 0) 1f else -1f), x, y)
+                path.reset()
+                path.moveTo(x - sz, y + sz * 0.7f)
+                path.lineTo(x + sz * 0.2f, y - sz)
+                path.lineTo(x + sz, y + sz * 0.5f)
+                path.close()
+                fill(rgba(0xE8F4FF, fa))
+                c.drawPath(path, p)
+                stroke(rgba(0xFFFFFF, fa), 0.6f * d)
+                c.drawPath(path, p)
+                c.restore()
+            }
+        }
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Efeito de PALAVRA {crc}: linha da rachadura
     // ---------------------------------------------------------------------------------------------
 
     /** Risco branco em zigue-zague no meio da palavra, que aparece no instante da quebra e some rápido. */
+
+    // ---------------------------------------------------------------------------------------------
+    // {ceu} Celestial: dois feixes de luz lado a lado + nuvens suaves
+    // ---------------------------------------------------------------------------------------------
+
+    private fun celestial(c: Canvas, w: Float, h: Float, t: Float, seed: Int, d: Float, a: Float) {
+        ensureCelestialShaders(h)
+
+        // --- Nuvens: aglomerados de "puffs" macios, em duas camadas, derivando bem devagar ---
+        for (i in 0 until 5) {
+            val r1 = hash01(seed, 1100 + i)
+            val r2 = hash01(seed, 1110 + i)
+            val r3 = hash01(seed, 1120 + i)
+            val cw = w * (0.42f + 0.30f * r3)
+            val span = w + cw * 2f
+            val cx = ((r1 + t / (45000f + 25000f * r2)) % 1f) * span - cw
+            val cy = h * (0.05f + 0.20f * r2)
+            val ca = a * (0.13f + 0.08f * r3) * (0.85f + 0.15f * sin(t / 3000f + i))
+            cloud(c, cx, cy, cw, seed * 31 + i, ca)
+        }
+
+        // --- Dois feixes de luz lado a lado, saindo do topo e abrindo em cone ---
+        val layerW = floatArrayOf(1f, 0.78f, 0.56f, 0.36f, 0.18f)
+        val layerA = floatArrayOf(0.05f, 0.07f, 0.10f, 0.14f, 0.20f)
+        for (k in 0 until 2) {
+            val sd = seed + k * 97
+            val grow = smooth((t - k * 140f) / 1100f)
+            if (grow <= 0.01f) continue
+            val sway = sin(t / 3600f + k * 2.1f)
+            val topX = w * (0.27f + 0.46f * k) + sway * w * 0.012f
+            val botX = topX + (if (k == 0) -1f else 1f) * w * 0.05f + sway * w * 0.02f
+            val len = h * 0.97f * grow
+            val shimmer = 0.82f + 0.18f * sin(t / 700f + k * 1.9f)
+            val halfTop = w * 0.028f
+            val halfBot = w * 0.15f * (0.9f + 0.1f * sin(t / 2100f + k))
+
+            // camadas empilhadas (larga e fria por fora -> estreita e quente no núcleo)
+            for (m in layerW.indices) {
+                val ht = halfTop * layerW[m]
+                val hb = halfBot * layerW[m]
+                path.reset()
+                path.moveTo(topX - ht, -2f * d)
+                path.lineTo(topX + ht, -2f * d)
+                path.lineTo(botX + hb, len)
+                path.lineTo(botX - hb, len)
+                path.close()
+                shade(if (m < 2) beamCool else beamWarm, a * layerA[m] * shimmer * 1.6f)
+                c.drawPath(path, p)
+            }
+
+            // raios finos em leque a partir do topo
+            for (s in 0 until 4) {
+                val ang = (hash01(sd, 60 + s) - 0.5f) * 1.1f
+                val length = h * (0.35f + 0.40f * hash01(sd, 70 + s))
+                val ex = topX + sin(ang) * length
+                val ey = cos(ang) * length
+                val hw = 3f * d
+                val nx = cos(ang) * hw
+                val ny = -sin(ang) * hw
+                path.reset()
+                path.moveTo(topX - nx, -ny)
+                path.lineTo(topX + nx, ny)
+                path.lineTo(ex, ey)
+                path.close()
+                fill(rgba(0xFFF4DC, a * 0.07f * grow * (0.6f + 0.4f * sin(t / 500f + s * 2f + k))))
+                c.drawPath(path, p)
+            }
+
+            // clarão na origem do feixe
+            glow(c, topX, 0f, w * 0.22f, h * 0.10f, a * 0.50f * shimmer * grow)
+            glow(c, topX, 0f, w * 0.08f, h * 0.035f, a * 0.70f * grow)
+
+            // partículas douradas caindo dentro do feixe
+            for (j in 0 until 14) {
+                val speed = 2600f + 1600f * hash01(sd, 100 + j)
+                val uj = (t / speed + hash01(sd, 110 + j)) % 1f
+                val y = len * (0.20f + 0.75f * uj)
+                val f = if (len > 1f) y / len else 0f
+                val hw = halfTop + (halfBot - halfTop) * f
+                val px = topX + (botX - topX) * f + (hash01(sd, 120 + j) - 0.5f) * 2f * hw * 0.75f
+                val tw = 0.5f + 0.5f * sin(t / 180f + j * 1.7f)
+                val pa = a * grow * sin(uj * 3.1415927f) * (0.35f + 0.65f * tw)
+                val sz = (1.2f + 1.4f * hash01(sd, 130 + j)) * d
+                fill(rgba(0xFFE9A8, pa * 0.30f))
+                c.drawCircle(px, y, sz * 2.6f, p)
+                fill(rgba(0xFFF6D0, pa * 0.95f))
+                c.drawCircle(px, y, sz, p)
+            }
+        }
+
+        // faixa de luz horizontal no topo (como no céu aberto)
+        glow(c, w * 0.5f, 0f, w * 0.55f, 4f * d, a * 0.35f * smooth(t / 600f))
+    }
+
+    // --- suporte do {ceu}: shaders em cache e desenho de nuvem ---
+
+    private var beamH = -1f
+    private var beamWarm: LinearGradient? = null
+    private var beamCool: LinearGradient? = null
+    private var unitGlow: RadialGradient? = null
+
+    private fun ensureCelestialShaders(h: Float) {
+        if (unitGlow == null) {
+            unitGlow = RadialGradient(
+                0f, 0f, 1f,
+                intArrayOf(Color.argb(255, 255, 250, 238), Color.argb(150, 255, 248, 232), Color.argb(0, 255, 248, 232)),
+                floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP
+            )
+        }
+        if (beamWarm == null || beamH != h) {
+            beamH = h
+            beamWarm = LinearGradient(
+                0f, 0f, 0f, h,
+                intArrayOf(Color.argb(255, 255, 246, 220), Color.argb(190, 255, 244, 214), Color.argb(70, 255, 240, 200), Color.argb(0, 255, 240, 200)),
+                floatArrayOf(0f, 0.3f, 0.7f, 1f), Shader.TileMode.CLAMP
+            )
+            beamCool = LinearGradient(
+                0f, 0f, 0f, h,
+                intArrayOf(Color.argb(255, 205, 224, 255), Color.argb(190, 200, 220, 255), Color.argb(70, 195, 215, 255), Color.argb(0, 195, 215, 255)),
+                floatArrayOf(0f, 0.3f, 0.7f, 1f), Shader.TileMode.CLAMP
+            )
+        }
+    }
+
+    /** Preenche com um shader; o alpha do paint modula o alpha do gradiente. */
+    private fun shade(s: Shader?, alpha: Float) {
+        p.shader = s
+        p.style = Paint.Style.FILL
+        p.color = Color.argb((alpha.coerceIn(0f, 1f) * 255f).toInt(), 255, 255, 255)
+    }
+
+    /** Mancha de luz macia (elipse com gradiente radial) centrada em ([cx],[cy]). */
+    private fun glow(c: Canvas, cx: Float, cy: Float, rx: Float, ry: Float, alpha: Float) {
+        if (alpha <= 0.005f) return
+        shade(unitGlow, alpha)
+        c.save()
+        c.translate(cx, cy)
+        c.scale(rx, ry)
+        c.drawCircle(0f, 0f, 1f, p)
+        c.restore()
+    }
+
+    /** Nuvem: base achatada + fileira de puffs mais altos no meio (silhueta de cúmulo). */
+    private fun cloud(c: Canvas, cx: Float, cy: Float, cw: Float, seed: Int, alpha: Float) {
+        val n = 7
+        val ch = cw * 0.22f
+        glow(c, cx, cy + ch * 0.15f, cw * 0.52f, ch * 0.55f, alpha * 0.8f)
+        for (j in 0 until n) {
+            val u = (j + 0.5f) / n
+            val env = sin(3.1415927f * u)
+            val r1 = hash01(seed, 10 + j)
+            val r2 = hash01(seed, 30 + j)
+            val px = cx + (u - 0.5f) * cw * 0.9f + (r1 - 0.5f) * cw * 0.05f
+            val py = cy - env * ch * (0.35f + 0.65f * r2)
+            val rx = cw * (0.13f + 0.08f * r1) * (0.55f + 0.45f * env)
+            glow(c, px, py, rx, rx * 0.72f, alpha * (0.7f + 0.3f * r2))
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // {div} Ascensão divina: auréola + asas batendo (em cima da palavra que sobe)
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * Auréola (anel dourado achatado, em perspectiva) acima da palavra e par de asas de penas que
+     * batem devagar. [l]/[t]/[r]/[b] = bounds do texto no canvas local (origem no canto da palavra).
+     * [elapsedMs] desde o disparo da saída.
+     */
+    fun drawDivine(c: Canvas, l: Float, t: Float, r: Float, b: Float, elapsedMs: Float, seed: Int, d: Float, a: Float) {
+        if (a <= 0.01f) return
+        val mid = (l + r) * 0.5f
+        val th = (b - t).coerceAtLeast(8f * d)
+        val tw = (r - l).coerceAtLeast(12f * d)
+        val appear = smooth(elapsedMs / 260f)
+        val aa = a * appear
+
+        // --- Asas: saem das laterais da palavra, na altura do meio do texto ---
+        val wingLen = (th * 1.25f + tw * 0.30f).coerceAtMost(th * 3.2f)
+        val baseY = t + th * 0.55f
+        val baseOff = tw * 0.5f + th * 0.05f
+        fill(rgba(0xFFF6D5, 0.14f * aa))
+        c.drawCircle(mid - baseOff, baseY, th * 0.35f, p)
+        c.drawCircle(mid + baseOff, baseY, th * 0.35f, p)
+        drawWing(c, mid - baseOff, baseY, -1f, wingLen * (0.7f + 0.3f * appear), elapsedMs, d, aa)
+        drawWing(c, mid + baseOff, baseY, 1f, wingLen * (0.7f + 0.3f * appear), elapsedMs, d, aa)
+
+        // --- Auréola: elipse flutuando levemente sobre a cabeça ---
+        val hrx = (th * 0.50f + tw * 0.05f).coerceAtLeast(th * 0.35f).coerceAtMost(tw * 0.6f + th * 0.3f)
+        val hry = hrx * 0.28f
+        val hy = t - th * 0.14f + sin(elapsedMs / 320f) * th * 0.035f
+        val thick = (th * 0.085f).coerceAtLeast(2f * d)
+        // brilho difuso
+        tmpRect.set(mid - hrx * 1.25f, hy - hry * 1.9f, mid + hrx * 1.25f, hy + hry * 1.9f)
+        fill(rgba(0xFFF3B0, 0.16f * aa))
+        c.drawOval(tmpRect, p)
+        tmpRect.set(mid - hrx, hy - hry, mid + hrx, hy + hry)
+        stroke(rgba(0xFFE08A, 0.25f * aa), thick * 2.6f)
+        c.drawOval(tmpRect, p)
+        // anel
+        stroke(rgba(0xFFC93C, 0.95f * aa), thick)
+        c.drawOval(tmpRect, p)
+        // luz no topo e sombra dourada embaixo (volume)
+        p.strokeCap = Paint.Cap.ROUND
+        stroke(rgba(0xFFF8D0, 0.95f * aa), thick * 0.38f)
+        c.drawArc(tmpRect, 200f, 140f, false, p)
+        stroke(rgba(0xD99A1A, 0.75f * aa), thick * 0.35f)
+        c.drawArc(tmpRect, 20f, 140f, false, p)
+        // brilhinho que pisca na borda
+        val tw2 = 0.5f + 0.5f * sin(elapsedMs / 200f)
+        val sx = mid + hrx * 0.72f
+        val sy = hy - hry * 0.65f
+        val ss = th * (0.10f + 0.10f * tw2)
+        stroke(rgba(0xFFFFFF, 0.9f * aa * tw2), 1.2f * d)
+        c.drawLine(sx - ss, sy, sx + ss, sy, p)
+        c.drawLine(sx, sy - ss, sx, sy + ss, p)
+
+        // --- Faíscas douradas soltas pelas asas ---
+        for (i in 0 until 8) {
+            val k = (elapsedMs / (700f + 300f * hash01(seed, i)) + hash01(seed, 20 + i)) % 1f
+            val side = if (i % 2 == 0) -1f else 1f
+            val sx2 = mid + side * (baseOff + wingLen * (0.2f + 0.7f * hash01(seed, 40 + i)))
+            val sy2 = baseY - wingLen * 0.5f + k * wingLen * 1.2f
+            fill(rgba(0xFFE9A8, 0.8f * aa * (1f - k)))
+            c.drawCircle(sx2, sy2, (1f + 1.4f * hash01(seed, 60 + i)) * d, p)
+        }
+    }
+
+    /**
+     * Uma asa de penas, desenhada sempre para +x e espelhada por [dir]. Três fileiras (longas atrás,
+     * médias, coberteiras curtas na frente) em leque, que abre/fecha e sobe/desce a cada batida; as
+     * fileiras da frente batem com um pequeno atraso, o que dá o balanço natural da asa.
+     */
+    private fun drawWing(c: Canvas, baseX: Float, baseY: Float, dir: Float, len: Float, elapsed: Float, d: Float, aa: Float) {
+        c.save()
+        c.translate(baseX, baseY)
+        c.scale(dir, 1f)
+        for (row in 0 until 3) {
+            val n = when (row) { 0 -> 7; 1 -> 6; else -> 5 }
+            val rowScale = when (row) { 0 -> 1f; 1 -> 0.66f; else -> 0.40f }
+            val rowAlpha = when (row) { 0 -> 0.62f; 1 -> 0.78f; else -> 0.90f }
+            val tint = when (row) { 0 -> 0xF1ECFF; 1 -> 0xFFFFFF; else -> 0xFFF8E6 }
+            val f = sin(elapsed / 230f - row * 0.35f) // ~1,4 s por batida completa
+            for (i in 0 until n) {
+                val u = i / (n - 1f)
+                val ang = (-78f + 108f * u) * (0.9f + 0.1f * f) - 16f * f
+                val lf = len * rowScale * (0.68f + 0.32f * sin(u * 3.1415927f * 0.85f + 0.35f))
+                val fw = lf * 0.16f
+                c.save()
+                c.rotate(ang)
+                path.reset()
+                path.moveTo(0f, 0f)
+                path.cubicTo(lf * 0.3f, -fw, lf * 0.85f, -fw * 0.9f, lf, 0f)
+                path.cubicTo(lf * 0.85f, fw * 0.9f, lf * 0.3f, fw, 0f, 0f)
+                path.close()
+                fill(rgba(tint, rowAlpha * aa))
+                c.drawPath(path, p)
+                stroke(rgba(0xD9C9A0, 0.55f * aa), 0.8f * d)
+                c.drawPath(path, p)
+                stroke(rgba(0xE8D8B0, 0.5f * aa), 0.7f * d)
+                c.drawLine(lf * 0.08f, 0f, lf * 0.9f, 0f, p)
+                c.restore()
+            }
+        }
+        c.restore()
+    }
+
+
     fun drawCrackLine(c: Canvas, mid: Float, top: Float, bottom: Float, amp: Float, alpha: Float, widthPx: Float) {
         if (alpha <= 0.01f) return
         val n = LyricLeaveFx.CRACK_OFFSETS.size - 1
@@ -641,13 +1121,17 @@ class LyricFxPainter {
 
 /**
  * Efeitos de palavra que acontecem quando a palavra COMPLETA (termina de ser cantada):
- * {fal} queda (cai para fora da tela), {asc} ascensão (sobe para fora da tela) e {crc} quebrar
- * (quebra no meio). Funções puras, compartilhadas por Now Playing, popup e vídeo, para os três
- * ficarem idênticos.
+ * {fal} queda, {asc}/{div} ascensão (divina com auréola/asas) e {crc} quebrar.
+ * Funções puras, compartilhadas por Now Playing, popup e vídeo.
  */
 object LyricLeaveFx {
-    /** Duração da saída vertical de {fal}/{asc}. */
+    /** Duração da saída vertical de {fal}/{asc}/{div}. */
     const val LEAVE_MS = 900f
+    /** {div} sobe mais devagar que {asc}: dá tempo de ver as asas batendo. */
+    const val DIV_LEAVE_MS = 1500f
+
+    /** Duração da saída vertical para a animação [a]. */
+    fun leaveMs(a: LyricAnimation): Float = if (a == LyricAnimation.DIV) DIV_LEAVE_MS else LEAVE_MS
     /** Tempo em que só a rachadura aparece, antes de as metades se separarem. */
     const val CRACK_PRE_MS = 140f
     /** Duração da rachadura (a linha branca some antes disso). */
@@ -659,11 +1143,17 @@ object LyricLeaveFx {
     val CRACK_OFFSETS = floatArrayOf(0f, -0.9f, 0.8f, -0.7f, 0.9f, -0.8f, 0.7f, 0f)
 
     fun isLeave(a: LyricAnimation): Boolean =
-        a == LyricAnimation.FAL || a == LyricAnimation.ASC || a == LyricAnimation.CRC
+        a == LyricAnimation.FAL || a == LyricAnimation.ASC || a == LyricAnimation.CRC ||
+            a == LyricAnimation.DIV
+
+    /** true se a saída sobe ({asc} ou {div}). */
+    fun isAscent(a: LyricAnimation): Boolean =
+        a == LyricAnimation.ASC || a == LyricAnimation.DIV
 
     /** ms depois do fim da palavra em que o efeito deixa de mudar (palavra já fora de cena). */
     fun settleMs(a: LyricAnimation): Long = when (a) {
         LyricAnimation.FAL, LyricAnimation.ASC -> LEAVE_MS.toLong() + 40L
+        LyricAnimation.DIV -> DIV_LEAVE_MS.toLong() + 40L
         LyricAnimation.CRC -> CRACK_MS.toLong() + 40L
         else -> 0L
     }
@@ -692,21 +1182,24 @@ object LyricLeaveFx {
 
     /** Deslocamento vertical da saída: positivo (para baixo) em {fal}, negativo (para cima) em {asc}. */
     fun leaveDy(a: LyricAnimation, elapsedMs: Float, distancePx: Float): Float {
-        val k = (elapsedMs / LEAVE_MS).coerceIn(0f, 1f)
+        val k = (elapsedMs / leaveMs(a)).coerceIn(0f, 1f)
         val e = k * k // acelera, como na gravidade (ou ganhando impulso, na subida)
-        return (if (a == LyricAnimation.ASC) -1f else 1f) * e * distancePx
+        return (if (isAscent(a)) -1f else 1f) * e * distancePx
     }
 
     /** Inclinação (graus, sentido horário positivo) durante a saída. */
     fun leaveRot(a: LyricAnimation, elapsedMs: Float): Float {
-        val k = (elapsedMs / LEAVE_MS).coerceIn(0f, 1f)
+        val k = (elapsedMs / leaveMs(a)).coerceIn(0f, 1f)
         val e = k * k
-        return if (a == LyricAnimation.ASC) -8f * e else 16f * e
+        return if (isAscent(a)) -8f * e else 16f * e
     }
 
     /** Opacidade da saída: fica cheia na maior parte do caminho e some perto do fim. */
-    fun leaveAlpha(elapsedMs: Float): Float {
-        val k = (elapsedMs / LEAVE_MS).coerceIn(0f, 1f)
+    fun leaveAlpha(elapsedMs: Float): Float = leaveAlpha(LyricAnimation.ASC, elapsedMs)
+
+    /** Igual a [leaveAlpha], mas respeitando a duração própria de cada animação (ex.: {div}). */
+    fun leaveAlpha(a: LyricAnimation, elapsedMs: Float): Float {
+        val k = (elapsedMs / leaveMs(a)).coerceIn(0f, 1f)
         return (1f - (k - 0.55f) / 0.45f).coerceIn(0f, 1f)
     }
 

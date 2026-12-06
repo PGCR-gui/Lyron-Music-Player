@@ -204,6 +204,7 @@ object LyricsEmbedder {
         LyricAnimation.FAL -> "{fal}"
         LyricAnimation.ASC -> "{asc}"
         LyricAnimation.CRC -> "{crc}"
+        LyricAnimation.DIV -> "{div}"
         LyricAnimation.NONE -> ""
     }
 
@@ -216,6 +217,8 @@ object LyricsEmbedder {
         LyricStageEffect.RAIN -> "{rai}"
         LyricStageEffect.SNOW -> "{sno}"
         LyricStageEffect.PETALS -> "{pet}"
+        LyricStageEffect.CRACKED -> "{brk}"
+        LyricStageEffect.CELESTIAL -> "{ceu}"
         LyricStageEffect.NONE -> ""
     }
 

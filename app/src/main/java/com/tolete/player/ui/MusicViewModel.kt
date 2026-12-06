@@ -67,6 +67,12 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
+/** Nomes dos meses em português (índice 0 = janeiro), usados pelos filtros de período. */
+internal val MONTH_NAMES_PT = listOf(
+    "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+    "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"
+)
+
 class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---------- Abas e filtro ----------
@@ -261,6 +267,26 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         _playlists.value = list
         persistPlaylists()
         FavoritesBridge.notifyChanged() // atualiza o ícone da notificação
+    }
+
+    /**
+     * Adiciona várias faixas aos favoritos de uma vez (importação do Last.fm). [trackIds] vem do mais
+     * recente para o mais antigo e entra no topo mantendo essa ordem; as que já eram favoritas ficam
+     * como estão. Retorna quantas foram realmente adicionadas.
+     */
+    fun addFavorites(trackIds: List<String>): Int {
+        val list = _playlists.value.toMutableList()
+        val idx = list.indexOfFirst { it.isFavorites }
+        if (idx < 0) return 0
+        val fav = list[idx]
+        val have = fav.trackIds.toHashSet()
+        val fresh = trackIds.filter { have.add(it) }
+        if (fresh.isEmpty()) return 0
+        list[idx] = fav.copy(trackIds = fresh + fav.trackIds)
+        _playlists.value = list
+        persistPlaylists()
+        FavoritesBridge.notifyChanged()
+        return fresh.size
     }
 
     fun createPlaylist(name: String, initialTrackIds: List<String> = emptyList()): String {
@@ -801,7 +827,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
      * `path.contains(nome)`, então ignorar "Music/Old" também derrubava "Music/Old School",
      * e um nome curto de pasta batia em qualquer pasta/arquivo com esse texto no caminho.
      */
-    private fun filterLibrary(tracks: List<Track>): List<Track> {
+    private suspend fun filterLibrary(tracks: List<Track>): List<Track> {
         val st = _librarySettings.value
         val ignored = st.ignoredFolders
             .split('\n')
@@ -812,19 +838,52 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         var byDuration = 0
         var byFolder = 0
         var byTrackBl = 0
-        val out = tracks.filter { t ->
+        // Arquivo novo (recém-copiado, tag ilegível, ainda sem indexar) costuma chegar com duração 0 e
+        // antes passava direto pelo filtro. Descobre a duração real antes de comparar.
+        val source = if (minMs > 0 && tracks.any { it.duration <= 0L }) {
+            withContext(Dispatchers.IO) {
+                tracks.map { t ->
+                    if (t.duration > 0L) t else {
+                        val d = probeDurationMs(t)
+                        if (d > 0L) t.copy(duration = d) else t
+                    }
+                }
+            }
+        } else tracks
+        val out = source.filter { t ->
             if (minMs > 0 && t.duration > 0 && t.duration < minMs) { byDuration++; return@filter false }
             if (ignored.isNotEmpty() && isInIgnoredFolder(t.path, ignored)) { byFolder++; return@filter false }
             if (trackBl.isNotEmpty() && isBlacklisted(t, trackBl)) { byTrackBl++; return@filter false }
             true
         }
-        if (tracks.size != out.size) {
+        if (source.size != out.size) {
             android.util.Log.i(
                 "LyronFilter",
                 "biblioteca: ${tracks.size} -> ${out.size} (duração=$byDuration, pasta=$byFolder, lista negra=$byTrackBl)"
             )
         }
         return out
+    }
+
+    private val durationProbeCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Duração real (ms) lida direto do arquivo, para faixas cujo scan devolveu 0. 0 se não der para ler. */
+    private fun probeDurationMs(t: Track): Long {
+        val key = "${t.id}|${t.lastModified}|${t.fileSize}"
+        durationProbeCache[key]?.let { return it }
+        var d = 0L
+        val r = android.media.MediaMetadataRetriever()
+        try {
+            val file = if (t.path.startsWith("/")) java.io.File(t.path) else null
+            if (file != null && file.exists()) r.setDataSource(file.absolutePath)
+            else r.setDataSource(getApplication<Application>(), t.uri)
+            d = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } catch (_: Exception) {
+        } finally {
+            try { r.release() } catch (_: Exception) { }
+        }
+        if (d > 0L) durationProbeCache[key] = d
+        return d
     }
 
     private val volumePrefixRegex = Regex("^/(?:storage/emulated/\\d+|storage/self/primary|storage/[^/]+|sdcard|mnt/sdcard)/")
@@ -2528,6 +2587,54 @@ private val _firstPlayedAt = MutableStateFlow(
 
     enum class MostPlayedKind { TRACKS, ARTISTS, ALBUMS }
 
+    /**
+     * Filtro de período das telas Histórico / Mais tocadas: um período pronto ([period]) OU um ano
+     * ([year]) com mês opcional ([month], 1..12). Com [year] preenchido, [period] é ignorado.
+     * Exemplos: janeiro de 2026 (2026, 1), março de 2024 (2024, 3), 2023 (2023, null).
+     */
+    data class StatsFilter(
+        val period: StatsPeriod = StatsPeriod.ALL_TIME,
+        val year: Int? = null,
+        val month: Int? = null
+    ) {
+        val isCustom: Boolean get() = year != null
+
+        fun label(): String {
+            val y = year ?: return ""
+            val m = month ?: return y.toString()
+            return "${MONTH_NAMES_PT[(m - 1).coerceIn(0, 11)]} de $y"
+        }
+    }
+
+    /** Todos os plays com data (id -> epoch ms), mais recentes primeiro, SEM o limite de [PLAY_EVENTS_MAX]. */
+    private val _allEvents = MutableStateFlow<List<Pair<String, Long>>>(emptyList())
+
+    /** Anos (do mais antigo ao mais recente) que têm pelo menos um play no histórico. */
+    fun availableYears(): List<Int> {
+        val cal = java.util.Calendar.getInstance()
+        val years = sortedSetOf<Int>()
+        for ((_, ts) in _allEvents.value) {
+            if (ts <= 0L) continue
+            cal.timeInMillis = ts
+            years.add(cal.get(java.util.Calendar.YEAR))
+        }
+        return years.toList()
+    }
+
+    /** Intervalo [início, fim) em epoch ms do filtro. */
+    fun rangeOf(f: StatsFilter): Pair<Long, Long> {
+        val y = f.year ?: return periodRange(f.period)
+        val cal = java.util.Calendar.getInstance().apply {
+            clear()
+            set(java.util.Calendar.YEAR, y)
+            set(java.util.Calendar.MONTH, ((f.month ?: 1) - 1).coerceIn(0, 11))
+            set(java.util.Calendar.DAY_OF_MONTH, 1)
+        }
+        val start = cal.timeInMillis
+        if (f.month != null) cal.add(java.util.Calendar.MONTH, 1) else cal.add(java.util.Calendar.YEAR, 1)
+        return start to cal.timeInMillis
+    }
+
     data class RankedItem(
         val key: String,
         val title: String,
@@ -2593,6 +2700,16 @@ private val _firstPlayedAt = MutableStateFlow(
         }
     }
 
+    private fun countsFor(f: StatsFilter): Map<String, Int> {
+        if (!f.isCustom) return countsInPeriod(f.period)
+        val (start, end) = rangeOf(f)
+        val map = mutableMapOf<String, Int>()
+        for ((id, ts) in _allEvents.value) {
+            if (ts in start until end) map[id] = (map[id] ?: 0) + 1
+        }
+        return map
+    }
+
     private fun countsInPeriod(period: StatsPeriod): Map<String, Int> {
         if (period == StatsPeriod.ALL_TIME) return _playCounts.value
         val (start, end) = periodRange(period)
@@ -2615,8 +2732,13 @@ private val _firstPlayedAt = MutableStateFlow(
     /** Total de plays do período, sem o limite aplicado às listas exibidas. */
     fun playCountTotal(period: StatsPeriod): Int = countsInPeriod(period).values.sum()
 
-    fun mostPlayedRanked(kind: MostPlayedKind, period: StatsPeriod, limit: Int = HISTORY_MAX): List<RankedItem> {
-        val counts = countsInPeriod(period)
+    fun playCountTotal(filter: StatsFilter): Int = countsFor(filter).values.sum()
+
+    fun mostPlayedRanked(kind: MostPlayedKind, period: StatsPeriod, limit: Int = HISTORY_MAX): List<RankedItem> =
+        mostPlayedRanked(kind, StatsFilter(period), limit)
+
+    fun mostPlayedRanked(kind: MostPlayedKind, filter: StatsFilter, limit: Int = HISTORY_MAX): List<RankedItem> {
+        val counts = countsFor(filter)
         if (counts.isEmpty()) return emptyList()
         val lib = _library.value
         val byId = lib.associateBy { it.id }
@@ -2693,6 +2815,19 @@ private val _firstPlayedAt = MutableStateFlow(
                     .take(limit)
             }
         }
+    }
+
+    fun historyInPeriod(filter: StatsFilter): List<Track> {
+        if (!filter.isCustom) return historyInPeriod(filter.period)
+        val byId = _library.value.associateBy { it.id }
+        val (start, end) = rangeOf(filter)
+        val seen = linkedSetOf<String>()
+        val out = mutableListOf<Track>()
+        for ((id, ts) in _allEvents.value) {
+            if (ts !in start until end || !seen.add(id)) continue
+            byId[id]?.let { out.add(it) }
+        }
+        return out
     }
 
     fun historyInPeriod(period: StatsPeriod): List<Track> {
@@ -3160,6 +3295,7 @@ private val _firstPlayedAt = MutableStateFlow(
             val first = mutableMapOf<String, Long>()
             val last = mutableMapOf<String, Long>()
             val recentOrder = mutableListOf<String>() // ordem de primeira aparição (mais antigo primeiro)
+            val seenKeys = HashSet<String>()
             val rawEvents = mutableListOf<Pair<String, Long>>() // key to epoch
 
             for (raw in data) {
@@ -3190,7 +3326,7 @@ private val _firstPlayedAt = MutableStateFlow(
                     if (l == null || epoch > l) last[key] = epoch
                     rawEvents.add(key to epoch)
                 }
-                if (key !in recentOrder) recentOrder.add(key)
+                if (seenKeys.add(key)) recentOrder.add(key)
             }
             // CSV appenda no fim → mais recente por último; inverte para histórico
             val ordered = recentOrder.asReversed().distinct()
@@ -3239,12 +3375,13 @@ private val _firstPlayedAt = MutableStateFlow(
             val histIds = ordered.map { resolveId(it) }.distinct().take(HISTORY_MAX)
 
             // Eventos por play (mais recente primeiro) — necessário para "esta semana" etc.
-            val eventsById = rawEvents
-                .asReversed()
+            val allEventsById = rawEvents
                 .map { (k, ts) -> resolveId(k) to ts }
                 .filter { it.second > 0L }
-                .take(PLAY_EVENTS_MAX)
+                .sortedByDescending { it.second }
+            val eventsById = allEventsById.take(PLAY_EVENTS_MAX)
 
+            _allEvents.value = allEventsById // antes de _historyIds: a UI lê os anos quando o histórico muda
             _playCounts.value = countById
             _firstPlayedAt.value = firstById
             _lastPlayedAt.value = lastById
@@ -3259,6 +3396,114 @@ private val _firstPlayedAt = MutableStateFlow(
                 .apply()
         } catch (e: Exception) {
             android.util.Log.w("MusicVM", "Falha ao ler playback history.csv", e)
+        }
+    }
+
+    /**
+     * Importa para o playback history.csv os scrobbles do scrobbles history.csv quando este é mais
+     * recente (arquivo modificado depois, ou com scrobble mais novo que o último play). Só entram
+     * scrobbles de faixas que estão na biblioteca, e os que já constam como play (mesma faixa, hora
+     * próxima: o play grava o fim e o scrobble o início da faixa) não são duplicados. O CSV de plays
+     * é reescrito em ordem cronológica, com cópia de segurança em playback history.csv.bak.
+     * Retorna quantas linhas foram adicionadas.
+     */
+    fun importScrobbleHistoryIfNewer(): Int {
+        try {
+            val scrobbleFile = com.tolete.player.data.LastFmHistoryStore.csvFile()
+            if (!scrobbleFile.exists() || scrobbleFile.length() == 0L) return 0
+            val scrobbles = com.tolete.player.data.LastFmHistoryStore.entries() // mais recentes primeiro
+            if (scrobbles.isEmpty()) return 0
+            val lib = tracks.value.ifEmpty { _library.value }
+            if (lib.isEmpty()) return 0
+            val resolver = OriginalResolver(lib)
+            val playFile = playbackHistoryCsvFile()
+
+            synchronized(playbackHistoryCsvLock) {
+                val existing = if (playFile.exists() && playFile.length() > 0L)
+                    playFile.readLines(Charsets.UTF_8).filter { it.isNotBlank() } else emptyList()
+                var header = CSV_HEADER
+                var body: List<String> = existing
+                if (existing.isNotEmpty()) {
+                    val hc = parseCsvLine(existing.first()).map { it.lowercase() }
+                    if (hc.firstOrNull()?.contains("timehuman") == true) {
+                        if ("epochms" !in hc) return 0 // formato antigo sem data: não mexe
+                        header = existing.first()
+                        body = existing.drop(1)
+                    }
+                }
+                val hc = parseCsvLine(header).map { it.lowercase() }
+                val idxTrackId = hc.indexOf("trackid")
+
+                // Plays já registrados: id da faixa -> horários ainda não "casados" com um scrobble
+                val unmatched = HashMap<String, MutableList<Long>>()
+                val parsed = ArrayList<Pair<Long, String>>(body.size + 1024)
+                var newestPlay = 0L
+                for (line in body) {
+                    val c = parseCsvLine(line)
+                    val ts = c.getOrNull(1)?.toLongOrNull() ?: 0L
+                    parsed.add(ts to line)
+                    if (ts > newestPlay) newestPlay = ts
+                    val id = c.getOrNull(idxTrackId)?.takeIf { it.isNotBlank() }
+                        ?: resolver.trackRef(c.getOrNull(2).orEmpty(), c.getOrNull(3).orEmpty())?.id
+                        ?: continue
+                    if (ts > 0L) unmatched.getOrPut(id) { mutableListOf() }.add(ts)
+                }
+                // "Mais recente": o arquivo de scrobbles foi modificado depois do de plays, ou tem scrobble mais novo.
+                val newer = existing.isEmpty() ||
+                    scrobbleFile.lastModified() > playFile.lastModified() ||
+                    scrobbles.first().ts > newestPlay
+                if (!newer) return 0
+
+                val added = ArrayList<Pair<Long, String>>()
+                for (e in scrobbles) {
+                    val track = resolver.trackRef(e.artist, e.track) ?: continue
+                    val times = unmatched[track.id]
+                    if (times != null) {
+                        val hit = times.indexOfFirst { it >= e.ts - 120_000L && it <= e.ts + 1_200_000L }
+                        if (hit >= 0) { times.removeAt(hit); continue }
+                    }
+                    val albumArtist = track.albumArtist.ifBlank { track.artist }
+                    val line = listOf(
+                        formatPlayTimeHuman(e.ts),
+                        e.ts.toString(),
+                        track.artist,
+                        track.title,
+                        track.album,
+                        albumArtist,
+                        detectFileFormat(track),
+                        if (isFavorite(track.id)) "Yes" else "No",
+                        track.path,
+                        track.duration.toString(),
+                        track.year?.toString().orEmpty(),
+                        track.genre,
+                        track.id,
+                        track.codec.orEmpty(),
+                        if (track.sampleRate > 0) track.sampleRate.toString() else "",
+                        if (track.bitrate > 0) track.bitrate.toString() else "",
+                        ""
+                    ).joinToString(",") { csvEscape(it) }
+                    added.add(e.ts to line)
+                }
+                if (added.isEmpty()) return 0
+
+                val merged = (parsed + added).sortedBy { it.first } // estável: linhas sem data ficam no começo
+                try {
+                    if (playFile.exists()) playFile.copyTo(File(playFile.parentFile, "playback history.csv.bak"), overwrite = true)
+                } catch (_: Exception) {}
+                val tmp = File(playFile.parentFile, "playback history.csv.tmp")
+                tmp.bufferedWriter(Charsets.UTF_8).use { w ->
+                    w.write(header); w.write("\n")
+                    for ((_, l) in merged) { w.write(l); w.write("\n") }
+                }
+                if (!tmp.renameTo(playFile)) {
+                    playFile.writeText(tmp.readText(Charsets.UTF_8), Charsets.UTF_8)
+                    tmp.delete()
+                }
+                return added.size
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("MusicVM", "Falha ao importar scrobbles history.csv", e)
+            return 0
         }
     }
 
@@ -3454,7 +3699,11 @@ private val _firstPlayedAt = MutableStateFlow(
                 if (lib.isNotEmpty()) {
                     if (!hadLib) {
                         hadLib = true
-                        withContext(Dispatchers.IO) { reloadStatsFromCsv() }
+                        withContext(Dispatchers.IO) {
+                            // Traz do scrobbles history.csv o que for mais recente antes de montar as estatísticas.
+                            importScrobbleHistoryIfNewer()
+                            reloadStatsFromCsv()
+                        }
                     }
                 }
             }

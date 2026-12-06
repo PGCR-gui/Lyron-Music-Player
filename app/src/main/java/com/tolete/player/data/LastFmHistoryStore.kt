@@ -132,6 +132,18 @@ object LastFmHistoryStore {
 
     fun normalizeKey(artist: String, track: String): String = norm(artist) + "\u0000" + norm(track)
 
+    // Chave "frouxa": ignora o que o Last.fm costuma corrigir/cortar (feat., texto entre parênteses/colchetes
+    // e artistas extras). Só entra como alternativa quando a chave exata não acha nada.
+    private val BRACKETED = Regex("\\s*[\\(\\[\\{][^\\)\\]\\}]*[\\)\\]\\}]")
+    private val FEAT = Regex("(?i)\\s+(feat\\.?|ft\\.?|featuring)\\s+.*$")
+    private val ARTIST_SPLIT = Regex("\\s*(;|,|/|&|\\sx\\s|\\s×\\s)\\s*")
+
+    private fun looseArtist(artist: String): String =
+        norm(artist.replace(BRACKETED, "").replace(FEAT, "").split(ARTIST_SPLIT).first())
+
+    fun looseKey(artist: String, track: String): String =
+        looseArtist(artist) + "\u0000" + norm(track.replace(BRACKETED, "").replace(FEAT, ""))
+
     // ---------------------------------------------------------------------------------------
     // Índice em memória + estatísticas calculadas só a partir do CSV
     // ---------------------------------------------------------------------------------------
@@ -221,44 +233,67 @@ object LastFmHistoryStore {
         return Summary(all.size.toLong(), artists.size.toLong(), albums.size.toLong(), tracks.size.toLong(), first)
     }
 
-    fun trackPlays(artist: String, track: String): Int {
-        val key = normalizeKey(artist, track)
-        if (key == "\u0000") return 0
-        return entries().count { it.trackKey == key }
-    }
+    fun trackPlays(artist: String, track: String): Int = timesFor(artist, track).size
 
     fun artistPlays(artist: String): Int {
         val key = norm(artist)
         if (key.isEmpty()) return 0
-        return entries().count { it.artistKey == key }
+        val all = entries()
+        val exact = all.count { it.artistKey == key }
+        if (exact > 0) return exact
+        val loose = looseArtist(artist)
+        return if (loose.isEmpty()) 0 else all.count { looseArtist(it.artist) == loose }
     }
 
     fun albumPlays(artist: String, album: String): Int {
-        val key = normalizeKey(artist, album)
         if (album.isBlank()) return 0
-        return entries().count { it.albumKey == key }
+        val key = normalizeKey(artist, album)
+        val all = entries()
+        val exact = all.count { it.albumKey == key }
+        if (exact > 0) return exact
+        val loose = looseKey(artist, album)
+        return all.count { it.album.isNotBlank() && looseKey(it.artist, it.album) == loose }
     }
 
-    /** Timestamps (ms) de uma faixa, mais recentes primeiro. */
-    suspend fun playTimes(artist: String, track: String): List<Long> = withContext(Dispatchers.IO) {
+    /**
+     * Timestamps (ms) de uma faixa, mais recentes primeiro. Tenta a chave exata e, se nada casar
+     * (o Last.fm autocorrige nomes: feat., parênteses, artistas extras), a chave frouxa.
+     */
+    private fun timesFor(artist: String, track: String): List<Long> {
         val key = normalizeKey(artist, track)
-        if (key == "\u0000") return@withContext emptyList()
-        val file = csvFile()
-        if (!file.exists() || file.length() == 0L) return@withContext emptyList()
-        val out = ArrayList<Long>()
-        file.bufferedReader(Charsets.UTF_8).useLines { lines ->
-            lines.drop(1).forEach { line ->
-                if (line.isBlank()) return@forEach
-                val cells = parseCsv(line)
-                if (cells.size < 3) return@forEach
-                val ts = cells[0].toLongOrNull() ?: return@forEach
-                val a = cells.getOrNull(1).orEmpty()
-                val t = cells.getOrNull(2).orEmpty()
-                if (normalizeKey(a, t) == key) out.add(ts)
-            }
-        }
-        out.sortDescending()
-        out
+        if (key == "\u0000") return emptyList()
+        val all = entries()
+        if (all.isEmpty()) return emptyList()
+        val exact = all.filter { it.trackKey == key }
+        if (exact.isNotEmpty()) return exact.map { it.ts }
+        val loose = looseKey(artist, track)
+        if (loose == "\u0000") return emptyList()
+        return all.filter { looseKey(it.artist, it.track) == loose }.map { it.ts }
+    }
+
+    suspend fun playTimes(artist: String, track: String): List<Long> =
+        withContext(Dispatchers.IO) { timesFor(artist, track) }
+
+    /** Timestamps (ms) de todas as faixas de um artista, mais recentes primeiro (mesma lógica de [artistPlays]). */
+    fun artistTimes(artist: String): List<Long> {
+        val key = norm(artist)
+        if (key.isEmpty()) return emptyList()
+        val all = entries()
+        val exact = all.filter { it.artistKey == key }
+        if (exact.isNotEmpty()) return exact.map { it.ts }
+        val loose = looseArtist(artist)
+        return if (loose.isEmpty()) emptyList() else all.filter { looseArtist(it.artist) == loose }.map { it.ts }
+    }
+
+    /** Timestamps (ms) de todas as faixas de um álbum, mais recentes primeiro (mesma lógica de [albumPlays]). */
+    fun albumTimes(artist: String, album: String): List<Long> {
+        if (album.isBlank()) return emptyList()
+        val key = normalizeKey(artist, album)
+        val all = entries()
+        val exact = all.filter { it.albumKey == key }
+        if (exact.isNotEmpty()) return exact.map { it.ts }
+        val loose = looseKey(artist, album)
+        return all.filter { it.album.isNotBlank() && looseKey(it.artist, it.album) == loose }.map { it.ts }
     }
 
     /** Quantidade de scrobbles no CSV local (linhas sem o cabeçalho). */
@@ -308,26 +343,8 @@ object LastFmHistoryStore {
     fun recentScrobbles(limit: Int): List<LastFmClient.ScrobbleItem> = scrobblePage(0, limit)
 
     fun firstAndLast(artist: String, track: String): Pair<Long?, Long?> {
-        // Sync helper — prefer suspend playTimes when possible
-        val file = csvFile()
-        if (!file.exists() || file.length() == 0L) return null to null
-        val key = normalizeKey(artist, track)
-        var first: Long? = null
-        var last: Long? = null
-        file.bufferedReader(Charsets.UTF_8).useLines { lines ->
-            lines.drop(1).forEach { line ->
-                if (line.isBlank()) return@forEach
-                val cells = parseCsv(line)
-                if (cells.size < 3) return@forEach
-                val ts = cells[0].toLongOrNull() ?: return@forEach
-                val a = cells.getOrNull(1).orEmpty()
-                val t = cells.getOrNull(2).orEmpty()
-                if (normalizeKey(a, t) != key) return@forEach
-                if (first == null || ts < first!!) first = ts
-                if (last == null || ts > last!!) last = ts
-            }
-        }
-        return first to last
+        val times = timesFor(artist, track)
+        return times.minOrNull() to times.maxOrNull()
     }
 
     fun appendScrobble(context: Context, artist: String, track: String, album: String?, epochMs: Long) {

@@ -1055,8 +1055,8 @@ private fun LyricsEditorSettingsPage(appColors: AppColors) {
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Text(
-            "Palavra: {ble} sangrar · {bur} queimar · {alt} alternar esticar · {fal} queda · {asc} ascensão · {crc} quebrar · {glo} {pop} {des}…\n" +
-                "Linha (tela cheia): {fwk} fogos · {fir} fogo · {trl} rastros · {spk} faíscas · {rai} chuva · {sno} neve · {pet} pétalas · {mix} aleatório\n" +
+            "Palavra: {ble} sangrar · {bur} queimar · {alt} alternar esticar · {fal} queda · {asc} ascensão · {div} ascensão divina · {crc} quebrar · {glo} {pop} {des}…\n" +
+                "Linha (tela cheia): {fwk} fogos · {fir} fogo · {trl} rastros · {spk} faíscas · {rai} chuva · {sno} neve · {pet} pétalas · {brk} tela quebrada · {ceu} celestial · {mix} aleatório\n" +
                 "Tipo: {tr} tradução · {bg} backing",
             fontSize = 12.sp,
             color = Color.White.copy(0.6f),
