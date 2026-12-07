@@ -47,9 +47,14 @@ A evolução do Tolete Music Mobile
 
 #### Visualizador de Arquivos .milk
  O app também conta com ProjectM nativo, contando com arquivos .milk embutidos e possibilade de importar arquivos.
-https://github.com/user-attachments/assets/2c63f10b-25bd-49bb-8bee-7d0cce3d22bb
+
+https://github.com/user-attachments/assets/7f7a1196-c542-4e44-a9b6-a0571c95f796
+
+
 
 
 
 #### Visuais Adaptativos à Capas
+Autoexplicativo
+
 https://github.com/user-attachments/assets/919bfd41-5224-49da-b957-dbb16731df9c
