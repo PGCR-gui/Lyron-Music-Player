@@ -34,6 +34,7 @@ import com.tolete.player.data.LibrarySettings
 import com.tolete.player.data.LrcLibClient
 import com.tolete.player.data.LyricsSearch
 import com.tolete.player.data.LyricsSearchResult
+import com.tolete.player.data.LyricsSource
 import com.tolete.player.data.Playlist
 import com.tolete.player.data.SourceFolder
 import com.tolete.player.data.MusicScanner
@@ -990,15 +991,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Ordem de servidores/fontes para auto-fetch (ids de LyricsSource). */
-    private val defaultLyricsSourceOrder = listOf(
-        "LYRON_REPOSITORY", "LRCLIB", "QQ_MUSIC", "NETEASE", "KUGOU"
-    )
+    private val defaultLyricsSourceOrder = LyricsSource.DEFAULT_ORDER
+    // Fontes novas (ex.: lrc.red) entram na ordem salva logo após a fonte que as antecede.
     private val _lyricsSourceOrder = MutableStateFlow(
-        prefs.getString(KEY_LYRICS_SOURCE_ORDER, null)
-            ?.split('|')
-            ?.filter { it.isNotBlank() }
-            ?.ifEmpty { null }
-            ?: defaultLyricsSourceOrder
+        LyricsSource.normalizeOrder(
+            prefs.getString(KEY_LYRICS_SOURCE_ORDER, null)?.split('|')?.filter { it.isNotBlank() }
+        )
     )
     val lyricsSourceOrder: StateFlow<List<String>> = _lyricsSourceOrder.asStateFlow()
     fun setLyricsSourceOrder(order: List<String>) {
@@ -2386,7 +2384,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         LyricsEmbedder.loadExternalLrc(track)
     }
 
-    /** Busca manual: LRCLIB + QQ Music + NetEase + KuGou, todas ao mesmo tempo. */
+    /** Busca manual: lrc.red + LRCLIB + QQ Music + NetEase + KuGou, todas ao mesmo tempo. */
     suspend fun searchLyrics(trackName: String, artistName: String): List<LyricsSearchResult> =
         LyricsSearch.search(
             trackName,
@@ -2403,7 +2401,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     ): List<LyricLine> =
         withContext(Dispatchers.IO) {
             val lines = result.lines
-            if (lines.isNotEmpty() && LyricsEmbedder.save(getApplication(), track, lines, target)) lines else emptyList()
+            if (lines.isNotEmpty() && LyricsEmbedder.save(getApplication(), track, lines, target, credit = result.sourceUrl)) lines else emptyList()
         }
 
     // ---------- Aparência ----------

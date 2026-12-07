@@ -181,7 +181,7 @@ fun SettingsScreen(
     onSearchStaggerMsChange: (Int) -> Unit = {},
     lyricsTypeOrder: List<String> = listOf("WORD", "SYNCED", "PLAIN"),
     onMoveLyricsType: (Int, Int) -> Unit = { _, _ -> },
-    lyricsSourceOrder: List<String> = listOf("LYRON_REPOSITORY", "LRCLIB", "QQ_MUSIC", "NETEASE", "KUGOU"),
+    lyricsSourceOrder: List<String> = listOf("LYRON_REPOSITORY", "LRC_RED", "LRCLIB", "QQ_MUSIC", "NETEASE", "KUGOU"),
     onMoveLyricsSource: (Int, Int) -> Unit = { _, _ -> },
     shuffleType: ShuffleType = ShuffleType.ABSOLUTE,
     onShuffleTypeChange: (ShuffleType) -> Unit = {},

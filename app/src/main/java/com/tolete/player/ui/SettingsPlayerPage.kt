@@ -68,7 +68,7 @@ internal fun PlayerPage(
     onSearchStaggerMsChange: (Int) -> Unit = {},
     lyricsTypeOrder: List<String> = listOf("WORD", "SYNCED", "PLAIN"),
     onMoveLyricsType: (Int, Int) -> Unit = { _, _ -> },
-    lyricsSourceOrder: List<String> = listOf("LYRON_REPOSITORY", "LRCLIB", "QQ_MUSIC", "NETEASE", "KUGOU"),
+    lyricsSourceOrder: List<String> = listOf("LYRON_REPOSITORY", "LRC_RED", "LRCLIB", "QQ_MUSIC", "NETEASE", "KUGOU"),
     onMoveLyricsSource: (Int, Int) -> Unit = { _, _ -> },
     shuffleType: ShuffleType,
     onShuffleTypeChange: (ShuffleType) -> Unit,
@@ -427,6 +427,7 @@ internal fun PlayerPage(
                 labelOf = {
                     when (it) {
                         "LYRON_REPOSITORY" -> "Lyron · GitHub"
+                        "LRC_RED" -> "lrc.red"
                         "LRCLIB" -> "LRCLIB"
                         "QQ_MUSIC" -> "QQ Music"
                         "NETEASE" -> "NetEase"

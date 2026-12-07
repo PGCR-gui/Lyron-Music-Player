@@ -301,6 +301,20 @@ internal fun AboutPage(onOpenChangelog: () -> Unit = {}, onOpenLicenses: () -> U
 
 internal val changelogEntries = listOf(
    ChangelogEntry(
+        code = "372",
+        version = "1.4",
+        changes = listOf(
+            "Animações novas nas letras: Quebrar, Cair, Ascensão e Ascensão Divina (perfeita pra He'll give us what we need) (na verdade eu fiz pra ela e fodasse)",
+            "Novas animações em tela cheia; Vidro Quebrado e Celestial",
+            "Novo atalho do Dashboard de scrobbles no Launcher",
+            "Diminuída a dependência do Last.fm (por culpa de mudanças da api do last.fm)",
+            "Histórico do app atualizado com mais filtros",
+            "Mudança na pill de informações técnicas quando o visualizador do ProjectM está ativo",
+            "Integração da api do lrc.red pra pesquisa de letras",
+            "Créditos de fontes incluídos nas letras baixadas"
+        )
+   ),
+   ChangelogEntry(
         code = "370",
         version = "1.3",
         changes = listOf(

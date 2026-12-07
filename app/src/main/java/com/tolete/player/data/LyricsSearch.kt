@@ -19,12 +19,35 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.SSLException
 
 /** Fontes disponíveis na busca manual de letras. */
-enum class LyricsSource(val label: String) {
-    LYRON_REPOSITORY("Lyron · GitHub"),
-    LRCLIB("LRCLIB"),
-    QQ_MUSIC("QQ Music"),
-    NETEASE("NetEase"),
-    KUGOU("KuGou")
+enum class LyricsSource(val label: String, val siteUrl: String) {
+    LYRON_REPOSITORY("Lyron · GitHub", "https://github.com/PGCR-gui/Lyrics_lyron"),
+    LRC_RED("lrc.red", "https://lrc.red"),
+    LRCLIB("LRCLIB", "https://lrclib.net"),
+    QQ_MUSIC("QQ Music", "https://y.qq.com"),
+    NETEASE("NetEase", "https://music.163.com"),
+    KUGOU("KuGou", "https://www.kugou.com");
+
+    companion object {
+        /** Ordem padrão de prioridade entre as fontes online (nomes do enum). */
+        val DEFAULT_ORDER = listOf("LYRON_REPOSITORY", "LRC_RED", "LRCLIB", "QQ_MUSIC", "NETEASE", "KUGOU")
+
+        /**
+         * Ordem salva pelo usuário + fontes novas que ainda não estavam nela: cada fonte nova entra logo
+         * depois da que a antecede na ordem padrão (o lrc.red fica logo após o repositório do Lyron).
+         */
+        fun normalizeOrder(saved: List<String>?): List<String> {
+            val base = saved.orEmpty().filter { it in DEFAULT_ORDER }.distinct()
+            if (base.isEmpty()) return DEFAULT_ORDER
+            val out = base.toMutableList()
+            for (name in DEFAULT_ORDER) {
+                if (name in out) continue
+                val before = DEFAULT_ORDER.getOrNull(DEFAULT_ORDER.indexOf(name) - 1)
+                val at = out.indexOf(before).let { if (it >= 0) it + 1 else out.size }
+                out.add(at, name)
+            }
+            return out
+        }
+    }
 }
 
 /** Tipo da letra encontrada. */
@@ -58,7 +81,9 @@ data class LyricsSearchResult(
     /** Quem sincronizou/enviou (ex.: repositório Lyron no GitHub). */
     val syncedBy: String? = null,
     /** Variante oferecida explicitamente pela fonte (ex.: original/romanizada da NetEase). */
-    val variant: LyricsVariant? = null
+    val variant: LyricsVariant? = null,
+    /** Página de origem (link do crédito exigido por fontes como o lrc.red). */
+    val sourceUrl: String? = null
 ) {
     /** Efeitos/segmentos ELRC+ são adicionais ao tipo simples, sincronizado ou por palavra. */
     val hasElrcEffects: Boolean
@@ -101,6 +126,7 @@ internal object LyricsDiagnostics {
     fun labelFor(url: String): String {
         val host = try { URL(url).host.lowercase(Locale.ROOT) } catch (_: Exception) { "" }
         return when {
+            host.contains("lrc.red") -> "lrc.red"
             host.contains("lrclib") -> "LRCLIB"
             host.contains("163.com") -> "NetEase"
             host.contains("qq.com") -> "QQ Music"
@@ -133,8 +159,9 @@ object LyricsSearch {
     var lastReport: String = ""
         private set
 
-    private val SOURCE_ORDER = listOf("Lyron", "LRCLIB", "QQ Music", "NetEase", "KuGou")
+    private val SOURCE_ORDER = listOf("Lyron", "lrc.red", "LRCLIB", "QQ Music", "NetEase", "KuGou")
 
+    private const val LRCRED_MAX = 4
     private const val LRCLIB_MAX = 8
     private const val OTHER_MAX = 5
 
@@ -143,7 +170,9 @@ object LyricsSearch {
         artistName: String,
         preferRomanization: Boolean = LyricsSearch.preferRomanization,
         sourceOrder: List<String>? = null,
-        typeOrder: List<String>? = null
+        typeOrder: List<String>? = null,
+        /** ISRC da faixa (tag), quando conhecido: o lrc.red busca direto por ele. */
+        isrc: String? = null
     ): List<LyricsSearchResult> =
         supervisorScope {
             val t = trackName.trim()
@@ -154,6 +183,7 @@ object LyricsSearch {
 
             val tasks: List<Deferred<List<LyricsSearchResult>>> = listOf(
                 async(Dispatchers.IO) { safe(searchJob, "Lyron") { LyronLyricsRepository.search(t, a) } },
+                async(Dispatchers.IO) { safe(searchJob, "lrc.red") { LrcRedClient.search(t, a, LRCRED_MAX, isrc) } },
                 async(Dispatchers.IO) { safe(searchJob, "LRCLIB") { LrcLibClient.search(t, a).take(LRCLIB_MAX).mapNotNull { it.toUnified() } } },
                 async(Dispatchers.IO) { safe(searchJob, "QQ Music") { QqMusicLyricsClient.search(t, a, OTHER_MAX) } },
                 async(Dispatchers.IO) { safe(searchJob, "NetEase") { NeteaseLyricsClient.search(t, a, OTHER_MAX, preferRomanization) } },
@@ -165,7 +195,11 @@ object LyricsSearch {
                 sourceOrder = sourceOrder,
                 typeOrder = typeOrder
             ).map { result ->
-                result.copy(lines = LyricsFormat.normalizeBackgroundLines(result.lines))
+                result.copy(
+                    lines = LyricsFormat.normalizeBackgroundLines(result.lines),
+                    // Toda fonte leva o selo com link para o seu site (o lrc.red já traz o link da faixa).
+                    sourceUrl = result.sourceUrl ?: result.source.siteUrl
+                )
             }
             lastReport = LyricsDiagnostics.summary(SOURCE_ORDER)
             Log.i("LyricsSearch", "\"$t\" / \"$a\" -> $lastReport")

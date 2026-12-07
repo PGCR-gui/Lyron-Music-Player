@@ -61,12 +61,14 @@ object LyricsEmbedder {
         context: Context,
         track: Track,
         lines: List<LyricLine>,
-        target: Target
+        target: Target,
+        /** Link de crédito da fonte (lrc.red); null apaga qualquer crédito anterior da faixa. */
+        credit: String? = null
     ): SaveResult {
         lyricsLock.writeLock().lock()
         try {
             if (hasStoredLyrics(context, track)) return SaveResult.ALREADY_STORED
-            return if (save(context, track, lines, target)) SaveResult.SAVED else SaveResult.FAILED
+            return if (save(context, track, lines, target, credit)) SaveResult.SAVED else SaveResult.FAILED
         } finally {
             lyricsLock.writeLock().unlock()
         }
@@ -370,11 +372,18 @@ object LyricsEmbedder {
         context: Context,
         track: Track,
         lines: List<LyricLine>,
-        target: Target
+        target: Target,
+        /** Link de crédito da fonte (lrc.red); null apaga qualquer crédito anterior da faixa. */
+        credit: String? = null
     ): Boolean {
         lyricsLock.writeLock().lock()
         try {
-            return saveLocked(context, track, lines, target)
+            val ok = saveLocked(context, track, lines, target)
+            if (ok) {
+                if (credit != null) LyricsCredit.mark(context, track.id, credit)
+                else LyricsCredit.clear(context, track.id)
+            }
+            return ok
         } finally {
             lyricsLock.writeLock().unlock()
         }

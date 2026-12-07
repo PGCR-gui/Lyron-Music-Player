@@ -776,6 +776,12 @@ fun NowPlayingScreen(
     var showMenu by remember { mutableStateOf(false) }
     var showTechDetails by remember { mutableStateOf(false) }
     var techPillShowsPreset by remember(track.id) { mutableStateOf(false) }
+    // Com o visualizador ProjectM ativo a pill fica no menu de presets e não volta sozinha para as
+    // informações técnicas (nem ao trocar de faixa); só muda se o usuário arrastar a pill.
+    var pillInfoWhileVisualizer by remember { mutableStateOf(false) }
+    LaunchedEffect(showVisualizer) { pillInfoWhileVisualizer = false }
+    val pillShowsPreset = milkPresets.isNotEmpty() &&
+        (if (showVisualizer) !pillInfoWhileVisualizer else techPillShowsPreset)
     var showLastFmTrackInfo by remember(track.id) { mutableStateOf(false) }
     var showOutputInfo by remember { mutableStateOf(false) }
     var showPlaybackSpeedDialog by remember { mutableStateOf(false) }
@@ -1306,7 +1312,7 @@ fun NowPlayingScreen(
                         )
                         if (!lastFmUsername.isNullOrBlank()) {
                             LensMenuItem(
-                                text = { Text("Informações da música no Last.fm", color = MaterialTheme.colorScheme.onSurface) },
+                                text = { Text("Informações de scrobbles", color = MaterialTheme.colorScheme.onSurface) },
                                 onClick = {
                                     showMenu = false
                                     showLastFmTrackInfo = true
@@ -1419,7 +1425,7 @@ fun NowPlayingScreen(
                 .padding(horizontal = 4.dp, vertical = 6.dp)
                 .fillMaxWidth()
                 .height(36.dp)
-                .pointerInput(milkPresets.size, currentPresetPath, techPillShowsPreset) {
+                .pointerInput(milkPresets.size, currentPresetPath, techPillShowsPreset, showVisualizer, pillInfoWhileVisualizer) {
                     var dragDistance = 0f
                     val threshold = 48.dp.toPx()
                     detectHorizontalDragGestures(
@@ -1427,7 +1433,8 @@ fun NowPlayingScreen(
                             // Qualquer lado com deslocamento suficiente alterna entre
                             // informações técnicas e o menu de presets
                             if (kotlin.math.abs(dragDistance) >= threshold && milkPresets.isNotEmpty()) {
-                                techPillShowsPreset = !techPillShowsPreset
+                                if (showVisualizer) pillInfoWhileVisualizer = !pillInfoWhileVisualizer
+                                else techPillShowsPreset = !techPillShowsPreset
                             }
                             dragDistance = 0f
                         },
@@ -1439,7 +1446,7 @@ fun NowPlayingScreen(
                 }
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 if (info.isNotEmpty() || codecRes != null || milkPresets.isNotEmpty()) {
-                    if (techPillShowsPreset && milkPresets.isNotEmpty()) {
+                    if (pillShowsPreset) {
                         PresetGlassBar(
                             presetPath = currentPresetPath,
                             isFavorite = currentPresetPath?.let {
@@ -1708,6 +1715,11 @@ fun NowPlayingScreen(
                             .clickable(enabled = lyrics.isNotEmpty()) { showFullLyrics = true },
                         contentAlignment = Alignment.Center
                     ) {
+                        // Crédito da fonte só quando chega na última linha da letra (o fim da música).
+                        val lastMainLine = remember(synced) { synced.lastOrNull { !it.isBackground && !it.isTranslation } }
+                        if (lastMainLine != null && activeLine === lastMainLine) {
+                            LyricsCreditFooter(track.id, Modifier.align(Alignment.BottomCenter))
+                        }
                         if (synced.isNotEmpty()) {
                             val line = activeLine
                             val finePos = if (isPlaying) lyricsPosition else position
@@ -4271,6 +4283,17 @@ internal fun LyricsSearchDialog(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                    r.sourceUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                                        val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+                                        Text("fonte", fontSize = 11.sp, color = Color(0xFF8BC9A0))
+                                        Text(
+                                            "${r.source.label} ↗",
+                                            fontSize = 13.sp,
+                                            color = Color(0xFFB8F5C8),
+                                            textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                                            modifier = Modifier.clickable { runCatching { uriHandler.openUri(url) } }
+                                        )
+                                    }
                                     if (r.hasElrcEffects) {
                                         Row(Modifier.padding(top = 4.dp)) {
                                             LyricsBadge("ELRC+", Color(0xFFFFE0B2), Color(0xFF8A3B00))
@@ -4756,6 +4779,8 @@ internal fun FullscreenLyrics(
                         }
                     }
                 }
+                // Crédito da fonte da letra (lrc.red exige crédito com link)
+                item { LyricsCreditFooter(track.id) }
             }
         }
     }

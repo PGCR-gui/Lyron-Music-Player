@@ -133,9 +133,9 @@ class LyricsManualSearchActivity : ComponentActivity() {
                                     prefs.getString("auto_fetch_lyrics_target", "LRC_FILE") ?: "LRC_FILE"
                                 )
                             }.getOrDefault(LyricsEmbedder.Target.LRC_FILE)
-                            var saved = LyricsEmbedder.save(app, t, r.lines, target)
+                            var saved = LyricsEmbedder.save(app, t, r.lines, target, credit = r.sourceUrl)
                             if (!saved && target != LyricsEmbedder.Target.LRC_FILE) {
-                                saved = LyricsEmbedder.save(app, t, r.lines, LyricsEmbedder.Target.LRC_FILE)
+                                saved = LyricsEmbedder.save(app, t, r.lines, LyricsEmbedder.Target.LRC_FILE, credit = r.sourceUrl)
                             }
                             saved
                         }

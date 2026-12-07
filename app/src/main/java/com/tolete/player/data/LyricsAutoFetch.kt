@@ -3,11 +3,13 @@ package com.tolete.player.data
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -62,9 +64,9 @@ object LyricsAutoFetch {
                     LyricsEmbedder.Target.valueOf(prefs.getString("auto_fetch_lyrics_target", null).orEmpty())
                 }.getOrDefault(LyricsEmbedder.Target.LRC_FILE),
                 preferRomanization = prefs.getBoolean("prefer_netease_romanization", false),
-                sourceOrder = prefs.getString("lyrics_source_order", null)
-                    ?.split('|')?.filter { it.isNotBlank() }?.ifEmpty { null }
-                    ?: listOf("LYRON_REPOSITORY", "LRCLIB", "QQ_MUSIC", "NETEASE", "KUGOU"),
+                sourceOrder = LyricsSource.normalizeOrder(
+                    prefs.getString("lyrics_source_order", null)?.split('|')?.filter { it.isNotBlank() }
+                ),
                 typeOrder = prefs.getString("lyrics_type_order", null)
                     ?.split('|')?.filter { it.isNotBlank() }?.ifEmpty { null }
                     ?: listOf("WORD", "SYNCED", "PLAIN")
@@ -126,12 +128,15 @@ object LyricsAutoFetch {
         config: Config,
         playingTrackId: () -> String?
     ): List<LyricLine> {
+        // ISRC da tag (se houver): o lrc.red busca direto por ele, sem depender do nome.
+        val isrc = withContext(Dispatchers.IO) { runCatching { TagReader.read(context, track)?.isrc }.getOrNull() }
         val results = LyricsSearch.search(
             track.title,
             track.artist,
             config.preferRomanization,
             sourceOrder = config.sourceOrder,
-            typeOrder = config.typeOrder
+            typeOrder = config.typeOrder,
+            isrc = isrc
         )
         if (results.isEmpty()) return emptyList()
 
@@ -168,7 +173,7 @@ object LyricsAutoFetch {
             if (LyricsEmbedder.hasStoredLyrics(context, track)) LyricsEmbedder.SaveResult.ALREADY_STORED
             else LyricsEmbedder.SaveResult.FAILED
         } else {
-            LyricsEmbedder.saveIfAbsent(context, track, lines, config.target)
+            LyricsEmbedder.saveIfAbsent(context, track, lines, config.target, credit = best.sourceUrl)
         }
 
         return when (outcome) {
@@ -188,6 +193,7 @@ object LyricsAutoFetch {
                 // de escrita no .lrc). A letra fica disponível para as DUAS telas em memória e a
                 // gravação é tentada de novo quando a faixa deixar de tocar.
                 unsaved[track.id] = track to lines
+                best.sourceUrl?.let { LyricsCredit.mark(context, track.id, it) }
                 notifyChanged()
                 lines
             }
@@ -205,7 +211,10 @@ object LyricsAutoFetch {
             val (track, lines) = entry
             try {
                 // O usuário pode ter salvo uma letra nesse meio-tempo: saveIfAbsent respeita isso.
-                val result = LyricsEmbedder.saveIfAbsent(context, track, lines, LyricsEmbedder.Target.EMBEDDED)
+                val result = LyricsEmbedder.saveIfAbsent(
+                    context, track, lines, LyricsEmbedder.Target.EMBEDDED,
+                    credit = LyricsCredit.get(context, track.id)?.url
+                )
                 if (result != LyricsEmbedder.SaveResult.FAILED) {
                     unsaved.remove(id)
                     notifyChanged()
