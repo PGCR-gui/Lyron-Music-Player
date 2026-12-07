@@ -27,13 +27,29 @@ A evolução do Tolete Music Mobile
 
 
 ## Scrobbles
- Atualmente, o app tem suporte a enviar scrobbles pro last.fm e salvar em um arquivo csv local, com opção de automaticamente editar scrobbles antes de enviar, manualmente ou automaticamente
+ Atualmente, o app tem suporte a enviar scrobbles pro last.fm e salvar em um arquivo csv local, com opção de automaticamente editar scrobbles antes de enviar, manualmente ou automaticamente.
 <img width="1268" height="2037" alt="1000200567" src="https://github.com/user-attachments/assets/4ad624ba-5e28-46ed-9c06-0b6b268575e2" />
 **Aviso:** *O app não tem chave api própria, sendo necessária inserir a própria do usuário.*
 
 
 
 ### Áudio hi-fi
- O app reproduz som hi-fi utilizando de funções do próprio android que não são utilizadas por padrão
+ O app reproduz som hi-fi utilizando de funções do próprio android que não são utilizadas por padrão.
 <img width="954" height="1669" alt="1000200568" src="https://github.com/user-attachments/assets/ceb9490d-ab73-401b-9a64-55d23cc9bba1" />
 *Função disponível somente pra android 14 ou superior. Atualmente só disponível em dispositivos DAC.*
+
+
+
+### Áudio DSF
+ O player reconhece arquivos `.dsf`, lê suas tags e decodifica o fluxo DSD para PCM usando o decoder FFmpeg já fornecido no projeto. Uma ponte JNI incluída no app configura a taxa e o layout de canais necessários para iniciar o decoder DSD. Para o DSF, o renderer seleciona PCM16 porque o Media3 não executa processadores personalizados no caminho float; essa etapa permite que o downmix e o filtro FIR ocorram antes da saída Android. DSD64 (2,8224 MHz) é convertido internamente para PCM a 352,8 kHz e reduzido antes da reprodução. Em dispositivos que aceitam a combinação, uma faixa estéreo DSD64 pode sair a 176,4 kHz; se o Android não aceitar a taxa, o app tenta taxas menores. Conteúdo acima de dois canais que exceda 192 kHz é downmixado para estéreo, pois muitos dispositivos não aceitam saída PCM multicanal nessa taxa. PCM convencional a 192 kHz permanece a 192 kHz. Isso não é reprodução DSD nativa/DoP.
+
+
+
+#### Visualizador de Arquivos .milk
+ O app também conta com ProjectM nativo, contando com arquivos .milk embutidos e possibilade de importar arquivos.
+https://github.com/user-attachments/assets/2c63f10b-25bd-49bb-8bee-7d0cce3d22bb
+
+
+
+#### Visuais Adaptativos à Capas
+https://github.com/user-attachments/assets/919bfd41-5224-49da-b957-dbb16731df9c
