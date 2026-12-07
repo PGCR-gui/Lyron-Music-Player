@@ -21,31 +21,30 @@ A evolução do Tolete Music Mobile
 - gerador de retrospectivas por scrobbles e histórico local
 - separador de tags na biblioteca
 - gerador de cards pra compartilhar músicas
-- artistas e álbuns
 - opção de carregar fontes personalizadas
 
 
 
-## Scrobbles
+# Scrobbles
  Atualmente, o app tem suporte a enviar scrobbles pro last.fm e salvar em um arquivo csv local, com opção de automaticamente editar scrobbles antes de enviar, manualmente ou automaticamente.
 <img width="1268" height="2037" alt="1000200567" src="https://github.com/user-attachments/assets/4ad624ba-5e28-46ed-9c06-0b6b268575e2" />
 **Aviso:** *O app não tem chave api própria, sendo necessária inserir a própria do usuário.*
 
 
 
-### Áudio hi-fi
+# Áudio hi-fi
  O app reproduz som hi-fi utilizando de funções do próprio android que não são utilizadas por padrão.
 <img width="954" height="1669" alt="1000200568" src="https://github.com/user-attachments/assets/ceb9490d-ab73-401b-9a64-55d23cc9bba1" />
 *Função disponível somente pra android 14 ou superior. Atualmente só disponível em dispositivos DAC.*
 
 
 
-### Áudio DSF
+# Áudio DSF
  O player reconhece arquivos `.dsf`, lê suas tags e decodifica o fluxo DSD para PCM usando o decoder FFmpeg já fornecido no projeto. Uma ponte JNI incluída no app configura a taxa e o layout de canais necessários para iniciar o decoder DSD. Para o DSF, o renderer seleciona PCM16 porque o Media3 não executa processadores personalizados no caminho float; essa etapa permite que o downmix e o filtro FIR ocorram antes da saída Android. DSD64 (2,8224 MHz) é convertido internamente para PCM a 352,8 kHz e reduzido antes da reprodução. Em dispositivos que aceitam a combinação, uma faixa estéreo DSD64 pode sair a 176,4 kHz; se o Android não aceitar a taxa, o app tenta taxas menores. Conteúdo acima de dois canais que exceda 192 kHz é downmixado para estéreo, pois muitos dispositivos não aceitam saída PCM multicanal nessa taxa. PCM convencional a 192 kHz permanece a 192 kHz. Isso não é reprodução DSD nativa/DoP.
 
 
 
-#### Visualizador de Arquivos .milk
+# Visualizador de Arquivos .milk
  O app também conta com ProjectM nativo, contando com arquivos .milk embutidos e possibilade de importar arquivos.
 
 https://github.com/user-attachments/assets/7f7a1196-c542-4e44-a9b6-a0571c95f796
@@ -54,7 +53,45 @@ https://github.com/user-attachments/assets/7f7a1196-c542-4e44-a9b6-a0571c95f796
 
 
 
-#### Visuais Adaptativos à Capas
+# Visuais Adaptativos à Capas
 Autoexplicativo
 
 https://github.com/user-attachments/assets/919bfd41-5224-49da-b957-dbb16731df9c
+
+
+
+# Letras word-by-word
+ O app também tem suporte à parsers elrc e ttml, com efeitos únicos do app (elrc+); tem suporte à várias fontes de pesquisa de letras
+
+https://github.com/user-attachments/assets/65f0db97-b9cb-4fd2-ae3b-590107f87db1
+
+*Demonstração dos efeitos Sumir {ded} e Arco-Íris {rnb}; há outros 22 efeitos no app, além de outros 9 efeitos em tela cheia.*
+
+
+
+# Editor e Sincronizador de Letras
+ Tem um editor de letras próprio onde é possível sincronizar a letra manualmente ou clicando no relógio pra pegar o tempo, além de Local pra adicionar tradução e selecionar efeitos.
+
+https://github.com/user-attachments/assets/ba33170e-1bbc-458c-b07c-4b2e3a126aa7
+
+
+
+# Organizador de Arquivos por Tags
+ Uma função do app que move arquivos baseado em suas tags.
+<img width="1268" height="544" alt="1000200589" src="https://github.com/user-attachments/assets/47b7f8a3-7c31-4dc3-bedd-e6e97bb77d69" />
+
+
+
+# Gerador de vídeos
+ Gera um vídeo da música escolhida com ou sem letras, usando de fundo a capa da música borrada ou um preset .milk.
+
+https://github.com/user-attachments/assets/5d5b3fb9-edef-4cc0-b652-90bf22419c33
+
+https://github.com/user-attachments/assets/91649dd5-f56e-478f-a980-e96104349b66
+
+
+
+# Gerador de Retrospectivas
+ Gera 10 vídeos de retrospectivas inspirados no Rewind e Wrapped
+
+https://github.com/user-attachments/assets/7140a9ec-5f7a-47b6-abb6-d328fd9b8c06
