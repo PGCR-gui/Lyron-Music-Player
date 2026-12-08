@@ -573,7 +573,8 @@ class PlaybackService : MediaSessionService() {
         val dedicatedOutput = fidelityMode
         val resample44100To48000 = fidelityMode
         val bitPerfect = fidelityMode && prefs.getBoolean("bit_perfect", false)
-        val preferredSr = 0
+        // A preferência já era persistida em SharedPreferences, mas o serviço ignorava esse valor.
+        val preferredSr = prefs.getInt("preferred_sample_rate", 0).coerceAtLeast(0)
         val backendName = when {
             fidelityMode -> AudioOutputPrefs.FIDELITY
             else -> AudioOutputPrefs.DEFAULT
@@ -612,8 +613,11 @@ class PlaybackService : MediaSessionService() {
                     try {
                         val advertisedRates = buildSet {
                             addAll(rateDevice?.sampleRates?.filter { it > 0 }?.toSet().orEmpty())
-                            if (usbExclusive && outDevice != null) {
-                                addAll(UsbMixer.supportedMixerSampleRates(context, outDevice))
+                            // As capacidades do mixer USB também orientam o downsampling DSF
+                            // quando o modo geral de saída está em Padrão do sistema.
+                            val usbForRates = com.tolete.player.data.UsbAudioRouter.findUsbOutput(context)
+                            if (usbForRates != null) {
+                                addAll(UsbMixer.supportedMixerSampleRates(context, usbForRates))
                             }
                         }
                         if (advertisedRates.isNotEmpty()) {
@@ -642,7 +646,8 @@ class PlaybackService : MediaSessionService() {
                             forceStereoProvider = { channels ->
                                 !routeSupportsMultichannel(context, channels)
                             },
-                            supportedOutputSampleRatesProvider = supportedOutputSampleRatesProvider
+                            supportedOutputSampleRatesProvider = supportedOutputSampleRatesProvider,
+                            preferredOutputSampleRate = preferredSr
                         )
                     ))
                     .setEnableAudioOutputPlaybackParameters(true)
@@ -714,7 +719,8 @@ class PlaybackService : MediaSessionService() {
                                     pcm,
                                     resample44100To48000,
                                     dsf,
-                                    supportedOutputSampleRatesProvider()
+                                    supportedOutputSampleRatesProvider(),
+                                    preferredOutputSampleRate = preferredSr
                                 )
                                 val sourceBits = when (pcm) {
                                     C.ENCODING_PCM_8BIT -> 8
@@ -736,7 +742,9 @@ class PlaybackService : MediaSessionService() {
                                 if (inputFormat.sampleRate != outputSampleRate) {
                                     conversions += "${formatSampleRate(inputFormat.sampleRate)}→${formatSampleRate(outputSampleRate)}"
                                 }
-                                if (dsf && inputFormat.sampleRate > 0) conversions += "FIR DSF · filtro anti-ruído"
+                                if (dsf && inputFormat.sampleRate > 0) {
+                                    conversions += "DSD→PCM · FIR anti-ruído"
+                                }
                                 if (forceStereo) conversions += "${inputChannels}ch→2ch"
                                 appliedConversionInfo = conversions.joinToString(" · ").ifBlank {
                                     "Sem conversão adicional para esta faixa"
@@ -752,8 +760,13 @@ class PlaybackService : MediaSessionService() {
                                 appliedTrackSampleRate = outputSampleRate
                                 appliedTrackChannelCount = channels
                                 appliedTrackEncoding = trackEncoding
-                                if (usbExclusive) {
-                                    val bitPerfectForTrack = bitPerfect && inputFormat.sampleRate == outputSampleRate
+                                val configureDsfUsbMixer = dsf &&
+                                    android.os.Build.VERSION.SDK_INT >= 34 &&
+                                    com.tolete.player.data.UsbAudioRouter.findUsbOutput(appCtx) != null
+                                if (usbExclusive || configureDsfUsbMixer) {
+                                    // DSD passa por decode/filtro em PCM: nunca solicitar bit-perfect.
+                                    val bitPerfectForTrack = !dsf && bitPerfect &&
+                                        inputFormat.sampleRate == outputSampleRate
                                     val applyMixer = {
                                         com.tolete.player.data.UsbMixer.applyForTrack(
                                             appCtx,
@@ -771,6 +784,10 @@ class PlaybackService : MediaSessionService() {
                                         pendingMixerApply = null
                                         applyMixer()
                                     }
+                                } else {
+                                    // Não deixe uma solicitação DSF atrasada reaplicar o formato
+                                    // do DAC depois que a reprodução voltou ao PCM no modo padrão.
+                                    pendingMixerApply = null
                                 }
                                 android.util.Log.i(
                                     "PlaybackService",
@@ -865,11 +882,11 @@ class PlaybackService : MediaSessionService() {
         }
         val cb = object : android.media.AudioDeviceCallback() {
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-                if (dedicatedOutputActive) applyOutputRouting(player)
+                if (dedicatedOutputActive || currentTrackIsDsf) applyOutputRouting(player)
                 onAudioRouteChanged(player)
             }
             override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-                if (dedicatedOutputActive) applyOutputRouting(player)
+                if (dedicatedOutputActive || currentTrackIsDsf) applyOutputRouting(player)
                 onAudioRouteChanged(player)
             }
         }
@@ -923,7 +940,11 @@ class PlaybackService : MediaSessionService() {
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 SleepTimer.onTransition(reason)
+                val wasDsf = currentTrackIsDsf
                 currentTrackIsDsf = isDsfMediaItem(mediaItem)
+                if (dedicatedOutputActive || wasDsf || currentTrackIsDsf) {
+                    applyOutputRouting(player)
+                }
                 android.util.Log.i(
                     "PlaybackService",
                     "Faixa ativa DSF/DSD=$currentTrackIsDsf uri=${mediaItem?.localConfiguration?.uri}"
@@ -1632,8 +1653,19 @@ class PlaybackService : MediaSessionService() {
      * Sem nenhum dos dois, passa null e o sistema volta a escolher a rota (alto-falante, Bluetooth...).
      */
     private fun applyOutputRouting(player: ExoPlayer) {
-        if (!dedicatedOutputActive) return
-        val device = AudioOutputInfo.findPreferredOutput(this)
+        if (!dedicatedOutputActive && !currentTrackIsDsf) {
+            // A rota especial só é usada durante DSF; devolve o mixer/roteamento ao Android
+            // ao voltar para uma faixa PCM comum no modo padrão.
+            com.tolete.player.data.UsbMixer.clear(this)
+            appliedDeviceLabel = ""
+            try { player.setPreferredAudioDevice(null) } catch (_: Throwable) { }
+            return
+        }
+        val device = if (currentTrackIsDsf) {
+            com.tolete.player.data.UsbAudioRouter.findUsbOutput(this)
+        } else {
+            AudioOutputInfo.findPreferredOutput(this)
+        }
         appliedDeviceLabel = if (device != null) AudioOutputInfo.describeDevice(device) else ""
         // DAC conectado/desconectado: reaplica o formato do mixer na próxima faixa
         com.tolete.player.data.UsbMixer.invalidate()
@@ -1714,8 +1746,9 @@ class PlaybackService : MediaSessionService() {
             } catch (_: Exception) {}
         }
         deviceCallback = null
-        if (dedicatedOutputActive) {
-            // Devolve o DAC ao formato padrão do sistema para os outros apps
+        if (dedicatedOutputActive || currentTrackIsDsf) {
+            // Devolve o DAC ao formato padrão do sistema para os outros apps, inclusive
+            // quando a rota DSF foi configurada no modo padrão do player.
             try { com.tolete.player.data.UsbMixer.clear(this) } catch (_: Exception) {}
         }
         currentAudioSessionId = 0

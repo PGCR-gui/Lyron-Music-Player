@@ -4821,7 +4821,9 @@ internal fun lyricFxSettleMs(animation: LyricAnimation, textLen: Int): Long = wh
     LyricAnimation.BUR -> 1600L
     // {fal} {asc} {crc}: o tempo conta a partir do FIM da palavra e a palavra sai de cena.
     LyricAnimation.FAL, LyricAnimation.ASC, LyricAnimation.DIV, LyricAnimation.CRC -> LyricLeaveFx.settleMs(animation)
-    LyricAnimation.DES, LyricAnimation.FRZ, LyricAnimation.NONE -> 0L
+    // {frz}: a geada leva FREEZE_MS para assentar; depois o quadro fica parado (palavra congelada).
+    LyricAnimation.FRZ -> com.tolete.player.LyricFxPainter.FREEZE_MS
+    LyricAnimation.DES, LyricAnimation.NONE -> 0L
     else -> -1L // GLO, POP, WAV, RNB: contínuos
 }
 
@@ -4868,6 +4870,7 @@ internal fun KaraokeWord(
     val isDed = animation == LyricAnimation.DED && effectStarted
     val isBle = animation == LyricAnimation.BLE && effectStarted
     val isBur = animation == LyricAnimation.BUR && effectStarted
+    val isFrz = animation == LyricAnimation.FRZ && effectStarted
     // {fal} cai, {asc} sobe (ambos para fora da tela) e {crc} quebra no meio — sempre ao completar a palavra.
     val isFal = animation == LyricAnimation.FAL && effectStarted
     val isAsc = animation == LyricAnimation.ASC && effectStarted
@@ -4908,6 +4911,11 @@ internal fun KaraokeWord(
             if (elF > 1600f) Color(0xFFFFB066)
             else androidx.compose.ui.graphics.lerp(Color(0xFFFF8A1F), Color(0xFFFFD34D), 0.5f + 0.5f * sin(elF / 70f)),
             0.45f + 0.35f * (elF / 400f).coerceIn(0f, 1f)
+        )
+        // {frz}: a palavra esfria até um azul de gelo.
+        isFrz -> androidx.compose.ui.graphics.lerp(
+            baseColor, Color(0xFF9FE2FF),
+            0.40f + 0.45f * (elF / 900f).coerceIn(0f, 1f)
         )
         isDiv -> androidx.compose.ui.graphics.lerp(
             baseColor, Color(0xFFFFE08A),
@@ -5020,10 +5028,17 @@ internal fun KaraokeWord(
             offset = androidx.compose.ui.geometry.Offset.Zero,
             blurRadius = (6f + 22f * flash) * dp
         )
+    } else if (isFrz) {
+        // brilho frio ao redor da palavra congelada
+        shadow = androidx.compose.ui.graphics.Shadow(
+            color = Color(0xFF6FD3FF).copy(alpha = 0.75f * (elF / 500f).coerceIn(0f, 1f)),
+            offset = androidx.compose.ui.geometry.Offset.Zero,
+            blurRadius = 10f * dp
+        )
     }
     // Sangrar / queimar: desenhado por cima da palavra pelo motor compartilhado (LyricFxPainter), sem
     // mudar o layout (nada de Canvas com fillMaxWidth, que alargava a palavra e quebrava a linha).
-    val fxPainter = if (isBle || isBur || isDiv) remember { com.tolete.player.LyricFxPainter() } else null
+    val fxPainter = if (isBle || isBur || isFrz || isDiv) remember { com.tolete.player.LyricFxPainter() } else null
     val fxSeed = text.hashCode()
     val fxModifier = if (fxPainter != null) {
         Modifier.drawWithContent {
@@ -5032,6 +5047,7 @@ internal fun KaraokeWord(
                 when {
                     isBle -> fxPainter.drawBleed(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
                     isBur -> fxPainter.drawBurn(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
+                    isFrz -> fxPainter.drawFreeze(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
                     isDiv -> fxPainter.drawDivine(
                         cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha * leaveAlpha
                     )

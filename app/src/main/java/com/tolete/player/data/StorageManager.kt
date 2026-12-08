@@ -29,7 +29,8 @@ object StorageManager {
         LYRON_DATA(true),
         FONTS_PRESETS(false),
         SETTINGS(true),
-        EXPORTS(false)
+        EXPORTS(false),
+        RETROSPECTIVES(false)
     }
 
     data class Item(val kind: Kind, val label: String, val description: String, val bytes: Long)
@@ -38,10 +39,12 @@ object StorageManager {
         val items: List<Item>,
         /** Imagens e vídeos de letras exportados: mostrados, mas preservados na limpeza. */
         val exports: Item,
+        /** Pasta Retrospectives (cartões, fotos e vídeos gerados): também preservada em "Limpar tudo". */
+        val retrospectives: Item,
         val cacheBytes: Long
     ) {
         /** Total mostrado nas duas telas: itens limpáveis + letras exportadas (que "Limpar tudo" preserva). */
-        val totalBytes: Long get() = items.sumOf { it.bytes } + exports.bytes
+        val totalBytes: Long get() = items.sumOf { it.bytes } + exports.bytes + retrospectives.bytes
     }
 
     // Itens que o app cria dentro de LyronStorage.root.
@@ -81,6 +84,9 @@ object StorageManager {
             listOf(File(LyronStorage.root, "Lyrics Images"), File(LyronStorage.root, "Lyrics Videos"))
         }
 
+    /** Mesmo caminho de RetrospectiveExporter (LyronStorage.root/Retrospectives). */
+    private fun retrospectivesDir(): File = File(LyronStorage.root, "Retrospectives")
+
     private fun lyronDataFiles(): List<File> {
         val root = LyronStorage.root
         return LYRON_DATA_NAMES.map { File(root, it) }
@@ -116,6 +122,12 @@ object StorageManager {
                 "Letras exportadas",
                 "Imagens e vídeos de letras que você gerou (\"Limpar todos os dados\" não apaga)",
                 exports
+            ),
+            retrospectives = Item(
+                Kind.RETROSPECTIVES,
+                "Retrospectivas",
+                "Cartões, fotos e vídeos de retrospectivas que você gerou (\"Limpar todos os dados\" não apaga)",
+                sizeOf(retrospectivesDir())
             ),
             cacheBytes = cache
         )
@@ -173,6 +185,16 @@ object StorageManager {
                     } catch (_: Exception) { }
                 }
                 deleteContentsCount(prefsDir) + deleteContentsCount(File(dataDir, "databases"))
+            }
+
+            Kind.RETROSPECTIVES -> {
+                val dir = retrospectivesDir()
+                val paths = if (dir.exists()) dir.walkTopDown().filter { it.isFile }.map { it.absolutePath }.toList() else emptyList()
+                val failed = deleteContentsCount(dir)
+                if (paths.isNotEmpty()) {
+                    try { MediaScannerConnection.scanFile(app, paths.toTypedArray(), null, null) } catch (_: Exception) { }
+                }
+                failed
             }
 
             Kind.EXPORTS -> {

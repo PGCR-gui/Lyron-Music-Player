@@ -28,12 +28,15 @@ internal fun LyricsCreditFooter(trackId: String, modifier: Modifier = Modifier) 
     val uriHandler = LocalUriHandler.current
     if (credit != null) {
         Text(
-            "Letra: ${credit.name}",
+            credit.label,
             color = Color.White.copy(alpha = 0.6f),
             fontSize = 11.sp,
-            textDecoration = TextDecoration.Underline,
+            textDecoration = if (credit.url != null) TextDecoration.Underline else null,
             modifier = modifier
-                .clickable { runCatching { uriHandler.openUri(credit.url) } }
+                .then(
+                    credit.url?.let { link -> Modifier.clickable { runCatching { uriHandler.openUri(link) } } }
+                        ?: Modifier
+                )
                 .padding(horizontal = 10.dp, vertical = 6.dp)
         )
     }

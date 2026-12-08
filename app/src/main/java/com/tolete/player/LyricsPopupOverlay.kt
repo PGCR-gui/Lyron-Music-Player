@@ -1333,6 +1333,11 @@ internal object LyricsPopupOverlay {
                         val k = (elapsed / 900f).coerceIn(0f, 1f)
                         color = lerpColor(fill, Color.rgb(211, 47, 47), 0.35f + 0.45f * k)
                     }
+                    LyricAnimation.FRZ -> {
+                        // Congelar: a palavra esfria até um azul de gelo (geada desenhada por LyricFxPainter).
+                        val k = (elapsed / 900f).coerceIn(0f, 1f)
+                        color = lerpColor(fill, Color.rgb(159, 226, 255), 0.40f + 0.45f * k)
+                    }
                     LyricAnimation.BUR -> {
                         // Queimar: laranja/amarelo piscando enquanto as chamas sobem.
                         val flick = 0.5f + 0.5f * sin(elapsed / 70f)
@@ -1480,12 +1485,14 @@ internal object LyricsPopupOverlay {
                 }
                 paint.clearShadowLayer()
                 // {ble} / {bur}: gotas e chamas por cima da palavra (mesmo motor do Now Playing).
-                if (anim == LyricAnimation.BLE || anim == LyricAnimation.BUR) {
+                if (anim == LyricAnimation.BLE || anim == LyricAnimation.BUR || anim == LyricAnimation.FRZ) {
                     val fxD = d * (size / refPx).coerceIn(1f, 2.2f)
                     val fxSeed = w.text.hashCode() + w.startMs.toInt()
                     val fxA = a.coerceIn(0f, 1f)
                     if (anim == LyricAnimation.BLE) {
                         fx.drawBleed(canvas, left, baseline + fm.ascent, left + fullW, baseline + fm.descent, elapsed, fxSeed, fxD, fxA)
+                    } else if (anim == LyricAnimation.FRZ) {
+                        fx.drawFreeze(canvas, left, baseline + fm.ascent, left + fullW, baseline + fm.descent, elapsed, fxSeed, fxD, fxA)
                     } else {
                         fx.drawBurn(canvas, left, baseline + fm.ascent, left + fullW, baseline + fm.descent, elapsed, fxSeed, fxD, fxA)
                     }
@@ -1820,6 +1827,10 @@ internal object LyricsPopupOverlay {
                                 val k = (elapsed / 900f).coerceIn(0f, 1f)
                                 color = lerpColor(color, Color.rgb(211, 47, 47), 0.35f + 0.45f * k)
                             }
+                            LyricAnimation.FRZ -> {
+                                val k = (elapsed / 900f).coerceIn(0f, 1f)
+                                color = lerpColor(color, Color.rgb(159, 226, 255), 0.40f + 0.45f * k)
+                            }
                             LyricAnimation.BUR -> {
                                 val flick = 0.5f + 0.5f * sin(elapsed / 70f)
                                 val hot = if (elapsed > 1600f) Color.rgb(255, 176, 102)
@@ -1924,7 +1935,7 @@ internal object LyricsPopupOverlay {
                         drawBody(alpha)
                     }
                     // {ble} / {bur}: gotas e chamas por cima da palavra.
-                    if (started && (word.animation == LyricAnimation.BLE || word.animation == LyricAnimation.BUR)) {
+                    if (started && (word.animation == LyricAnimation.BLE || word.animation == LyricAnimation.BUR || word.animation == LyricAnimation.FRZ)) {
                         val fmx = paint.fontMetrics
                         val halfW = paint.measureText(drawStr) / 2f
                         val fxSeed = word.text.hashCode() + word.timeMs.toInt()
@@ -1932,6 +1943,8 @@ internal object LyricsPopupOverlay {
                         val fxA = alpha / 255f
                         if (word.animation == LyricAnimation.BLE) {
                             fx.drawBleed(canvas, drawX - halfW, drawY + fmx.ascent, drawX + halfW, drawY + fmx.descent, elapsed, fxSeed, dens, fxA)
+                        } else if (word.animation == LyricAnimation.FRZ) {
+                            fx.drawFreeze(canvas, drawX - halfW, drawY + fmx.ascent, drawX + halfW, drawY + fmx.descent, elapsed, fxSeed, dens, fxA)
                         } else {
                             fx.drawBurn(canvas, drawX - halfW, drawY + fmx.ascent, drawX + halfW, drawY + fmx.descent, elapsed, fxSeed, dens, fxA)
                         }

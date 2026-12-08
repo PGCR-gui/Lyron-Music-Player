@@ -51,6 +51,7 @@ import com.tolete.player.data.LibraryCache
 import com.tolete.player.data.LyricsEmbedder
 import com.tolete.player.data.LyricsSearch
 import com.tolete.player.data.LyricsSearchResult
+import com.tolete.player.data.creditValue
 import com.tolete.player.data.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -133,9 +134,9 @@ class LyricsManualSearchActivity : ComponentActivity() {
                                     prefs.getString("auto_fetch_lyrics_target", "LRC_FILE") ?: "LRC_FILE"
                                 )
                             }.getOrDefault(LyricsEmbedder.Target.LRC_FILE)
-                            var saved = LyricsEmbedder.save(app, t, r.lines, target, credit = r.sourceUrl)
+                            var saved = LyricsEmbedder.save(app, t, r.lines, target, credit = r.creditValue())
                             if (!saved && target != LyricsEmbedder.Target.LRC_FILE) {
-                                saved = LyricsEmbedder.save(app, t, r.lines, LyricsEmbedder.Target.LRC_FILE, credit = r.sourceUrl)
+                                saved = LyricsEmbedder.save(app, t, r.lines, LyricsEmbedder.Target.LRC_FILE, credit = r.creditValue())
                             }
                             saved
                         }

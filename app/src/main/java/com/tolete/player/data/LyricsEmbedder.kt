@@ -221,6 +221,7 @@ object LyricsEmbedder {
         LyricStageEffect.PETALS -> "{pet}"
         LyricStageEffect.CRACKED -> "{brk}"
         LyricStageEffect.CELESTIAL -> "{ceu}"
+        LyricStageEffect.GLITCH -> "{glc}"
         LyricStageEffect.NONE -> ""
     }
 

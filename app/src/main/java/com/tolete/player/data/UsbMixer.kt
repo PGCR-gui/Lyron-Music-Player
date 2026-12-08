@@ -302,6 +302,7 @@ object UsbMixer {
             }
         }
         resetState()
+        status = "Mixer USB devolvido ao padrão do sistema"
     }
 
     /** Esquece o último formato aplicado (ex.: DAC reconectado) para reaplicar no próximo configure. */

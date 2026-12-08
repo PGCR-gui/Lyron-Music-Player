@@ -668,8 +668,27 @@ class LyricsFrameRenderer(
                         else fx.drawBurn(c, l0, baseline + fm.ascent, l0 + coreW, baseline + fm.descent, elapsed, seed, fxD, drawAlpha)
                     }
                 }
-                anim == LyricAnimation.FRZ -> {
-                    drawText(c, text, x, baseline, lit, drawAlpha)
+                anim == LyricAnimation.FRZ && (w.timeMs < 0L || tMs >= w.timeMs) -> {
+                    // Congelar: a palavra esfria até um azul de gelo, com geada, pingentes e faíscas por cima.
+                    val tint = ColorUtils.blendARGB(lit, 0xFF9FE2FF.toInt(), 0.40f + 0.45f * (elapsed / 900f).coerceIn(0f, 1f))
+                    val glow = ColorUtils.setAlphaComponent(0xFF6FD3FF.toInt(), (190 * (elapsed / 500f).coerceIn(0f, 1f)).toInt())
+                    val glowR = 9f * (fontSize / 58f)
+                    strokePaint.setShadowLayer(glowR, 0f, 0f, glow)
+                    fillPaint.setShadowLayer(glowR, 0f, 0f, glow)
+                    drawText(c, text, x, baseline, tint, drawAlpha)
+                    strokePaint.clearShadowLayer()
+                    fillPaint.clearShadowLayer()
+                    val core = text.trim()
+                    if (core.isNotEmpty()) {
+                        val lead = text.length - text.trimStart().length
+                        val leadW = if (lead > 0) fillPaint.measureText(text.substring(0, lead)) else 0f
+                        val coreW = fillPaint.measureText(core)
+                        val fm = fillPaint.fontMetrics
+                        val fxD = fontSize / 21f
+                        val seed = w.text.hashCode() + w.timeMs.toInt()
+                        val l0 = x + leadW
+                        fx.drawFreeze(c, l0, baseline + fm.ascent, l0 + coreW, baseline + fm.descent, elapsed, seed, fxD, drawAlpha)
+                    }
                 }
                 anim == LyricAnimation.SHD && elapsed < SHD_MS -> {
                     // Sombra longa: surge de supetão, assenta e some (cópias na diagonal), como no Now Playing.

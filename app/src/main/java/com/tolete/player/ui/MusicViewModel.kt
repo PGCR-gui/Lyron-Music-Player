@@ -34,7 +34,9 @@ import com.tolete.player.data.LibrarySettings
 import com.tolete.player.data.LrcLibClient
 import com.tolete.player.data.LyricsSearch
 import com.tolete.player.data.LyricsSearchResult
+import com.tolete.player.data.LyricsCredit
 import com.tolete.player.data.LyricsSource
+import com.tolete.player.data.creditValue
 import com.tolete.player.data.Playlist
 import com.tolete.player.data.SourceFolder
 import com.tolete.player.data.MusicScanner
@@ -2352,9 +2354,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun saveSyncedLyrics(
         track: Track,
         lines: List<LyricLine>,
-        target: LyricsEmbedder.Target
+        target: LyricsEmbedder.Target,
+        /** Nome para a marca d'água "Letra sincronizada por {nome} no Lyron."; null = sem marca. */
+        watermarkBy: String? = null
     ): Boolean {
-        return LyricsEmbedder.save(getApplication(), track, lines, target)
+        val credit = watermarkBy?.trim()?.takeIf { it.isNotEmpty() }?.let { LyricsCredit.userCredit(it) }
+        return LyricsEmbedder.save(getApplication(), track, lines, target, credit = credit)
     }
 
     // ---------- Letras (.lrc + tags embutidas, sem cache) ----------
@@ -2401,7 +2406,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     ): List<LyricLine> =
         withContext(Dispatchers.IO) {
             val lines = result.lines
-            if (lines.isNotEmpty() && LyricsEmbedder.save(getApplication(), track, lines, target, credit = result.sourceUrl)) lines else emptyList()
+            if (lines.isNotEmpty() && LyricsEmbedder.save(getApplication(), track, lines, target, credit = result.creditValue())) lines else emptyList()
         }
 
     // ---------- Aparência ----------
@@ -2813,6 +2818,16 @@ private val _firstPlayedAt = MutableStateFlow(
                     .take(limit)
             }
         }
+    }
+
+    /** Quando cada faixa foi tocada pela última vez dentro do filtro (id -> epoch ms), para o Histórico. */
+    fun historyLastPlayed(filter: StatsFilter): Map<String, Long> {
+        val (start, end) = rangeOf(filter)
+        val out = HashMap<String, Long>()
+        for ((id, ts) in _allEvents.value) { // mais recentes primeiro: o primeiro de cada id é o último play
+            if (ts in start until end && id !in out) out[id] = ts
+        }
+        return out
     }
 
     fun historyInPeriod(filter: StatsFilter): List<Track> {

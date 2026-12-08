@@ -173,7 +173,7 @@ object LyricsAutoFetch {
             if (LyricsEmbedder.hasStoredLyrics(context, track)) LyricsEmbedder.SaveResult.ALREADY_STORED
             else LyricsEmbedder.SaveResult.FAILED
         } else {
-            LyricsEmbedder.saveIfAbsent(context, track, lines, config.target, credit = best.sourceUrl)
+            LyricsEmbedder.saveIfAbsent(context, track, lines, config.target, credit = best.creditValue())
         }
 
         return when (outcome) {
@@ -193,7 +193,7 @@ object LyricsAutoFetch {
                 // de escrita no .lrc). A letra fica disponível para as DUAS telas em memória e a
                 // gravação é tentada de novo quando a faixa deixar de tocar.
                 unsaved[track.id] = track to lines
-                best.sourceUrl?.let { LyricsCredit.mark(context, track.id, it) }
+                best.creditValue()?.let { LyricsCredit.mark(context, track.id, it) }
                 notifyChanged()
                 lines
             }
@@ -213,7 +213,7 @@ object LyricsAutoFetch {
                 // O usuário pode ter salvo uma letra nesse meio-tempo: saveIfAbsent respeita isso.
                 val result = LyricsEmbedder.saveIfAbsent(
                     context, track, lines, LyricsEmbedder.Target.EMBEDDED,
-                    credit = LyricsCredit.get(context, track.id)?.url
+                    credit = LyricsCredit.raw(context, track.id)
                 )
                 if (result != LyricsEmbedder.SaveResult.FAILED) {
                     unsaved.remove(id)

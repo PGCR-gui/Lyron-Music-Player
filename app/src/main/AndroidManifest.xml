@@ -95,6 +95,54 @@
             android:label="Gerenciar espaço"
             android:theme="@style/AppTheme" />
 
+        <!-- Atalhos de minigames (podem ser lançados por outros apps) -->
+        <activity
+            android:name=".GameMenuActivity"
+            android:exported="true"
+            android:label="Jogos Lyron"
+            android:theme="@style/AppTheme" />
+        <activity
+            android:name=".GameAlbumActivity"
+            android:exported="true"
+            android:label="Adivinhe o álbum"
+            android:theme="@style/AppTheme" />
+        <activity
+            android:name=".GameLyricsActivity"
+            android:exported="true"
+            android:label="Adivinhe pela letra"
+            android:theme="@style/AppTheme" />
+        <activity
+            android:name=".GameWordSearchActivity"
+            android:exported="true"
+            android:label="Caça Palavras"
+            android:theme="@style/AppTheme" />
+        <activity
+            android:name=".GameHangmanActivity"
+            android:exported="true"
+            android:label="Jogo da Forca"
+            android:theme="@style/AppTheme" />
+        <activity
+            android:name=".GameMostPlayedActivity"
+            android:exported="true"
+            android:label="Qual é a mais ouvida?"
+            android:theme="@style/AppTheme" />
+        <activity
+            android:name=".GameTimelineActivity"
+            android:exported="true"
+            android:label="Linha do tempo"
+            android:theme="@style/AppTheme" />
+        <activity
+            android:name=".GameRightCoverActivity"
+            android:exported="true"
+            android:label="Escolha a capa certa"
+            android:theme="@style/AppTheme" />
+        <activity
+            android:name=".GameRecordsActivity"
+            android:exported="true"
+            android:label="Pontuação e Recordes"
+            android:theme="@style/AppTheme" />    
+  
+
         <activity
             android:name=".ExternalPlayerActivity"
             android:exported="true"

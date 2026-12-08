@@ -130,9 +130,40 @@ class LyricFxPainter {
             LyricStageEffect.PETALS -> petals(c, w, h, t, seed, density, a)
             LyricStageEffect.CRACKED -> brokenScreen(c, w, h, t, seed, density, a)
             LyricStageEffect.CELESTIAL -> celestial(c, w, h, t, seed, density, a)
+            LyricStageEffect.GLITCH -> glitch(c, w, h, t, seed, density, a)
             else -> Unit
         }
         p.shader = null
+    }
+
+    /** Rajadas determinísticas de blocos RGB, scanlines e deslocamentos horizontais. */
+    private fun glitch(c: Canvas, w: Float, h: Float, t: Float, seed: Int, d: Float, a: Float) {
+        val frame = (t / 58f).toInt()
+        // Linhas de varredura muito sutis ficam no fundo sem cobrir a letra.
+        for (i in 0 until 18) {
+            val y = i * (h / 18f) + (hash01(seed, frame * 29 + i) - 0.5f) * 3f * d
+            fill(rgba(if (i % 2 == 0) 0x53F5FF else 0xFF3DAA, a * 0.10f))
+            c.drawRect(0f, y, w, y + max(1f, d), p)
+        }
+        for (i in 0 until 9) {
+            val active = hash01(seed + frame, i * 17 + 3)
+            if (active < 0.36f) continue
+            val y = hash01(seed + frame * 7, i * 31 + 1) * h
+            val bandH = (2f + hash01(seed + frame, i * 13 + 5) * 20f) * d
+            val shift = (hash01(seed + frame * 3, i * 19 + 7) - 0.5f) * w * 0.20f
+            val left = min(0f, shift)
+            val right = max(w, w + shift)
+            val hue = if (i % 2 == 0) 0x00EFFF else 0xFF31A8
+            fill(rgba(hue, a * (0.28f + active * 0.42f)))
+            c.drawRect(left, y, right, y + bandH, p)
+            fill(rgba(0xFFFFFF, a * 0.48f))
+            c.drawRect(shift, y + bandH * 0.38f, shift + w * (0.10f + active * 0.22f), y + bandH * 0.58f, p)
+        }
+        // Um clarão curto a cada poucos quadros dá o aspecto de erro de sinal, sem strobe contínuo.
+        if (hash01(seed + frame, 991) > 0.88f) {
+            fill(rgba(0xFFFFFF, a * 0.14f))
+            c.drawRect(0f, 0f, w, h, p)
+        }
     }
 
     /** Foguetes sobem deixando rastro e explodem em dois anéis de faíscas com rastro e gravidade. */
@@ -495,6 +526,8 @@ class LyricFxPainter {
     companion object {
         const val BLEED_MS = 1800L
         const val BURN_MS = 1600L
+        /** Tempo até a geada de {frz} assentar; depois a palavra fica congelada (quadro parado). */
+        const val FREEZE_MS = 1500L
     }
 
     /**
@@ -631,6 +664,114 @@ class LyricFxPainter {
             val tw = 0.6f + 0.4f * sin(elapsedMs / 60f + j * 1.7f)
             fill(rgba(0xFFB347, a * (1f - ph) * tw))
             c.drawCircle(x, y, (1.0f + 1.3f * hash01(seed, j * 3 + 64)) * d * (1f - ph * 0.5f), p)
+        }
+        p.shader = null
+    }
+
+
+    /**
+     * Congelar: a palavra ESFRIA e vira gelo (contraste de propósito com o [drawBurn]: frio × quente).
+     * Uma frente de geada varre a palavra da esquerda para a direita deixando um véu azul-claro
+     * translúcido; cristais de gelo nascem no topo, pingentes pendem da base e faíscas de cristal
+     * brilham. Depois de [FREEZE_MS] o quadro fica parado — a palavra segue congelada até o fim da linha.
+     */
+    fun drawFreeze(
+        c: Canvas,
+        l: Float, t: Float, r: Float, b: Float,
+        elapsedMs: Float,
+        seed: Int,
+        density: Float,
+        alpha: Float = 1f
+    ) {
+        if (elapsedMs < 0f || alpha <= 0.01f) return
+        val d = density
+        val bw = (r - l).coerceAtLeast(8f * d)
+        val bh = (b - t).coerceAtLeast(8f * d)
+        val el = min(elapsedMs, FREEZE_MS.toFloat())
+        val a = alpha * smooth(el / 160f).coerceIn(0f, 1f)
+        if (a <= 0.01f) return
+        val g = easeOut3(min(el, 1000f) / 1000f)
+        val sweepX = l + bw * 1.3f * g
+        val cx = (l + r) / 2f
+        val cy = (t + b) / 2f
+        val baseY = t + bh * 0.86f
+        val topY = t + bh * 0.14f
+        val reach = bw * 0.3f + 8f * d
+
+        // aura fria (3 elipses translúcidas, como o halo quente do queimar)
+        for (i in 0..2) {
+            val gg = 1f + i * 0.34f
+            tmpRect.set(cx - bw * 0.62f * gg, cy - bh * 0.78f * gg, cx + bw * 0.62f * gg, cy + bh * 0.72f * gg)
+            fill(rgba(0x66C8FF, a * (0.14f - i * 0.04f) * g))
+            c.drawOval(tmpRect, p)
+        }
+
+        // véu de geada: cobre a palavra até onde a frente já chegou
+        val veilR = min(sweepX, r + 2f * d)
+        if (veilR > l) {
+            tmpRect.set(l - 2f * d, t + bh * 0.10f, veilR, b - bh * 0.02f)
+            fill(rgba(0xBFEAFF, a * 0.20f))
+            c.drawRoundRect(tmpRect, 4f * d, 4f * d, p)
+        }
+        // frente de geada brilhante enquanto avança
+        if (g < 1f && sweepX <= r + 4f * d) {
+            stroke(rgba(0xFFFFFF, a * 0.6f * (1f - g)), 2f * d)
+            c.drawLine(sweepX, t + bh * 0.08f, sweepX, b, p)
+        }
+
+        // pingentes de gelo pendurados na base
+        val n = (bw / (10f * d)).toInt().coerceIn(4, 20)
+        for (i in 0 until n) {
+            val x = l + bw * ((i + 0.15f + 0.7f * hash01(seed, i * 5 + 21)) / n).coerceIn(0f, 1f)
+            val gi = smooth(((sweepX - x) / reach).coerceIn(0f, 1f))
+            if (gi <= 0f) continue
+            val wd = (2.2f + 2.4f * hash01(seed, i * 5 + 22)) * d
+            val len = bh * (0.22f + 0.62f * hash01(seed, i * 5 + 23)) * gi
+            val tipX = x + wd * 0.3f * (hash01(seed, i * 5 + 24) - 0.5f)
+            path.reset()
+            path.moveTo(x - wd, baseY - d)
+            path.lineTo(x + wd, baseY - d)
+            path.lineTo(tipX, baseY + len)
+            path.close()
+            fill(rgba(0xCFF1FF, a * 0.88f))
+            c.drawPath(path, p)
+            stroke(rgba(0x7CCBFF, a * 0.75f), 0.8f * d)
+            c.drawPath(path, p)
+            stroke(rgba(0xFFFFFF, a * 0.85f), 0.9f * d)
+            c.drawLine(x - wd * 0.35f, baseY, x - wd * 0.05f, baseY + len * 0.8f, p)
+        }
+
+        // cristais de gelo subindo do topo
+        val m = (bw / (14f * d)).toInt().coerceIn(3, 14)
+        for (i in 0 until m) {
+            val x = l + bw * ((i + 0.2f + 0.6f * hash01(seed, i * 5 + 41)) / m).coerceIn(0f, 1f)
+            val gi = smooth(((sweepX - x) / reach).coerceIn(0f, 1f))
+            if (gi <= 0f) continue
+            val wd = (1.6f + 1.8f * hash01(seed, i * 5 + 42)) * d
+            val len = bh * (0.12f + 0.30f * hash01(seed, i * 5 + 43)) * gi
+            path.reset()
+            path.moveTo(x - wd, topY + d)
+            path.lineTo(x + wd, topY + d)
+            path.lineTo(x, topY - len)
+            path.close()
+            fill(rgba(0xE8F8FF, a * 0.85f))
+            c.drawPath(path, p)
+            stroke(rgba(0x9ADBFF, a * 0.7f), 0.7f * d)
+            c.drawPath(path, p)
+        }
+
+        // faíscas de cristal
+        for (j in 0 until 6) {
+            val x = l + bw * hash01(seed, j * 3 + 80)
+            if (x > sweepX) continue
+            val y = t + bh * (0.10f + 0.80f * hash01(seed, j * 3 + 81))
+            val tw = 0.55f + 0.45f * sin(el / 180f + j * 2.3f)
+            val sz = (1.6f + 2.2f * hash01(seed, j * 3 + 82)) * d * tw
+            stroke(rgba(0xFFFFFF, a * tw * 0.95f), 0.9f * d)
+            c.drawLine(x - sz * 1.6f, y, x + sz * 1.6f, y, p)
+            c.drawLine(x, y - sz * 1.6f, x, y + sz * 1.6f, p)
+            c.drawLine(x - sz * 0.8f, y - sz * 0.8f, x + sz * 0.8f, y + sz * 0.8f, p)
+            c.drawLine(x - sz * 0.8f, y + sz * 0.8f, x + sz * 0.8f, y - sz * 0.8f, p)
         }
         p.shader = null
     }

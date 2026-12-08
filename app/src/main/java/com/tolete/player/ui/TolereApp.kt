@@ -515,6 +515,7 @@ fun TolereApp(
         if (covers.isEmpty()) showNowPlaying = true
     }
 
+    var showLibraryGames by remember { mutableStateOf(false) }
     var showLastFm by remember { mutableStateOf(false) }
     var showLastFmTrackInfoInNowPlaying by remember { mutableStateOf(false) }
     var showRetrospectiveChoice by remember { mutableStateOf(false) }
@@ -1270,7 +1271,9 @@ fun TolereApp(
                                         },
                                         periodPlayCount = { filter -> vm.playCountTotal(filter) },
                                         availableYears = { vm.availableYears() },
+                                        historyPlayDates = { filter -> vm.historyLastPlayed(filter) },
                                         onOpenLastFm = { showLastFm = true },
+                                        onOpenGames = { showLibraryGames = true },
                                         nowPlayingOpen = showNowPlaying
                                     )
                                 }
@@ -1895,8 +1898,8 @@ fun TolereApp(
                             LyricsEditorScreen(
                                 track = track,
                                 initialLines = loadedLines!!,
-                                onSave = { lines, saveTarget ->
-                                    val ok = vm.saveSyncedLyrics(track, lines, saveTarget)
+                                onSave = { lines, saveTarget, watermarkBy ->
+                                    val ok = vm.saveSyncedLyrics(track, lines, saveTarget, watermarkBy)
                                     val msg = when {
                                         ok && saveTarget == LyricsEmbedder.Target.LRC_FILE -> "Letra salva no arquivo .lrc"
                                         ok && saveTarget == LyricsEmbedder.Target.EMBEDDED -> "Letra salva nas tags do arquivo"
@@ -1930,6 +1933,17 @@ fun TolereApp(
                     onSelect = { },
                     onDelete = { path -> vm.deleteMilkPreset(path) },
                     manageMode = true
+                )
+            }
+
+            if (showLibraryGames) {
+                BackHandler(enabled = true) { showLibraryGames = false }
+                LibraryGamesScreen(
+                    tracks = tracks,
+                    onBack = { showLibraryGames = false },
+                    appColors = appColors,
+                    playCountOf = { id -> vm.playCountOf(id) },
+                    artistNamesOf = { track -> vm.artistNamesOf(track) }
                 )
             }
 
@@ -4511,7 +4525,9 @@ private fun TrackList(
     showAlphabetScroller: Boolean = true,
     staggerAppear: Boolean = false,
     staggerMs: Int = 50,
-    staggerRevealed: MutableSet<Int>? = null
+    staggerRevealed: MutableSet<Int>? = null,
+    /** Texto curto extra por faixa (id -> texto), mostrado sob a duração (ex.: data do play). */
+    extraInfo: Map<String, String> = emptyMap()
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -4546,7 +4562,8 @@ private fun TrackList(
                         showTrackNumbers = showTrackNumbers,
                         dimmed = dimmed,
                         onClick = { onClick(index, track) },
-                        onLongClick = { onLongClick(track) }
+                        onLongClick = { onLongClick(track) },
+                        extraInfo = extraInfo[track.id]
                     )
                 }
             } else {
@@ -4558,7 +4575,8 @@ private fun TrackList(
                     showTrackNumbers = showTrackNumbers,
                     dimmed = dimmed,
                     onClick = { onClick(index, track) },
-                    onLongClick = { onLongClick(track) }
+                    onLongClick = { onLongClick(track) },
+                    extraInfo = extraInfo[track.id]
                 )
             }
         }
@@ -4627,7 +4645,8 @@ private fun TrackListRow(
     showTrackNumbers: Boolean,
     dimmed: Boolean = false,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    extraInfo: String? = null
 ) {
     val rowAlpha by animateFloatAsState(
         targetValue = if (dimmed) 0.30f else 1f,
@@ -4685,12 +4704,21 @@ private fun TrackListRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Text(
-            formatDuration(track.duration),
-            fontSize = 13.sp,
-            color = Color.White.copy(alpha = 0.6f),
-            modifier = Modifier.padding(start = 12.dp)
-        )
+        Column(Modifier.padding(start = 12.dp), horizontalAlignment = Alignment.End) {
+            Text(
+                formatDuration(track.duration),
+                fontSize = 13.sp,
+                color = Color.White.copy(alpha = 0.6f)
+            )
+            if (extraInfo != null) {
+                Text(
+                    extraInfo,
+                    fontSize = 11.sp,
+                    color = Color.White.copy(alpha = 0.45f),
+                    maxLines = 1
+                )
+            }
+        }
     }
 }
 
@@ -6572,7 +6600,9 @@ private fun LysPlaceHome(
     onExportTopStats: (MusicViewModel.MostPlayedKind, MusicViewModel.StatsFilter, List<MusicViewModel.RankedItem>) -> Unit = { _, _, _ -> },
     periodPlayCount: (MusicViewModel.StatsFilter) -> Int = { 0 },
     availableYears: () -> List<Int> = { emptyList() },
+    historyPlayDates: (MusicViewModel.StatsFilter) -> Map<String, Long> = { emptyMap() },
     onOpenLastFm: () -> Unit = {},
+    onOpenGames: () -> Unit = {},
     nowPlayingOpen: Boolean = false
 ) {
     val homeFontFamily = rememberFontFamily(homeButtonFontPath)
@@ -6600,6 +6630,22 @@ private fun LysPlaceHome(
         ) {
             Spacer(Modifier.height(8.dp))
             if (section == null) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Text(
+                        text = "♫  Jogos de música",
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(appColors.accent.copy(alpha = 0.16f))
+                            .clickable(onClick = onOpenGames)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        color = appColors.accent,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    )
+                }
                 // Layout do desenho (proporções da foto):
                 // Bloco de cima (~47%): retângulo dividido na diagonal -> Mais Tocadas (cima/esq) + Favoritas (baixo/dir)
                 // Bloco de baixo (~53%): Playlists (retângulo) com Histórico em forma de cúpula na base
@@ -6901,6 +6947,11 @@ private fun LysPlaceHome(
                     }
                     "history" -> {
                         val hist = remember(historyPeriod, history) { historyInPeriod(historyPeriod) }
+                        // Data/hora do último play de cada faixa dentro do filtro (aparece sob a duração)
+                        val playDates = remember(historyPeriod, history) {
+                            val fmt = java.text.SimpleDateFormat("dd/MM/yy HH:mm", java.util.Locale.getDefault())
+                            historyPlayDates(historyPeriod).mapValues { fmt.format(java.util.Date(it.value)) }
+                        }
                         Column(Modifier.fillMaxSize()) {
                             StatsFilterBar(
                                 filter = historyPeriod,
@@ -6920,7 +6971,9 @@ private fun LysPlaceHome(
                                     selectedIds = selectedIds,
                                     selectionMode = selectionMode,
                                     onClick = { index, track -> onTrackClick(hist, index, track) },
-                                    onLongClick = onTrackLongClick
+                                    onLongClick = onTrackLongClick,
+                                    showAlphabetScroller = false,
+                                    extraInfo = playDates
                                 )
                             }
                         }
@@ -7152,6 +7205,11 @@ internal fun FloatingIconsBackground(kind: String) {
             R.drawable.ic_float_lastfm_1,
             R.drawable.ic_float_lastfm_2,
             R.drawable.ic_float_lastfm_3
+        )
+        "games" -> listOf(
+            R.drawable.ic_float_game_1,
+            R.drawable.ic_float_game_2,
+            R.drawable.ic_float_game_3
         )
             else -> emptyList()
         }

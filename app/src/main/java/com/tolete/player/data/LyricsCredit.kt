@@ -11,22 +11,39 @@ import java.net.URL
  * exige). Os termos do lrc.red pedem crédito com link "onde quer que seus dados sejam mostrados";
  * como a letra é gravada no .lrc/tags (que não guardam a origem), a origem fica aqui, por id da faixa.
  * Qualquer gravação de letra sem crédito (editor, outra fonte) apaga a marca.
+ *
+ * O valor guardado é um link (fonte online) ou um crédito em texto ("Letra sincronizada por X no
+ * Lyron."), com link opcional: veja [textCredit] e [userCredit].
  */
 object LyricsCredit {
 
-    data class Credit(val name: String, val url: String)
+    /** [text] preenchido = crédito em texto pronto; senão mostra "Letra: [name]". [url] = link (opcional). */
+    data class Credit(val name: String, val url: String?, val text: String? = null) {
+        val label: String get() = text ?: "Letra: $name"
+    }
 
     private const val PREFS = "lyrics_credit"
+    private const val TEXT_PREFIX = "text:"
+    private const val SEP = '\u0001'
 
     private val _version = MutableStateFlow(0)
     val version: StateFlow<Int> = _version.asStateFlow()
 
+    /** Crédito em texto, com link opcional. */
+    fun textCredit(text: String, url: String? = null): String =
+        TEXT_PREFIX + text.trim() + (url?.takeIf { it.isNotBlank() }?.let { "$SEP$it" } ?: "")
+
+    /** Marca d'água do próprio usuário: "Letra sincronizada por {nome} no Lyron." */
+    fun userCredit(name: String, url: String? = null): String =
+        textCredit("Letra sincronizada por ${name.trim()} no Lyron.", url)
+
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun mark(context: Context, trackId: String, url: String) {
-        if (trackId.isBlank() || url.isBlank()) return
-        prefs(context).edit().putString(trackId, url).apply()
+    /** [value] = link da fonte ou crédito em texto ([textCredit]/[userCredit]). */
+    fun mark(context: Context, trackId: String, value: String) {
+        if (trackId.isBlank() || value.isBlank()) return
+        prefs(context).edit().putString(trackId, value).apply()
         _version.value = _version.value + 1
     }
 
@@ -37,9 +54,20 @@ object LyricsCredit {
         _version.value = _version.value + 1
     }
 
+    /** Valor bruto guardado (para regravar a letra mantendo o mesmo crédito). */
+    fun raw(context: Context, trackId: String): String? =
+        prefs(context).getString(trackId, null)?.takeIf { it.isNotBlank() }
+
     fun get(context: Context, trackId: String): Credit? {
-        val url = prefs(context).getString(trackId, null)?.takeIf { it.isNotBlank() } ?: return null
-        val host = try { URL(url).host.removePrefix("www.").lowercase() } catch (_: Exception) { return null }
+        val raw = raw(context, trackId) ?: return null
+        if (raw.startsWith(TEXT_PREFIX)) {
+            val body = raw.removePrefix(TEXT_PREFIX)
+            val i = body.indexOf(SEP)
+            val text = (if (i >= 0) body.substring(0, i) else body).takeIf { it.isNotBlank() } ?: return null
+            val url = if (i >= 0) body.substring(i + 1).takeIf { it.isNotBlank() } else null
+            return Credit(name = "Lyron", url = url, text = text)
+        }
+        val host = try { URL(raw).host.removePrefix("www.").lowercase() } catch (_: Exception) { return null }
         val name = when {
             host.endsWith("lrc.red") -> "lrc.red"
             host.endsWith("lrclib.net") -> "LRCLIB"
@@ -49,6 +77,17 @@ object LyricsCredit {
             host.endsWith("github.com") -> "Lyron · GitHub"
             else -> host
         }
-        return Credit(name = name, url = url)
+        return Credit(name = name, url = raw)
     }
+}
+
+/**
+ * Crédito a gravar junto com a letra desta fonte. Letras do repositório do Lyron no GitHub com autor
+ * (sync_by) saem como "Letra sincronizada por {autor} no Lyron."; as demais, com o link da fonte.
+ */
+fun LyricsSearchResult.creditValue(): String? {
+    val by = syncedBy?.trim().orEmpty()
+    return if (source == LyricsSource.LYRON_REPOSITORY && by.isNotEmpty())
+        LyricsCredit.userCredit(by, sourceUrl)
+    else sourceUrl
 }

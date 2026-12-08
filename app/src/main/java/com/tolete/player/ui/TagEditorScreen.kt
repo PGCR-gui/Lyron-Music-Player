@@ -966,12 +966,16 @@ fun TagEditorScreen(
             LyricsEditorScreen(
                 track = track,
                 initialLines = initialLines,
-                onSave = { lines, saveTarget ->
+                onSave = { lines, saveTarget, watermarkBy ->
                     if (!savingLyricsSync) {
                         savingLyricsSync = true
                         scope.launch {
                             val saved = withContext(Dispatchers.IO) {
-                                LyricsEmbedder.save(context, track, lines, saveTarget)
+                                LyricsEmbedder.save(
+                                    context, track, lines, saveTarget,
+                                    credit = watermarkBy?.trim()?.takeIf { it.isNotEmpty() }
+                                        ?.let { com.tolete.player.data.LyricsCredit.userCredit(it) }
+                                )
                             }
                             savingLyricsSync = false
                             if (saved) {

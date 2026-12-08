@@ -116,7 +116,8 @@ import androidx.media3.common.util.UnstableApi
 fun LyricsEditorScreen(
     track: Track,
     initialLines: List<LyricLine>,
-    onSave: (List<LyricLine>, LyricsEmbedder.Target) -> Unit,
+    /** O 3º argumento é o nome da marca d'água "Letra sincronizada por {nome} no Lyron." (null = sem marca). */
+    onSave: (List<LyricLine>, LyricsEmbedder.Target, String?) -> Unit,
     onClose: () -> Unit,
     appColors: AppColors,
     /** Target fixo desta sessão: LRC_FILE ou EMBEDDED — o save vai direto para esse destino. */
@@ -124,6 +125,64 @@ fun LyricsEditorScreen(
     sourceWasTtml: Boolean = false
 ) {
     val editorContext = LocalContext.current
+
+    // Ao salvar, pergunta se quer a marca d'água extra no final da letra (como nas fontes online).
+    var pendingSave by remember { mutableStateOf<List<LyricLine>?>(null) }
+    pendingSave?.let { toSave ->
+        val appPrefs = remember { editorContext.getSharedPreferences("tolete", android.content.Context.MODE_PRIVATE) }
+        var wmEnabled by remember { mutableStateOf(appPrefs.getBoolean("lyrics_watermark_enabled", false)) }
+        var wmName by remember {
+            // Nome do sync_by (se configurado); senão o último nome usado na marca d'água.
+            mutableStateOf(
+                appPrefs.getString(LyricsContributionShareHelper.SYNC_BY_PREFERENCE_KEY, "").orEmpty().trim()
+                    .ifBlank { appPrefs.getString("lyrics_watermark_name", "").orEmpty() }
+            )
+        }
+        // Usa o diálogo padrão do app (Colorido / Simples / Vidro configurável).
+        AppAlertDialog(
+            onDismissRequest = { pendingSave = null },
+            title = { Text("Marca d'água na letra") },
+            text = {
+                Column {
+                    Text(
+                        "Mostrar \"Letra sincronizada por ${wmName.trim().ifBlank { "{nome}" }} no Lyron.\" no final da letra, " +
+                            "como nas letras das fontes online?",
+                        fontSize = 14.sp
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Adicionar marca d'água", modifier = Modifier.weight(1f))
+                        androidx.compose.material3.Switch(checked = wmEnabled, onCheckedChange = { wmEnabled = it })
+                    }
+                    if (wmEnabled) {
+                        Spacer(Modifier.height(8.dp))
+                        androidx.compose.material3.OutlinedTextField(
+                            value = wmName,
+                            onValueChange = { wmName = it },
+                            label = { Text("Nome") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !wmEnabled || wmName.isNotBlank(),
+                    onClick = {
+                        val name = wmName.trim()
+                        val edit = appPrefs.edit().putBoolean("lyrics_watermark_enabled", wmEnabled)
+                        if (name.isNotBlank()) edit.putString("lyrics_watermark_name", name)
+                        edit.apply()
+                        pendingSave = null
+                        onSave(toSave, initialTarget, if (wmEnabled) name else null)
+                    }
+                ) { Text("Salvar") }
+            },
+            dismissButton = { TextButton(onClick = { pendingSave = null }) { Text("Cancelar") } }
+        )
+    }
+
     val editorPlayer = remember(track.id) { createEditorPreviewPlayer(editorContext, track) }
     var previewIsPlaying by remember(track.id) { mutableStateOf(editorPlayer.isPlaying) }
     DisposableEffect(editorPlayer) {
@@ -316,6 +375,7 @@ fun LyricsEditorScreen(
                         LyricStageEffect.PETALS -> append("{pet}")
                         LyricStageEffect.CRACKED -> append("{brk}")
                         LyricStageEffect.CELESTIAL -> append("{ceu}")
+                        LyricStageEffect.GLITCH -> append("{glc}")
                         LyricStageEffect.NONE -> Unit
                     }
                 }
@@ -516,9 +576,9 @@ fun LyricsEditorScreen(
         }
         val lineIndex = target.lineIndex ?: return
         if (lineIndex !in lines.indices) return
-        val line = lines[lineIndex]
         val wordIndex = target.wordIndex ?: return
         if (target.isTranslation) {
+            val line = lines[lineIndex]
             val words = line.translationWords.ifEmpty {
                 line.translationText.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
                     .map { EditableWord(text = it) }
@@ -531,10 +591,12 @@ fun LyricsEditorScreen(
                 translationText = rebuildTextFromWords(words)
             )
         } else {
-            val words = line.ensureWords().words.toMutableList()
+            // Sempre parte da linha com palavras garantidas, para o efeito persistir no SnapshotStateList.
+            val base = lines[lineIndex].ensureWords()
+            val words = base.words.toMutableList()
             if (wordIndex !in words.indices) return
             words[wordIndex] = words[wordIndex].copy(animation = animation)
-            lines[lineIndex] = line.copy(words = words).rebuildTextFromWords()
+            lines[lineIndex] = base.copy(words = words).rebuildTextFromWords()
         }
     }
 
@@ -614,7 +676,7 @@ fun LyricsEditorScreen(
             var startsWithTranslation = false
             var startsWithBackground = false
             var stageEffect = LyricStageEffect.NONE
-            val lineMarker = Regex("^\\{(tr|bg|fwk|fir|trl|spk|mix|rai|sno|pet|brk|ceu)\\}", RegexOption.IGNORE_CASE)
+            val lineMarker = Regex("^\\{(tr|bg|fwk|fir|trl|spk|mix|rai|sno|pet|brk|ceu|glc)\\}", RegexOption.IGNORE_CASE)
             while (true) {
                 val marker = lineMarker.find(sourcePart) ?: break
                 when (marker.groupValues[1].lowercase()) {
@@ -630,6 +692,7 @@ fun LyricsEditorScreen(
                     "pet" -> stageEffect = LyricStageEffect.PETALS
                     "brk" -> stageEffect = LyricStageEffect.CRACKED
                     "ceu" -> stageEffect = LyricStageEffect.CELESTIAL
+                    "glc" -> stageEffect = LyricStageEffect.GLITCH
                 }
                 sourcePart = sourcePart.substring(marker.range.last + 1).trimStart()
             }
@@ -954,7 +1017,7 @@ fun LyricsEditorScreen(
                         // Preenche endMs de palavras e linhas — mesmo pós-processamento do parse de LRC baixado,
                         // para o karaokê ter a mesma suavidade nas letras sincronizadas manualmente.
                         val normalized = LyricsFormat.normalizeBackgroundLines(out)
-                        onSave(com.tolete.player.data.LyricsExtractor.finalizeLyricsTimings(normalized), initialTarget)
+                        pendingSave = com.tolete.player.data.LyricsExtractor.finalizeLyricsTimings(normalized)
                     },
                     modifier = Modifier
                         .size(40.dp)
@@ -1516,14 +1579,17 @@ fun LyricsEditorScreen(
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier.weight(1f)
                                     )
+                                    val hasTrFx = line.translationWords.any { it.animation != LyricAnimation.NONE }
                                     Text(
-                                        "FX",
-                                        color = appColors.accent,
+                                        if (hasTrFx) "FX·" else "FX",
+                                        color = if (hasTrFx) Color.Black else appColors.accent,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(appColors.accent.copy(0.18f))
+                                            .background(
+                                                if (hasTrFx) appColors.accent else appColors.accent.copy(0.18f)
+                                            )
                                             .clickable {
                                                 val baseWords = line.translationWords.ifEmpty {
                                                     line.translationText.trim().split(Regex("\\s+"))
@@ -2305,6 +2371,7 @@ fun LyricsEditorScreen(
                         Triple(LyricStageEffect.PETALS, "Pétalas ao vento", "{pet}"),
                         Triple(LyricStageEffect.CRACKED, "Tela quebrada", "{brk}"),
                         Triple(LyricStageEffect.CELESTIAL, "Celestial", "{ceu}"),
+                        Triple(LyricStageEffect.GLITCH, "Glitch", "{glc}"),
                         Triple(LyricStageEffect.MIX, "Mix aleatório", "{mix}"),
                         Triple(LyricStageEffect.NONE, "Remover", "—")
                     )
@@ -2526,14 +2593,15 @@ private fun LineBox(
                 .clickable(onClick = onToggleBackground)
                 .padding(horizontal = 7.dp, vertical = 6.dp)
         )
+        val hasWordFx = line.words.any { it.animation != LyricAnimation.NONE }
         Text(
-            "FX",
-            color = accent,
+            if (hasWordFx) "FX·" else "FX",
+            color = if (hasWordFx) Color.Black else accent,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
-                .background(accent.copy(0.18f))
+                .background(if (hasWordFx) accent else accent.copy(0.18f))
                 .clickable(onClick = onOpenFx)
                 .padding(horizontal = 8.dp, vertical = 6.dp)
         )
@@ -2550,6 +2618,7 @@ private fun LineBox(
                 LyricStageEffect.PETALS -> "pet"
                 LyricStageEffect.CRACKED -> "brk"
                 LyricStageEffect.CELESTIAL -> "ceu"
+                LyricStageEffect.GLITCH -> "glc"
                 LyricStageEffect.NONE -> "FX*"
             },
             color = if (line.stageEffect != LyricStageEffect.NONE) Color.Black else Color.White.copy(0.65f),
@@ -2689,6 +2758,7 @@ private fun WordLineBox(
                     LyricStageEffect.PETALS -> "pet"
                     LyricStageEffect.CRACKED -> "brk"
                     LyricStageEffect.CELESTIAL -> "ceu"
+                    LyricStageEffect.GLITCH -> "glc"
                     LyricStageEffect.NONE -> "FX*"
                 },
                 color = if (line.stageEffect != LyricStageEffect.NONE) Color.Black else Color.White.copy(0.65f),

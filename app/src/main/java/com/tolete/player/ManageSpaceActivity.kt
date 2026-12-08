@@ -84,7 +84,7 @@ class ManageSpaceActivity : ComponentActivity() {
 }
 
 private enum class SpaceCategory {
-    CACHE, LIBRARY, PLAYLISTS, FONTS_VIZ, SETTINGS, EXPORTED_LYRICS
+    CACHE, LIBRARY, PLAYLISTS, FONTS_VIZ, SETTINGS, EXPORTED_LYRICS, RETROSPECTIVES
 }
 
 private data class CategoryStat(
@@ -257,6 +257,7 @@ private fun ManageSpaceScreen(
                     when (cat) {
                         SpaceCategory.LIBRARY -> "Remove a lista de músicas e capas em cache do app. As faixas no armazenamento não são apagadas; a biblioteca será reescaneada."
                         SpaceCategory.EXPORTED_LYRICS -> "Apaga imagens e vídeos de letras que você gerou."
+                        SpaceCategory.RETROSPECTIVES -> "Apaga a pasta de retrospectivas (cartões, fotos e vídeos gerados)."
                         SpaceCategory.SETTINGS -> "Remove preferências salvas (tema, equalizador, Last.fm local, etc.)."
                         else -> "Esta ação não pode ser desfeita."
                     }
@@ -281,7 +282,7 @@ private fun ManageSpaceScreen(
             text = {
                 Text(
                     "Cache, biblioteca em cache, playlists/histórico, fontes/presets e configurações serão apagados. " +
-                        "Músicas no armazenamento e letras exportadas são preservadas."
+                        "Músicas no armazenamento, letras exportadas e retrospectivas são preservadas."
                 )
             },
             confirmButton = {
@@ -351,11 +352,12 @@ private fun spaceCategoryOf(kind: StorageManager.Kind): SpaceCategory = when (ki
     StorageManager.Kind.FONTS_PRESETS -> SpaceCategory.FONTS_VIZ
     StorageManager.Kind.SETTINGS -> SpaceCategory.SETTINGS
     StorageManager.Kind.EXPORTS -> SpaceCategory.EXPORTED_LYRICS
+    StorageManager.Kind.RETROSPECTIVES -> SpaceCategory.RETROSPECTIVES
 }
 
 private fun computeBreakdown(context: android.content.Context): SpaceBreakdown {
     val usage = StorageManager.computeUsage(context)
-    val items = (usage.items + usage.exports).map {
+    val items = (usage.items + usage.exports + usage.retrospectives).map {
         CategoryStat(spaceCategoryOf(it.kind), it.label, it.description, it.bytes)
     }
     return SpaceBreakdown(usage.totalBytes, items)
@@ -369,6 +371,7 @@ private fun performClear(context: android.content.Context, cat: SpaceCategory) {
         SpaceCategory.FONTS_VIZ -> StorageManager.Kind.FONTS_PRESETS
         SpaceCategory.SETTINGS -> StorageManager.Kind.SETTINGS
         SpaceCategory.EXPORTED_LYRICS -> StorageManager.Kind.EXPORTS
+        SpaceCategory.RETROSPECTIVES -> StorageManager.Kind.RETROSPECTIVES
     }
     try { StorageManager.clearItem(context, kind) } catch (_: Exception) { }
 }

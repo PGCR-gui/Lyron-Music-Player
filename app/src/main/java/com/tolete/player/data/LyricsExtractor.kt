@@ -75,6 +75,32 @@ object LyricsExtractor {
         return emptyList()
     }
 
+    /**
+     * Leitura BARATA para varreduras em massa (ex.: minigame de letras): só .lrc/.elrc/.ttml ao lado
+     * + cabeçalho de ID3/FLAC/OGG. Não usa JAudioTagger nem MediaMetadataRetriever, que custam
+     * centenas de ms por faixa sem letra (leem capas inteiras). Formatos que só esses leitores
+     * cobrem (M4A etc.) ficam de fora: para eles use [load].
+     */
+    fun loadQuick(context: Context, track: Track): List<LyricLine> {
+        val lock = LyricsEmbedder.lyricsLock.readLock()
+        lock.lock()
+        try {
+            val external = externalLrc(track)
+            if (!external.isNullOrEmpty()) return external
+            try {
+                context.contentResolver.openInputStream(track.uri)?.use { stream ->
+                    val embedded = readEmbedded(stream)
+                    if (!embedded.isNullOrEmpty()) return embedded
+                }
+            } catch (_: Exception) { }
+            return emptyList()
+        } catch (_: OutOfMemoryError) {
+            return emptyList()
+        } finally {
+            lock.unlock()
+        }
+    }
+
     /** Só tags embutidas (para o editor quando o usuário escolhe essa fonte). */
     fun loadEmbedded(context: Context, track: Track): List<LyricLine> =
         loadEmbeddedInternal(context, track, BooleanArray(1))
@@ -292,7 +318,7 @@ object LyricsExtractor {
     private val wordRegex = Regex("""<(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?>""")
     private val headerTagRegex = Regex("""^\[[A-Za-z#]{1,12}:[^\]]*]$""")
     private val extraTimestampRegex = Regex("""^\s*\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?]""")
-    private val lineTypeMarkerRegex = Regex("^\\s*\\{(tr|bg|fwk|fir|trl|spk|mix|rai|sno|pet|brk|ceu)\\}", RegexOption.IGNORE_CASE)
+    private val lineTypeMarkerRegex = Regex("^\\s*\\{(tr|bg|fwk|fir|trl|spk|mix|rai|sno|pet|brk|ceu|glc)\\}", RegexOption.IGNORE_CASE)
     /** Prefixos de cantor (v1:, v2:, V3: …) que algumas fontes embutem no texto da letra. */
     private val singerMarkerRegex = Regex("""^\s*v\d+\s*:\s*""", RegexOption.IGNORE_CASE)
     private val whitespaceRegex = Regex("\\s+")
@@ -338,6 +364,7 @@ object LyricsExtractor {
                     "pet" -> stageEffect = LyricStageEffect.PETALS
                     "brk" -> stageEffect = LyricStageEffect.CRACKED
                     "ceu" -> stageEffect = LyricStageEffect.CELESTIAL
+                    "glc" -> stageEffect = LyricStageEffect.GLITCH
                 }
                 lyricPart = lyricPart.substring(marker.range.last + 1)
             }

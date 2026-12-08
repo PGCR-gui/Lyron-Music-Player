@@ -22,7 +22,8 @@ class HighRatePcmDownsampler(
     private val resample44100To48000: Boolean = false,
     private val dsfSourceProvider: () -> Boolean = { false },
     private val forceStereoProvider: (Int) -> Boolean = { false },
-    private val supportedOutputSampleRatesProvider: () -> Set<Int> = { emptySet() }
+    private val supportedOutputSampleRatesProvider: () -> Set<Int> = { emptySet() },
+    private val preferredOutputSampleRate: Int = 0
 ) : BaseAudioProcessor() {
     private var decimators: List<Decimator> = emptyList()
     private var outputEncoding = C.ENCODING_INVALID
@@ -69,7 +70,8 @@ class HighRatePcmDownsampler(
             inputAudioFormat.encoding,
             resample44100To48000,
             isDsfSource,
-            supportedOutputSampleRates
+            supportedOutputSampleRates,
+            preferredOutputSampleRate
         )
         val stageInputRates = mutableListOf<Int>()
         var processedInputRate = inputAudioFormat.sampleRate
@@ -445,7 +447,8 @@ class HighRatePcmDownsampler(
             encoding: Int,
             resample44100To48000: Boolean = false,
             dsfSource: Boolean = false,
-            supportedOutputSampleRates: Set<Int> = emptySet()
+            supportedOutputSampleRates: Set<Int> = emptySet(),
+            preferredOutputSampleRate: Int = 0
         ): Int {
             val probeEncoding = audioTrackEncoding(encoding)
             if (dsfSource) {
@@ -454,6 +457,10 @@ class HighRatePcmDownsampler(
                 } else {
                     listOf(48_000, 44_100, 32_000, 22_050, 16_000)
                 }
+                // A preferência explícita é aplicada somente quando a rota anuncia a taxa;
+                // caso contrário, mantém-se a melhor taxa conhecida em vez de forçar o pedido.
+                candidates.firstOrNull { it == preferredOutputSampleRate }
+                    ?.let { return it }
                 // Taxas publicadas pela rota/mixer são a capacidade relevante. O probe
                 // genérico do AudioTrack pode rejeitar 192 kHz mesmo quando o mixer USB aceita.
                 if (supportedOutputSampleRates.isNotEmpty()) {

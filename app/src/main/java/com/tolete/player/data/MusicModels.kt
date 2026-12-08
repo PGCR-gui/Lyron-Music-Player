@@ -130,7 +130,7 @@ enum class LyricAnimation {
 /**
  * Efeito de linha (tela cheia) para o modo letras expressivas.
  * Substitui o texto da linha por partículas/animações espalhadas pela tela.
- * Marcadores LRC: {fwk} {fir} {trl} {spk} {mix} {rai} {sno} {pet} {brk} {ceu}
+ * Marcadores LRC: {fwk} {fir} {trl} {spk} {mix} {rai} {sno} {pet} {brk} {ceu} {glc}
  */
 enum class LyricStageEffect {
     NONE,
@@ -153,7 +153,9 @@ enum class LyricStageEffect {
     /** Tela quebrada: vidro rachado em tela cheia. */
     CRACKED,
     /** Celestial: raios de luz divinos do topo (e nuvens, se o render permitir). */
-    CELESTIAL
+    CELESTIAL,
+    /** Interferência digital com faixas RGB e saltos horizontais em tela cheia. */
+    GLITCH
 }
 
 data class LyricWord(
