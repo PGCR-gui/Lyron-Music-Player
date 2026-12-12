@@ -1285,6 +1285,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         return artistSplitterOf(_librarySettings.value).split(track.artist)
     }
 
+    /** Gêneros da faixa (vários se "separar gêneros" estiver ligado e a tag tiver separadores). */
+    fun genreNamesOf(track: Track): List<String> {
+        val st = _librarySettings.value
+        return TagSplitter(if (st.splitGenres) st.genreSeparators else "").split(track.genre)
+    }
+
     // ---------- Agrupamentos (derivados de tracks) ----------
     val artists: StateFlow<List<Artist>> = combine(tracks, _librarySettings) { list, st ->
         val splitter = artistSplitterOf(st)

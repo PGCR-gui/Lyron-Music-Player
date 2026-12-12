@@ -186,7 +186,7 @@ internal fun VisualizerPage(
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium
             )
-            androidx.compose.material3.Slider(
+            GlassSlider(
                 value = intervalSec.toFloat(),
                 onValueChange = { onIntervalChange((it / 5f).toInt() * 5) },
                 valueRange = 0f..120f,
@@ -229,5 +229,8 @@ internal fun VisualizerPage(
                 )
             )
         }
+
+        // Papel de parede animado (configuração própria, separada do Tocando agora)
+        WallpaperSettingsSection()
     }
 }

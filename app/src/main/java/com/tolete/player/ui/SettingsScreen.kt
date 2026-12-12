@@ -1,5 +1,6 @@
 package com.tolete.player.ui
 
+import kotlin.math.roundToInt
 import android.content.Intent
 import android.content.Context
 import android.net.Uri
@@ -853,8 +854,11 @@ private fun LyricsEditorSettingsPage(appColors: AppColors) {
     val prefs = remember(context) {
         context.getSharedPreferences("tolete", Context.MODE_PRIVATE)
     }
-    var syncAdvanceMs by remember {
-        mutableStateOf(prefs.getLong("lyrics_editor_sync_advance_ms", 0L).toString())
+    // Quanto o editor "adianta" a marcação: o valor é SUBTRAÍDO da posição do player ao sincronizar
+    // (compensa o tempo de reação). De 0 a 300 ms, de 5 em 5. Chave nova: a antiga era um valor
+    // com sinal e outra semântica, então não é reaproveitada.
+    var syncLeadMs by remember {
+        mutableStateOf(prefs.getLong("lyrics_editor_sync_lead_ms", 0L).coerceIn(0L, 300L).toInt())
     }
     var simpleShowTimestamps by remember {
         mutableStateOf(prefs.getBoolean("lyrics_editor_simple_show_timestamps", false))
@@ -892,45 +896,37 @@ private fun LyricsEditorSettingsPage(appColors: AppColors) {
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Text(
-            "Adiantamento do relógio (ms)",
+            "Adiantamento do relógio",
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
             color = Color.White,
             modifier = Modifier.padding(bottom = 4.dp)
         )
         Text(
-            "Valor somado à posição do player ao tocar no relógio. Use negativo para atrasar (ex.: -150).",
+            "Ao tocar no relógio para sincronizar, o app marca o tempo um pouco ANTES da posição do player, " +
+                "compensando o tempo de reação. Ex.: com 100 ms, sincronizar em 0:25.643 salva 0:25.543.",
             fontSize = 12.sp,
             color = Color.White.copy(0.55f),
-            modifier = Modifier.padding(bottom = 10.dp)
+            modifier = Modifier.padding(bottom = 6.dp)
         )
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            BasicTextField(
-                value = syncAdvanceMs,
-                onValueChange = { v ->
-                    if (v.isEmpty() || v == "-" || v.toLongOrNull() != null) {
-                        syncAdvanceMs = v
-                        v.toLongOrNull()?.let {
-                            prefs.edit().putLong("lyrics_editor_sync_advance_ms", it).apply()
-                        }
-                    }
-                },
-                modifier = Modifier
-                    .width(100.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color.White.copy(0.10f))
-                    .border(1.dp, Color.White.copy(0.22f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 15.sp),
-                singleLine = true,
-                cursorBrush = SolidColor(Color.White)
-            )
-            Text("ms", color = Color.White.copy(0.5f), fontSize = 13.sp)
-        }
+        Text(
+            if (syncLeadMs == 0) "Desligado (0 ms)" else "$syncLeadMs ms",
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White
+        )
+        GlassSlider(
+            value = syncLeadMs.toFloat(),
+            onValueChange = { v ->
+                val snapped = ((v / 5f).roundToInt() * 5).coerceIn(0, 300)
+                if (snapped != syncLeadMs) {
+                    syncLeadMs = snapped
+                    prefs.edit().putLong("lyrics_editor_sync_lead_ms", snapped.toLong()).apply()
+                }
+            },
+            valueRange = 0f..300f,
+            steps = 59
+        )
 
         Spacer(Modifier.height(22.dp))
         Text(

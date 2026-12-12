@@ -197,7 +197,7 @@ internal fun PlayerPage(
             color = Color.White.copy(0.55f),
             modifier = Modifier.padding(bottom = 8.dp)
         )
-        androidx.compose.material3.Slider(
+        GlassSlider(
             value = fadeMs.toFloat(),
             onValueChange = { onFadeMsChange(it.toInt()) },
             valueRange = 0f..2000f,
@@ -213,7 +213,7 @@ internal fun PlayerPage(
             color = Color.White.copy(0.55f),
             modifier = Modifier.padding(bottom = 8.dp)
         )
-        androidx.compose.material3.Slider(
+        GlassSlider(
             value = crossfadeMs.toFloat(),
             onValueChange = { onCrossfadeMsChange(it.toInt()) },
             valueRange = 0f..5000f,
@@ -458,7 +458,7 @@ internal fun PlayerPage(
             color = Color.White.copy(0.55f),
             modifier = Modifier.padding(bottom = 8.dp)
         )
-        Slider(
+        GlassSlider(
             value = searchStaggerMs.toFloat(),
             onValueChange = { onSearchStaggerMsChange(it.toInt()) },
             valueRange = 0f..150f,
@@ -651,7 +651,7 @@ internal fun PlayerPage(
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("70%", fontSize = 12.sp, color = Color.White.copy(0.5f))
-            androidx.compose.material3.Slider(
+            GlassSlider(
                 value = playCountThreshold.toFloat(),
                 onValueChange = { onPlayCountThresholdChange(it.toInt()) },
                 valueRange = 70f..100f,
@@ -688,7 +688,7 @@ internal fun PlayerPage(
         if (playCountMinutes > 0) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("1 min", fontSize = 12.sp, color = Color.White.copy(0.5f))
-                androidx.compose.material3.Slider(
+                GlassSlider(
                     value = playCountMinutes.toFloat(),
                     onValueChange = { onPlayCountMinutesChange(it.toInt().coerceIn(1, 6)) },
                     valueRange = 1f..6f,

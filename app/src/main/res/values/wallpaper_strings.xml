@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wallpaper_label">Lyron Music Player</string>
+    <string name="wallpaper_description">Presets do visualizador enquanto a música toca; sua foto quando nada está tocando.</string>
+</resources>

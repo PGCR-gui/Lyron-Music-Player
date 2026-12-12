@@ -2069,6 +2069,14 @@ fun TolereApp(
                         liveWaveformEnabled = liveWaveformEnabled,
                         liveWaveformFps = liveWaveformFps,
                         immersiveNowPlaying = immersiveNowPlaying,
+                        genreNames = remember(current.genre, librarySettings) { vm.genreNamesOf(current) },
+                        onOpenGenre = { name ->
+                            returnToNowPlaying = true
+                            previousFilter = null
+                            showNowPlaying = false
+                            vm.setTab(MusicViewModel.Tab.GENRES)
+                            vm.openGroup(name)
+                        },
                         onOpenContainingFolder = {
                             val path = current.path
                             if (path.isNotBlank()) {
@@ -2304,7 +2312,34 @@ fun TolereApp(
                 TechDetailsDialog(
                     track = infoTrack,
                     onDismiss = { selectionInfoTrack = null },
-                    playCount = vm.playCountOf(infoTrack.id)
+                    playCount = vm.playCountOf(infoTrack.id),
+                    artistNames = vm.artistNamesOf(infoTrack),
+                    genreNames = vm.genreNamesOf(infoTrack),
+                    onOpenArtist = { name ->
+                        previousFilter = filter
+                        returnToNowPlaying = false
+                        vm.openArtist(name)
+                    },
+                    onOpenAlbum = {
+                        previousFilter = filter
+                        returnToNowPlaying = false
+                        vm.openAlbum(infoTrack.album)
+                    },
+                    onOpenGenre = { name ->
+                        previousFilter = filter
+                        returnToNowPlaying = false
+                        vm.setTab(MusicViewModel.Tab.GENRES)
+                        vm.openGroup(name)
+                    },
+                    onOpenFolder = {
+                        val path = infoTrack.path
+                        if (path.isNotBlank()) {
+                            fileManagerMode = FileManagerMode.BROWSE
+                            fileManagerInitialPath = path
+                            fileManagerFolderCallback = null
+                            showFileManager = true
+                        }
+                    }
                 )
             }
 

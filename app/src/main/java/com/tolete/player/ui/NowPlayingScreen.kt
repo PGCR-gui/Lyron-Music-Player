@@ -217,6 +217,7 @@ import com.tolete.player.video.LyricsVideoGenerator
 import com.tolete.player.video.WaveformExtractor
 import com.tolete.player.video.LyricsVideoStyle
 import com.tolete.player.visualizer.AudioTap
+import com.tolete.player.visualizer.MilkSession
 import com.tolete.player.visualizer.MilkVisualizer
 import com.tolete.player.visualizer.ProjectMNative
 import kotlinx.coroutines.delay
@@ -699,6 +700,9 @@ fun NowPlayingScreen(
     artistNames: List<String>,
     onOpenArtist: (String) -> Unit,
     onOpenContainingFolder: () -> Unit = {},
+    /** Gêneros da faixa (já divididos pelo separador do app) e navegação ao tocar num gênero. */
+    genreNames: List<String> = emptyList(),
+    onOpenGenre: (String) -> Unit = {},
     onOpenAlbum: () -> Unit,
     loadLyrics: suspend () -> List<LyricLine>,
     searchLyrics: suspend (String, String) -> List<LyricsSearchResult> = { _, _ -> emptyList() },
@@ -855,25 +859,17 @@ fun NowPlayingScreen(
         milkPresetOrder, milkFavoritesOnly, milkPresetFavorites, presetLocked
     ) {
         if (milkSwitchMode == "TRACK" && showVisualizer && !presetLocked) {
-            chooseAutomaticPreset()?.let { if (it != currentPresetPath) forcePresetPath = it }
-        }
-    }
-
-    // Modo por tempo: o temporizador troca apenas o preset, nunca a música.
-    LaunchedEffect(
-        milkIntervalSec, milkSwitchMode, showVisualizer, isPlaying,
-        milkPresets, milkPresetOrder, milkFavoritesOnly, milkPresetFavorites, presetLocked
-    ) {
-        if (milkSwitchMode != "TIME" || milkIntervalSec <= 0 || !showVisualizer || !isPlaying) {
-            return@LaunchedEffect
-        }
-        while (true) {
-            kotlinx.coroutines.delay(milkIntervalSec * 1000L)
-            if (milkSwitchMode == "TIME" && showVisualizer && isPlaying && !presetLocked) {
+            // Religar o visualizador na MESMA faixa (voltou da capa / reabriu o Tocando agora)
+            // mantém o preset que estava; só uma faixa nova sorteia outro.
+            if (MilkSession.presetTrackId != track.id) {
+                MilkSession.presetTrackId = track.id
                 chooseAutomaticPreset()?.let { if (it != currentPresetPath) forcePresetPath = it }
             }
         }
     }
+
+    // Modo por tempo: o contador fica no MilkVisualizer (soma só o tempo em que o preset é visto
+    // seguidamente) e chama de volta aqui; troca apenas o preset, nunca a música.
 
     LaunchedEffect(isFavorite, track.id) {
         if (isFavorite != prevFavorite) {
@@ -1571,7 +1567,6 @@ fun NowPlayingScreen(
                                                     val candidates = milkPresets.filter { it != currentPresetPath }
                                                     val next = (candidates.ifEmpty { milkPresets }).random()
                                                     forcePresetPath = next
-                                                    presetLocked = true
                                                     currentPresetPath = next
                                                 } else {
                                                     artNavForward = true
@@ -1583,7 +1578,6 @@ fun NowPlayingScreen(
                                                     val candidates = milkPresets.filter { it != currentPresetPath }
                                                     val prev = (candidates.ifEmpty { milkPresets }).random()
                                                     forcePresetPath = prev
-                                                    presetLocked = true
                                                     currentPresetPath = prev
                                                 } else {
                                                     artNavForward = false
@@ -1638,6 +1632,10 @@ fun NowPlayingScreen(
                                 cornerRadius = 20.dp,
                                 locked = presetLocked,
                                 isPlaying = isPlaying,
+                                autoSwitchEnabled = milkSwitchMode == "TIME" && milkIntervalSec > 0,
+                                onAutoSwitchDue = {
+                                    chooseAutomaticPreset()?.let { if (it != currentPresetPath) forcePresetPath = it }
+                                },
                                 surfaceActive = !overlayMenusOpen,
                                 forcePresetPath = forcePresetPath,
                                 modifier = Modifier.fillMaxSize(),
@@ -2297,7 +2295,13 @@ fun NowPlayingScreen(
                 onDismiss = { showTechDetails = false },
                 playCount = playCount,
                 firstPlayedAt = firstPlayedAt,
-                lastPlayedAt = lastPlayedAt
+                lastPlayedAt = lastPlayedAt,
+                artistNames = artistNames,
+                genreNames = genreNames,
+                onOpenArtist = onOpenArtist,
+                onOpenAlbum = onOpenAlbum,
+                onOpenGenre = onOpenGenre,
+                onOpenFolder = onOpenContainingFolder
             )
         }
         if (showLastFmTrackInfo) {
@@ -2492,7 +2496,6 @@ fun NowPlayingScreen(
                 onDismiss = { showPresetPicker = false },
                 onSelect = { path ->
                     forcePresetPath = path
-                    presetLocked = true
                     showPresetPicker = false
                     showVisualizer = true
                 },
@@ -2510,9 +2513,19 @@ internal fun TechDetailsDialog(
     onDismiss: () -> Unit,
     playCount: Int = 0,
     firstPlayedAt: Long? = null,
-    lastPlayedAt: Long = 0L
+    lastPlayedAt: Long = 0L,
+    /** Quando informados, artista/álbum/gênero/arquivo viram links para suas telas. */
+    artistNames: List<String> = emptyList(),
+    genreNames: List<String> = emptyList(),
+    onOpenArtist: ((String) -> Unit)? = null,
+    onOpenAlbum: (() -> Unit)? = null,
+    onOpenGenre: ((String) -> Unit)? = null,
+    onOpenFolder: (() -> Unit)? = null
 ) {
     var showPlayHistory by remember(track.id) { mutableStateOf(false) }
+    // Abrir uma tela fecha o diálogo antes de navegar.
+    val artistLinks = (artistNames.ifEmpty { listOf(track.artist) }).filter { it.isNotBlank() }
+    val genreLinks = (genreNames.ifEmpty { listOf(track.genre) }).filter { it.isNotBlank() }
     AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (showPlayHistory) "Histórico de reprodução" else "Informações técnicas") },
@@ -2529,7 +2542,7 @@ internal fun TechDetailsDialog(
                 if (showPlayHistory) {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         TechRow("Título", track.title)
-                        TechRow("Artista", track.artist)
+                        TechLinksRow("Artista", track.artist, artistLinks, onOpenArtist?.let { open -> { name: String -> onDismiss(); open(name) } })
                         TechRow("Primeira vez tocada", firstPlayedAt?.takeIf { it > 0L }?.let {
                             java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it))
                         } ?: "—")
@@ -2541,9 +2554,14 @@ internal fun TechDetailsDialog(
                 } else {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         TechRow("Título", track.title)
-                        TechRow("Artista", track.artist)
-                        TechRow("Álbum", track.album)
-                        TechRow("Gênero", track.genre)
+                        TechLinksRow("Artista", track.artist, artistLinks, onOpenArtist?.let { open -> { name: String -> onDismiss(); open(name) } })
+                        TechRow(
+                            "Álbum", track.album,
+                            onClick = if (onOpenAlbum != null && track.album.isNotBlank()) {
+                                { onDismiss(); onOpenAlbum() }
+                            } else null
+                        )
+                        TechLinksRow("Gênero", track.genre, genreLinks, onOpenGenre?.let { open -> { name: String -> onDismiss(); open(name) } })
                         track.year?.let { TechRow("Ano", it.toString()) }
                         TechRow("Codec", track.codec ?: "—")
                         TechRow("Bitrate", if (track.bitrate > 0) "${Math.round(track.bitrate / 1000.0)} kbps" else "—")
@@ -2558,7 +2576,12 @@ internal fun TechDetailsDialog(
                         TechRow("Nº da faixa", track.trackNumber?.toString() ?: "—")
                         TechRow("Nº do disco", track.discNumber?.toString() ?: "—")
                         TechRow("Compositores", track.composer.ifBlank { "—" })
-                        TechRow("Arquivo", track.path)
+                        TechRow(
+                            "Arquivo", track.path,
+                            onClick = if (onOpenFolder != null && track.path.isNotBlank()) {
+                                { onDismiss(); onOpenFolder() }
+                            } else null
+                        )
                     }
                 }
             }
@@ -2570,10 +2593,51 @@ internal fun TechDetailsDialog(
 }
 
 @Composable
-private fun TechRow(label: String, value: String) {
+private fun TechRow(label: String, value: String, onClick: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         Text(label, modifier = Modifier.width(100.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        if (onClick != null) {
+            // Item clicável: cor de destaque + sublinhado
+            Text(
+                value,
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.primary,
+                textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable(onClick = onClick)
+            )
+        } else {
+            Text(value, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/**
+ * Linha com um ou mais itens clicáveis (artistas/gêneros separados pelo separador do app).
+ * Sem [onOpen] ou sem nomes, mostra [fallback] como texto comum.
+ */
+@Composable
+private fun TechLinksRow(label: String, fallback: String, names: List<String>, onOpen: ((String) -> Unit)?) {
+    if (onOpen == null || names.isEmpty()) {
+        TechRow(label, fallback)
+        return
+    }
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        Text(label, modifier = Modifier.width(100.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column {
+            names.forEach { name ->
+                Text(
+                    name,
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.primary,
+                    textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable { onOpen(name) }.padding(vertical = 1.dp)
+                )
+            }
+        }
     }
 }
 
@@ -5758,7 +5822,7 @@ private fun PlaybackSpeedDialog(
                     fontSize = 24.sp,
                     fontWeight = FontWeight.SemiBold
                 )
-                androidx.compose.material3.Slider(
+                GlassSlider(
                     value = value.coerceIn(0.25f, 2f),
                     onValueChange = { onValueChange(it.coerceIn(0.25f, 2f)) },
                     valueRange = 0.25f..2f,

@@ -322,7 +322,7 @@ internal fun LyricsVideoDialog(
                         fontSize = 12.sp
                     )
                     if (n > 1) {
-                        RangeSlider(
+                        GlassRangeSlider(
                             value = lineRange,
                             onValueChange = { lineRange = it },
                             valueRange = 0f..(n - 1).toFloat(),

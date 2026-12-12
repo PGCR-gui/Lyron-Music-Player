@@ -87,6 +87,14 @@ class PlaybackService : MediaSessionService() {
          */
         @Volatile
         var exoPlayerRef: ExoPlayer? = null
+
+        /**
+         * Verdadeiro enquanto o player está tocando. Atualizado pelo listener do player (thread
+         * principal) e lido de qualquer thread, como pelo papel de parede animado, que não pode
+         * consultar o ExoPlayer direto fora da thread dele.
+         */
+        @Volatile
+        var isPlayingNow: Boolean = false
             private set
 
         /** Aplica velocidade no player ativo. Retorna true se aplicou. */
@@ -903,6 +911,7 @@ class PlaybackService : MediaSessionService() {
 
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                isPlayingNow = isPlaying
                 if (isPlaying) consecutiveErrors = 0
                 // Atualiza sessão de áudio (pode mudar após prepare/play)
                 val sid = player.audioSessionId
@@ -1725,6 +1734,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        isPlayingNow = false
         ScrobbleNotifier.cancel(applicationContext)
         crossfadeMonitorJob?.cancel()
         crossfadeMixJob?.cancel()

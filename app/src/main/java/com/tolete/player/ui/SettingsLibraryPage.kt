@@ -141,7 +141,7 @@ internal fun LibraryPage(
                 Column(Modifier.weight(1f).padding(end = 12.dp)) {
                     Text("Ordem alfabética pela primeira letra", fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     Text(
-                        "Ignora símbolos no começo de músicas, artistas e álbuns (&, (, ', ♪…) e acentos: \"É\" conta como E. Também ignora caracteres asiáticos.",
+                        "Ignora símbolos no começo de músicas, artistas e álbuns (&, (, ', ♪…) e acentos: \"É\" conta como E. Também ignora kanji, kana e hangul no começo: \"東京 Tokyo\" fica na letra T. Nomes só em escrita asiática ficam no grupo #.",
                         fontSize = 13.sp,
                         color = Color.White.copy(0.55f)
                     )
@@ -377,7 +377,7 @@ internal fun LibraryPage(
                 color = Color.White.copy(0.5f),
                 modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
             )
-            Slider(
+            GlassSlider(
                 value = minSec.toFloat(),
                 onValueChange = { onMinDurationSecChange(it.toInt()) },
                 valueRange = 0f..50f,

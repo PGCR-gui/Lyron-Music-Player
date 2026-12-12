@@ -1,5 +1,7 @@
 package com.tolete.player.ui
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.text.withStyle
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -300,6 +302,25 @@ internal fun AboutPage(onOpenChangelog: () -> Unit = {}, onOpenLicenses: () -> U
 
 
 internal val changelogEntries = listOf(
+   ChangelogEntry(
+        code = "375",
+        version = "1.5",
+        changes = listOf(
+            "Mudado comportamento do app ao trocar de presets manualmente: agora não bloqueia sempre que trocar um preset",
+            "O Visualizador agora salva qual o último preset em exibição antes de trocar de tela",
+            "O timer de troca de presets agora conta somente o tempo em que um preset está de fato sendo visualizado",
+            "Animação de Congelar das letras alterada para congelar de fato",
+            "Resolvido problema que limitava reprodução de arquivos dsf à 48 khz",
+            "Alterada a opção de Ordem Alfabética pela primeira letra; agora ela também ignora caracteres como kanji, hiragana, katakana, hangul na organização de biblioteca",
+            "Mudada a forma como os créditos de letra são salvos; agora os créditos são salvos nas próprias letras",
+            "Adaptação no pop up de changelog para textos grandes",
+            "Sliders do app trocados",
+            "Mudança pequena nas configurações do editor de tags",
+            "Artistas, Álbuns, Gêneros e Caminho do Arquivo se tornaram clicáveis em Informações Técnicas",
+            "MINIJOGOS --> O app agora tem 7 minijogos offline baseados na biblioteca do próprio usuário",
+            "LYRON WALLPAPER --> O app agora tem a função de Live Wallpaper que mostra presets .milk quando toca música e uma foto padrão escolhida pelo usuário quando não toca. Acessível pelas configurações do Visualizador"
+        )
+   ),
    ChangelogEntry(
         code = "372",
         version = "1.4",
@@ -798,7 +819,7 @@ internal fun ChangelogPage() {
                 e.changes.forEach { change ->
                     Row(Modifier.padding(vertical = 3.dp)) {
                         Text("•  ", color = Color.White.copy(0.5f), fontSize = 14.sp)
-                        Text(change, color = Color.White.copy(0.85f), fontSize = 14.sp)
+                        Text(emphasizeCaps(change, MaterialTheme.colorScheme.primary), color = Color.White.copy(0.85f), fontSize = 14.sp)
                     }
                 }
             }
@@ -807,6 +828,23 @@ internal fun ChangelogPage() {
 }
 
 internal data class ChangelogEntry(val version: String, val code: String, val changes: List<String>)
+
+private val capsRun = Regex("\\p{Lu}{2,}(?: \\p{Lu}{2,})*")
+
+/**
+ * Trechos em MAIÚSCULAS (ex.: "MINIJOGOS", "LYRON WALLPAPER") ficam em negrito, na cor de destaque
+ * do tema, para servir de título dentro de um item do changelog.
+ */
+internal fun emphasizeCaps(text: String, accent: Color): androidx.compose.ui.text.AnnotatedString =
+    androidx.compose.ui.text.buildAnnotatedString {
+        var last = 0
+        for (m in capsRun.findAll(text)) {
+            append(text.substring(last, m.range.first))
+            withStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold, color = accent)) { append(m.value) }
+            last = m.range.last + 1
+        }
+        append(text.substring(last))
+    }
 
 
 @Composable

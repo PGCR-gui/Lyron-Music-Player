@@ -6,6 +6,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
@@ -69,22 +70,38 @@ internal fun UpdateHost() {
             onDismissRequest = { UpdateManager.dismiss() },
             title = { Text("Nova versão disponível") },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text(
-                        "v${UpdateManager.installedVersion(context)}  →  v${s.info.version}",
-                        fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface.copy(0.7f)
+                val onSurface = MaterialTheme.colorScheme.onSurface
+                val accent = MaterialTheme.colorScheme.primary
+                val installed = UpdateManager.installedVersion(context)
+                val blocks = remember(s.info, installed, onSurface, accent) {
+                    val colors = MdColors(
+                        text = onSurface.copy(0.85f),
+                        muted = onSurface.copy(0.6f),
+                        accent = accent,
+                        codeBackground = onSurface.copy(0.10f)
                     )
-                    if (s.info.apkSize > 0) {
-                        Text(
-                            "Tamanho: %.1f MB".format(s.info.apkSize / 1_048_576.0),
-                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(0.5f)
-                        )
+                    val list = mutableListOf<@Composable () -> Unit>()
+                    list += {
+                        Column {
+                            Text(
+                                "v$installed  →  v${s.info.version}",
+                                fontSize = 14.sp, color = onSurface.copy(0.7f)
+                            )
+                            if (s.info.apkSize > 0) {
+                                Text(
+                                    "Tamanho: %.1f MB".format(s.info.apkSize / 1_048_576.0),
+                                    fontSize = 12.sp, color = onSurface.copy(0.5f)
+                                )
+                            }
+                            Spacer(Modifier.height(12.dp))
+                        }
                     }
                     if (s.info.notes.isNotBlank()) {
-                        Spacer(Modifier.height(12.dp))
-                        Text(s.info.notes.trim(), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(0.85f))
+                        list += githubNotesBlocks(s.info.notes, colors) { url -> openUrlSafely(context, url) }
                     }
+                    list
                 }
+                PagedDialogContent(blocks)
             },
             confirmButton = {
                 TextButton(onClick = { UpdateManager.download(context, s.info) }) { Text("Baixar e instalar") }
@@ -172,16 +189,44 @@ internal fun ChangelogOnUpdateDialog() {
             onDismissRequest = { show = false },
             title = { Text("O que há de novo") },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
+                val onSurface = MaterialTheme.colorScheme.onSurface
+                val accent = MaterialTheme.colorScheme.primary
+                // Cada versão e cada item é um bloco: a página nunca corta um item ao meio.
+                val blocks = remember(entries, onSurface, accent) {
+                    val list = mutableListOf<@Composable () -> Unit>()
                     entries.forEach { e ->
-                        Text("v${e.version}", fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface)
-                        Spacer(Modifier.height(4.dp))
-                        e.changes.forEach { Text("•  $it", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(0.85f)) }
-                        Spacer(Modifier.height(12.dp))
+                        list += {
+                            Text(
+                                "v${e.version}", fontSize = 15.sp, color = onSurface,
+                                modifier = Modifier.padding(bottom = 4.dp)
+                            )
+                        }
+                        e.changes.forEach { change ->
+                            list += {
+                                Text(
+                                    emphasizeCaps("•  $change", accent),
+                                    fontSize = 13.sp,
+                                    color = onSurface.copy(0.85f),
+                                    modifier = Modifier.padding(bottom = 4.dp)
+                                )
+                            }
+                        }
+                        list += { Spacer(Modifier.height(12.dp)) }
                     }
+                    list
                 }
+                PagedDialogContent(blocks)
             },
             confirmButton = { TextButton(onClick = { show = false }) { Text("OK") } }
         )
+    }
+}
+
+/** Abre um link (nota de versão do GitHub) no navegador; ignora falhas. */
+private fun openUrlSafely(context: Context, url: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: Exception) {
+        Toast.makeText(context, "Não foi possível abrir o link", Toast.LENGTH_SHORT).show()
     }
 }

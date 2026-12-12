@@ -471,12 +471,16 @@ fun LyricsEditorScreen(
         position = captured
         return captured
     }
-    /** Posição do player + adiantamento configurado em Avançado → Editor de letras. */
+    /**
+     * Posição do player MENOS o adiantamento configurado (0–300 ms) em Configurações → Editor de
+     * letras: marca o tempo um pouco antes, compensando o tempo de reação ao tocar em sincronizar.
+     */
     fun captureSyncPositionMs(): Long {
-        val advance = editorContext
+        val lead = editorContext
             .getSharedPreferences("tolete", android.content.Context.MODE_PRIVATE)
-            .getLong("lyrics_editor_sync_advance_ms", 0L)
-        return (captureEditorPositionMs() + advance).coerceAtLeast(0L)
+            .getLong("lyrics_editor_sync_lead_ms", 0L)
+            .coerceIn(0L, 300L)
+        return (captureEditorPositionMs() - lead).coerceAtLeast(0L)
     }
 
     LaunchedEffect(editorPlayer, previewIsPlaying, playbackSpeed) {
@@ -1660,7 +1664,7 @@ fun LyricsEditorScreen(
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold
                             )
-                            Slider(
+                            GlassSlider(
                                 value = speedDraft,
                                 onValueChange = { speedDraft = it.coerceIn(0.25f, 1f) },
                                 valueRange = 0.25f..1f,
@@ -3201,7 +3205,7 @@ private fun EditorSeekSlider(
     accent: Color,
     onSeek: (Long) -> Unit
 ) {
-    Slider(
+    GlassSlider(
         value = (positionProvider().toFloat() / duration).coerceIn(0f, 1f),
         onValueChange = { onSeek((it * duration).toLong()) },
         colors = SliderDefaults.colors(

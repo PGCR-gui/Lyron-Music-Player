@@ -265,7 +265,7 @@ internal fun AppearancePage(
                     color = Color.White.copy(0.55f),
                     modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
                 )
-                Slider(
+                GlassSlider(
                     value = photoThemeBlur,
                     onValueChange = onPhotoThemeBlurChange,
                     valueRange = 0f..1f,
@@ -785,7 +785,7 @@ private fun LyricsBorderGroup(
     )
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("0", fontSize = 12.sp, color = Color.White.copy(0.5f))
-        androidx.compose.material3.Slider(
+        GlassSlider(
             value = width,
             onValueChange = onWidthChange,
             valueRange = 0f..8f,
@@ -902,7 +902,7 @@ internal fun LyricsViewerPage(
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("12", fontSize = 12.sp, color = Color.White.copy(0.5f))
-            androidx.compose.material3.Slider(
+            GlassSlider(
                 value = lyricsFontSize,
                 onValueChange = onFontSizeChange,
                 valueRange = 12f..48f,
@@ -1023,7 +1023,7 @@ internal fun LyricsViewerPage(
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("0", fontSize = 12.sp, color = Color.White.copy(0.5f))
-            androidx.compose.material3.Slider(
+            GlassSlider(
                 value = lyricsBorderWidth,
                 onValueChange = onBorderWidthChange,
                 valueRange = 0f..8f,

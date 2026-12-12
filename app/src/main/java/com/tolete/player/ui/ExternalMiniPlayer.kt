@@ -187,7 +187,7 @@ fun ExternalMiniPlayer(
                     }
 
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Slider(
+                        GlassSlider(
                             value = if (draggingSlider) slider else progress,
                             enabled = !isLoading && errorMessage == null && durationMs > 0L,
                             onValueChange = {

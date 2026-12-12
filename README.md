@@ -16,6 +16,7 @@ A evolução do Tolete Music Mobile
 - visuais adaptativos à capas
 - letras word-by-word
 - editor e sincronizador de letras
+- minijogos musicais de capa e letra
 - um organizador de arquivos por tags
 - um gerador de vídeos com letras
 - gerador de retrospectivas por scrobbles e histórico local
@@ -40,7 +41,7 @@ A evolução do Tolete Music Mobile
 
 
 # Áudio DSF
- O player reconhece arquivos `.dsf`, lê suas tags e decodifica o fluxo DSD para PCM usando o decoder FFmpeg já fornecido no projeto. Uma ponte JNI incluída no app configura a taxa e o layout de canais necessários para iniciar o decoder DSD. Para o DSF, o renderer seleciona PCM16 porque o Media3 não executa processadores personalizados no caminho float; essa etapa permite que o downmix e o filtro FIR ocorram antes da saída Android. DSD64 (2,8224 MHz) é convertido internamente para PCM a 352,8 kHz e reduzido antes da reprodução. Em dispositivos que aceitam a combinação, uma faixa estéreo DSD64 pode sair a 176,4 kHz; se o Android não aceitar a taxa, o app tenta taxas menores. Conteúdo acima de dois canais que exceda 192 kHz é downmixado para estéreo, pois muitos dispositivos não aceitam saída PCM multicanal nessa taxa. PCM convencional a 192 kHz permanece a 192 kHz. Isso não é reprodução DSD nativa/DoP.
+ O player reconhece arquivos `.dsf`, lê suas tags e decodifica o fluxo DSD para PCM usando o decoder FFmpeg já fornecido no projeto. Uma ponte JNI incluída no app configura a taxa e o layout de canais necessários para iniciar o decoder DSD. Para o DSF, o renderer seleciona PCM16 para que o downmix e o filtro FIR ocorram antes da saída Android. O PCM resultante é filtrado e convertido para a maior taxa compatível que a rota anuncia, respeitando a taxa preferida quando ela está disponível. Em Android 14 (API 34) ou superior, com um DAC USB que anuncie e aceite os atributos de mixer solicitados, o app também pede ao sistema que configure o mixer USB para essa taxa. Em versões anteriores, a taxa física do mixer USB é controlada pelo Android/HAL e o app não pode garantir que deixe de aparecer como 48 kHz. DACs/aparelhos que não publicam ou recusam formatos também podem permanecer na taxa padrão. DSF não usa bit-perfect porque o fluxo DSD é decodificado para PCM; não é reprodução DSD nativa/DoP. Conteúdo multicanal é downmixado para estéreo quando a rota não anuncia suporte compatível.
 
 
 
@@ -65,7 +66,7 @@ https://github.com/user-attachments/assets/919bfd41-5224-49da-b957-dbb16731df9c
 
 https://github.com/user-attachments/assets/65f0db97-b9cb-4fd2-ae3b-590107f87db1
 
-*Demonstração dos efeitos Sumir {ded} e Arco-Íris {rnb}; há outros 22 efeitos no app, além de outros 9 efeitos em tela cheia.*
+*Demonstração dos efeitos Sumir {ded} e Arco-Íris {rnb}; há outros efeitos no app, além de efeitos em tela cheia, incluindo Glitch ({glc}).*
 
 
 
@@ -73,6 +74,11 @@ https://github.com/user-attachments/assets/65f0db97-b9cb-4fd2-ae3b-590107f87db1
  Tem um editor de letras próprio onde é possível sincronizar a letra manualmente ou clicando no relógio pra pegar o tempo, além de Local pra adicionar tradução e selecionar efeitos.
 
 https://github.com/user-attachments/assets/ba33170e-1bbc-458c-b07c-4b2e3a126aa7
+
+
+
+# Minijogos musicais
+ A Home inclui a entrada “Jogos de música”, com dois jogos locais: adivinhar o álbum pela capa pixelada (dicas e etapas de revelação custam pontos) e adivinhar a faixa por linhas de uma letra incorporada ou sidecar, com até cinco tentativas. O segundo jogo só utiliza letras já disponíveis na biblioteca e não faz buscas na internet.
 
 
 

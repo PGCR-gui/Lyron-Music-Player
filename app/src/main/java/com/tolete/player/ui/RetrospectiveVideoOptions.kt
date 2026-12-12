@@ -275,7 +275,7 @@ internal fun RetrospectiveVideoOptionsDialog(
                     color = Color.White.copy(0.65f),
                     fontSize = 12.sp
                 )
-                Slider(
+                GlassSlider(
                     value = duration,
                     onValueChange = { duration = it },
                     valueRange = RetrospectiveVideoGenerator.MIN_DURATION_SEC.toFloat()..

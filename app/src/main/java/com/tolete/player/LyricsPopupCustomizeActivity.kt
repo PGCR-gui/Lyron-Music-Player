@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import com.tolete.player.ui.GlassSlider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -97,7 +98,7 @@ class LyricsPopupCustomizeActivity : ComponentActivity() {
 
                 Text("Tamanho da letra", color = Color.White.copy(0.7f), fontSize = 13.sp)
                 Text("${fontSize.toInt()} sp", color = Color.White, fontWeight = FontWeight.Medium)
-                Slider(
+                GlassSlider(
                     value = fontSize,
                     onValueChange = {
                         fontSize = it
@@ -109,7 +110,7 @@ class LyricsPopupCustomizeActivity : ComponentActivity() {
                 Spacer(Modifier.height(12.dp))
                 Text("Opacidade do fundo", color = Color.White.copy(0.7f), fontSize = 13.sp)
                 Text("$bgAlpha%", color = Color.White, fontWeight = FontWeight.Medium)
-                Slider(
+                GlassSlider(
                     value = bgAlpha.toFloat(),
                     onValueChange = {
                         bgAlpha = it.toInt().coerceIn(0, 100)

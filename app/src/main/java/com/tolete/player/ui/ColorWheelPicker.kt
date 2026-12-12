@@ -158,7 +158,7 @@ fun ColorWheelPickerDialog(
                         fontSize = 13.sp,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Slider(
+                    GlassSlider(
                         value = alpha,
                         onValueChange = { alpha = it },
                         valueRange = 0f..1f,

@@ -379,7 +379,7 @@ object LyricsEmbedder {
     ): Boolean {
         lyricsLock.writeLock().lock()
         try {
-            val ok = saveLocked(context, track, lines, target)
+            val ok = saveLocked(context, track, lines, target, credit)
             if (ok) {
                 if (credit != null) LyricsCredit.mark(context, track.id, credit)
                 else LyricsCredit.clear(context, track.id)
@@ -394,14 +394,17 @@ object LyricsEmbedder {
         context: Context,
         track: Track,
         lines: List<LyricLine>,
-        target: Target
+        target: Target,
+        credit: String?
     ): Boolean {
         lastError = null
-        val text = linesToLrcText(lines)
-        if (text.isBlank()) {
+        val body = linesToLrcText(lines)
+        if (body.isBlank()) {
             lastError = "não há linhas com texto para gravar"
             return false
         }
+        // O crédito vai dentro da letra (cabeçalho [by:…]), tanto no .lrc quanto nas tags embutidas.
+        val text = credit?.let { LyricsCredit.headerLine(it) }?.let { "$it\n$body" } ?: body
         lastWrittenLrc = null
         val wrote = when (target) {
             Target.LRC_FILE -> embedLrc(context, track, text)

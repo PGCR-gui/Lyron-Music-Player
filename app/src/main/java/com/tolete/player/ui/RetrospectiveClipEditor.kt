@@ -466,7 +466,7 @@ private fun ClipEditorBody(
                 fontSize = 12.sp
             )
             if (lineCount > 1) {
-                RangeSlider(
+                GlassRangeSlider(
                     value = lineRange,
                     onValueChange = { lineRange = it },
                     valueRange = 0f..lastLine.toFloat(),

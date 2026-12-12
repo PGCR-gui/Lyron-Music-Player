@@ -15,6 +15,11 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Papel de parede animado: opcional (aparelhos sem suporte continuam podendo instalar o app) -->
+    <uses-feature
+        android:name="android.software.live_wallpaper"
+        android:required="false" />
+
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
@@ -228,6 +233,21 @@
             android:name=".video.RetrospectiveVideoService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- Papel de parede animado: presets do visualizador enquanto a música toca; foto padrão quando
+             nada toca. O sistema precisa poder iniciar o serviço (exported + permissão BIND_WALLPAPER). -->
+        <service
+            android:name=".LyronWallpaperService"
+            android:exported="true"
+            android:label="@string/wallpaper_label"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/lyron_wallpaper" />
+        </service>
 
     </application>
 </manifest>

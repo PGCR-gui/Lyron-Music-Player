@@ -28,12 +28,24 @@ object LyricsExtractor {
     /** Quanto do início de um .ogg/.opus examinamos atrás dos comentários. */
     private const val OGG_SCAN_BYTES = 512 * 1024
 
+    /** Crédito ([by:…]) visto no texto da letra lida nesta thread; consumido por [load]. */
+    private val creditSeen = ThreadLocal<String?>()
+
     fun load(context: Context, track: Track): List<LyricLine> {
         // Espera uma gravação em andamento terminar (ver LyricsEmbedder.lyricsLock).
         val lock = LyricsEmbedder.lyricsLock.readLock()
         lock.lock()
         return try {
-            loadInternal(context, track)
+            creditSeen.remove()
+            val lines = loadInternal(context, track)
+            // Letra com cabeçalho [by:…] de crédito mas sem marca no app (outro aparelho, dados
+            // limpos, arquivo copiado): restaura o crédito para o rodapé voltar a aparecer.
+            if (lines.isNotEmpty()) {
+                creditSeen.get()?.let { raw ->
+                    if (LyricsCredit.raw(context, track.id) == null) LyricsCredit.mark(context, track.id, raw)
+                }
+            }
+            lines
         } catch (_: OutOfMemoryError) {
             // OOM é Error, não Exception: sem isto o app fecha. Letra é opcional.
             emptyList()
@@ -282,6 +294,7 @@ object LyricsExtractor {
      * Usado para tags embutidas e arquivos externos sem extensão confiável.
      */
     fun parseLyricsContent(text: String): List<LyricLine> {
+        LyricsCredit.fromContent(text)?.let { creditSeen.set(it) }
         val trimmed = text.removePrefix("\uFEFF").trim()
         if (trimmed.isEmpty()) return emptyList()
         if (looksLikeTtml(trimmed)) {

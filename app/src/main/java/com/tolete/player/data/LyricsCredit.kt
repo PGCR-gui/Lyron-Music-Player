@@ -60,6 +60,46 @@ object LyricsCredit {
 
     fun get(context: Context, trackId: String): Credit? {
         val raw = raw(context, trackId) ?: return null
+        return parse(raw)
+    }
+
+    private val urlRegex = Regex("https?://\\S+")
+    private const val USER_CREDIT_START = "Letra sincronizada por"
+
+    /**
+     * Linha de cabeçalho LRC com o crédito, gravada no topo do .lrc e das letras embutidas:
+     * "[by:Letra: lrc.red https://…]" ou "[by:Letra sincronizada por X no Lyron. https://…]".
+     * Assim o crédito acompanha a letra (outro aparelho, arquivo copiado, dados do app limpos).
+     */
+    fun headerLine(raw: String): String? {
+        val credit = parse(raw) ?: return null
+        val label = credit.label.replace('\n', ' ').replace(']', ')').trim()
+        val url = credit.url?.replace(" ", "")?.replace("]", "%5D")
+        return "[by:" + listOfNotNull(label.takeIf { it.isNotEmpty() }, url).joinToString(" ") + "]"
+    }
+
+    /**
+     * Lê o crédito de um cabeçalho [headerLine] no começo do texto da letra e devolve o valor
+     * bruto para [mark]; null se não houver, ou se o "[by:…]" for de outra ferramenta.
+     */
+    fun fromContent(text: String): String? {
+        val head = text.removePrefix("\uFEFF").take(800)
+        for (line in head.lineSequence()) {
+            val t = line.trim()
+            if (!t.startsWith("[by:", ignoreCase = true) || !t.endsWith("]")) continue
+            val body = t.substring(4, t.length - 1).trim()
+            val url = urlRegex.find(body)?.value?.replace("%5D", "]")
+            val label = body.replace(urlRegex, "").trim().trim('-', '—', ' ').trim()
+            return when {
+                label.startsWith(USER_CREDIT_START, ignoreCase = true) -> textCredit(label, url)
+                url != null -> url
+                else -> null
+            }
+        }
+        return null
+    }
+
+    private fun parse(raw: String): Credit? {
         if (raw.startsWith(TEXT_PREFIX)) {
             val body = raw.removePrefix(TEXT_PREFIX)
             val i = body.indexOf(SEP)
