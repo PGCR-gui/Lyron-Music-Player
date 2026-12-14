@@ -29,7 +29,6 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -198,14 +197,10 @@ fun ExternalMiniPlayer(
                                 draggingSlider = false
                                 onSeek(slider)
                             },
-                            colors = SliderDefaults.colors(
-                                thumbColor = Color.White,
-                                activeTrackColor = Color.White.copy(alpha = 0.90f),
-                                inactiveTrackColor = Color.White.copy(alpha = 0.24f),
-                                disabledThumbColor = Color.White.copy(alpha = 0.45f),
-                                disabledActiveTrackColor = Color.White.copy(alpha = 0.42f),
-                                disabledInactiveTrackColor = Color.White.copy(alpha = 0.16f)
-                            ),
+                            thumbColor = Color.White,
+                            activeTrackColor = Color.White.copy(alpha = 0.90f),
+                            disabledThumbColor = Color.White.copy(alpha = 0.45f),
+                            disabledActiveTrackColor = Color.White.copy(alpha = 0.42f),
                             modifier = Modifier.fillMaxWidth()
                         )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

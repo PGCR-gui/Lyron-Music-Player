@@ -51,7 +51,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -1439,7 +1438,7 @@ fun LyricsEditorScreen(
                                         val base = newWords[wordIndex]
                                         newWords[wordIndex] = base.copy(text = parts[0])
                                         val extras = parts.drop(1).map {
-                                            EditableWord(timeMs = -1L, text = it, isSyllable = false)
+                                            EditableWord(timeMs = -1L, text = it, isSyllable = true)
                                         }
                                         newWords.addAll(wordIndex + 1, extras)
                                     } else {
@@ -1669,10 +1668,8 @@ fun LyricsEditorScreen(
                                 onValueChange = { speedDraft = it.coerceIn(0.25f, 1f) },
                                 valueRange = 0.25f..1f,
                                 steps = 14,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = appColors.accent,
-                                    activeTrackColor = appColors.accent
-                                )
+                                thumbColor = appColors.accent,
+                                activeTrackColor = appColors.accent
                             )
                         }
                     },
@@ -3208,11 +3205,8 @@ private fun EditorSeekSlider(
     GlassSlider(
         value = (positionProvider().toFloat() / duration).coerceIn(0f, 1f),
         onValueChange = { onSeek((it * duration).toLong()) },
-        colors = SliderDefaults.colors(
-            thumbColor = accent,
-            activeTrackColor = accent,
-            inactiveTrackColor = Color.White.copy(0.25f)
-        )
+        thumbColor = accent,
+        activeTrackColor = accent
     )
 }
 

@@ -185,7 +185,6 @@ object LyricsAutoFetch {
             }
             LyricsEmbedder.SaveResult.SAVED -> {
                 unsaved.remove(track.id)
-                notifyChanged()
                 lines
             }
             LyricsEmbedder.SaveResult.FAILED -> {

@@ -154,6 +154,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.State
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -749,10 +750,12 @@ fun NowPlayingScreen(
     // Mantém a tela acesa enquanto o Now Playing estiver aberto
     KeepScreenOn()
 
+    var showFullscreenVisualizer by remember { mutableStateOf(false) }
+
     // Modo imersivo: esconde barra de status e de navegação enquanto o Now Playing estiver aberto
     val view = LocalView.current
-    DisposableEffect(immersiveNowPlaying) {
-        if (!immersiveNowPlaying) {
+    DisposableEffect(immersiveNowPlaying || showFullscreenVisualizer) {
+        if (!immersiveNowPlaying && !showFullscreenVisualizer) {
             return@DisposableEffect onDispose { }
         }
         val window = (view.context as? Activity)?.window
@@ -882,7 +885,8 @@ fun NowPlayingScreen(
     }
 
     // Posição da UI geral (menos frequente) + posição fina para karaokê em tela cheia
-    var lyricsPosition by remember { mutableLongStateOf(getPosition()) }
+    val lyricsPositionState = remember { mutableLongStateOf(getPosition()) }
+    var lyricsPosition by lyricsPositionState
     // Enquanto arrasta ou logo após seek, não deixa o ticker do player puxar a barra de volta
     var isDraggingSeek by remember { mutableStateOf(false) }
     var pendingSeekMs by remember { mutableStateOf<Long?>(null) }
@@ -1168,13 +1172,14 @@ fun NowPlayingScreen(
             }
         }
 
-        Column(
-            Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = hPad)
-        ) {
+        if (!showFullscreenVisualizer) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = hPad)
+            ) {
             // Top bar
             Row(
                 Modifier.fillMaxWidth().height(topBarH),
@@ -1202,6 +1207,30 @@ fun NowPlayingScreen(
                         lensEnabled = true,
                         modifier = Modifier.appMenuOutline(RoundedCornerShape(16.dp))
                     ) {
+                        LensMenuItem(
+                            text = {
+                                Text("Visualizador em tela cheia", color = MaterialTheme.colorScheme.onSurface)
+                            },
+                            onClick = {
+                                showMenu = false
+                                when {
+                                    !ProjectMNative.isAvailable -> Toast.makeText(
+                                        context,
+                                        "Visualizador indisponível nesta versão do app",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    milkPresets.isEmpty() -> Toast.makeText(
+                                        context,
+                                        "Importe presets .milk em Configurações › Visualizador",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    else -> {
+                                        showVisualizer = true
+                                        showFullscreenVisualizer = true
+                                    }
+                                }
+                            }
+                        )
                         LensMenuItem(
                             text = {
                                 Text("Adicionar a uma playlist", color = MaterialTheme.colorScheme.onSurface)
@@ -1621,7 +1650,7 @@ fun NowPlayingScreen(
                             )
                         }
                         // Visualizador .milk: ocupa exatamente a área da capa (mesmos cantos)
-                        if (showVisualizer) {
+                        if (showVisualizer && !showFullscreenVisualizer) {
                             // Só pausa o GL em overlays Compose que “furam” a superfície.
                             // O picker de presets é um Dialog próprio — pausar o GL aqui
                             // deixava a capa preta e atrapalhava a seleção após a busca.
@@ -1720,7 +1749,10 @@ fun NowPlayingScreen(
                         }
                         if (synced.isNotEmpty()) {
                             val line = activeLine
-                            val finePos = if (isPlaying) lyricsPosition else position
+                            // Keep the fast karaoke ticker out of the screen-level composition.
+                            // SyllableLine observes this state itself while playing.
+                            val finePosState = if (isPlaying) lyricsPositionState else null
+                            val finePos = if (isPlaying) 0L else position
                             Column(
                                 Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
@@ -1732,6 +1764,7 @@ fun NowPlayingScreen(
                                         SyllableLine(
                                             line = ml,
                                             position = finePos,
+                                            positionState = finePosState,
                                             fontSize = lyricsFontSize.sp,
                                             fontFamily = lyricsFont,
                                             primary = Color(lyricsPrimaryColor).copy(alpha = 0.95f),
@@ -1761,6 +1794,7 @@ fun NowPlayingScreen(
                                     SyllableLine(
                                         line = trLine,
                                         position = finePos,
+                                        positionState = finePosState,
                                         fontSize = (lyricsFontSize - 3f).coerceAtLeast(12f).sp,
                                         fontFamily = lyricsTranslationFont ?: lyricsFont,
                                         primary = Color(lyricsTranslationColor).copy(alpha = 0.95f),
@@ -1806,6 +1840,7 @@ fun NowPlayingScreen(
                                     SyllableLine(
                                         line = bgLine,
                                         position = finePos,
+                                        positionState = finePosState,
                                         fontSize = (lyricsFontSize - 4f).coerceAtLeast(11f).sp,
                                         fontFamily = lyricsBackingFont ?: lyricsFont,
                                         primary = Color(lyricsBackingColor).copy(alpha = 0.95f),
@@ -2088,6 +2123,111 @@ fun NowPlayingScreen(
                         tint = Color.White.copy(alpha = 0.9f),
                         modifier = Modifier.size(24.dp)
                     )
+                }
+            }
+        }
+
+        }
+
+        if (showFullscreenVisualizer) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .zIndex(5f)
+                    .pointerInput(track.id) {
+                        detectTapGestures(onDoubleTap = { showFullscreenVisualizer = false })
+                    }
+                    .pointerInput(track.id, milkPresets.size, currentPresetPath, presetLocked) {
+                        var totalX = 0f
+                        var totalY = 0f
+                        detectDragGestures(
+                            onDragEnd = {
+                                when {
+                                    totalY < -80f && abs(totalY) > abs(totalX) -> {
+                                        presetLocked = true
+                                        Toast.makeText(context, "Preset bloqueado", Toast.LENGTH_SHORT).show()
+                                    }
+                                    totalY > 80f && abs(totalY) > abs(totalX) -> {
+                                        if (presetLocked) {
+                                            presetLocked = false
+                                            Toast.makeText(context, "Preset desbloqueado", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                    totalX < -80f && abs(totalX) > abs(totalY) -> {
+                                        val candidates = milkPresets.filter { it != currentPresetPath }.ifEmpty { milkPresets }
+                                        if (candidates.isNotEmpty()) {
+                                            val next = candidates.random()
+                                            forcePresetPath = next
+                                            currentPresetPath = next
+                                        }
+                                    }
+                                    totalX > 80f && abs(totalX) > abs(totalY) -> {
+                                        val candidates = milkPresets.filter { it != currentPresetPath }.ifEmpty { milkPresets }
+                                        if (candidates.isNotEmpty()) {
+                                            val previous = candidates.random()
+                                            forcePresetPath = previous
+                                            currentPresetPath = previous
+                                        }
+                                    }
+                                }
+                                totalX = 0f
+                                totalY = 0f
+                            },
+                            onDragCancel = { totalX = 0f; totalY = 0f },
+                            onDrag = { _, amount ->
+                                totalX += amount.x
+                                totalY += amount.y
+                            }
+                        )
+                    }
+            ) {
+                MilkVisualizer(
+                    presets = milkPresets,
+                    intervalSeconds = milkIntervalSec,
+                    cornerRadius = 0.dp,
+                    locked = presetLocked,
+                    isPlaying = isPlaying,
+                    autoSwitchEnabled = milkSwitchMode == "TIME" && milkIntervalSec > 0,
+                    onAutoSwitchDue = {
+                        chooseAutomaticPreset()?.let { if (it != currentPresetPath) forcePresetPath = it }
+                    },
+                    surfaceActive = true,
+                    forcePresetPath = forcePresetPath,
+                    modifier = Modifier.fillMaxSize(),
+                    onFailure = {
+                        showFullscreenVisualizer = false
+                        showVisualizer = false
+                        Toast.makeText(context, "Não foi possível iniciar o visualizador", Toast.LENGTH_SHORT).show()
+                    },
+                    onCurrentPreset = { path -> if (path != null) currentPresetPath = path }
+                )
+                LaunchedEffect(forcePresetPath) {
+                    if (forcePresetPath != null) {
+                        delay(400)
+                        forcePresetPath = null
+                    }
+                }
+                if (presetLocked) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = "Preset bloqueado",
+                        tint = Color.White.copy(alpha = 0.9f),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(16.dp)
+                            .size(24.dp)
+                            .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                            .padding(3.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { showFullscreenVisualizer = false },
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .statusBarsPadding()
+                        .padding(8.dp)
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Fechar visualizador", tint = Color.White)
                 }
             }
         }
@@ -5113,7 +5253,7 @@ internal fun KaraokeWord(
                     isBur -> fxPainter.drawBurn(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
                     isFrz -> fxPainter.drawFreeze(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
                     isDiv -> fxPainter.drawDivine(
-                        cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha * leaveAlpha
+                        cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha
                     )
                 }
             }
@@ -5125,7 +5265,9 @@ internal fun KaraokeWord(
     val needsPaint = borderWidth > 0f || shadow != null || revealChars >= 0 || extrudePx > 0f ||
         isShd || animation == LyricAnimation.FLA || animation == LyricAnimation.TYP
 
-    Box(modifier = fxModifier) {
+    // A camada de transformação envolve texto e FX juntos; se o drawWithContent ficar no Box
+    // externo enquanto a palavra se move no filho, auréola e asas permanecem para trás.
+    Box(modifier = (if (isCrc) Modifier else wordLayer).then(fxModifier)) {
         // Eco: anéis fantasmas que se expandem e somem, um após o outro (sem ocupar espaço no layout).
         if (isEco) {
             for (e in 0 until FX_ECO_RINGS) {
@@ -5228,7 +5370,7 @@ internal fun KaraokeWord(
                 renderWord(half(false, poseR))
             }
         } else {
-            renderWord(wordLayer)
+            renderWord(Modifier)
         }
     }
 }
@@ -5327,11 +5469,58 @@ internal fun LyricStageEffectOverlay(
     }
 }
 
+/** Per-line timing index, built once and reused for every playback-position update. */
+private class SyllableTiming(words: List<com.tolete.player.data.LyricWord>, lineEndMs: Long) {
+    private val timedWordIndices = IntArray(words.count { it.timeMs >= 0L })
+    private val timestampsOrdered: Boolean
+    val wordEndTimes = LongArray(words.size) { index ->
+        LyricLeaveFx.wordEndMs(words, index, lineEndMs)
+    }
+
+    init {
+        var nextIndex = 0
+        var previousTime = -1L
+        var ordered = true
+        for (index in words.indices) {
+            val time = words[index].timeMs
+            if (time >= 0L) {
+                timedWordIndices[nextIndex++] = index
+                if (time < previousTime) ordered = false
+                previousTime = time
+            }
+        }
+        timestampsOrdered = ordered
+    }
+
+    fun activeWordIndex(words: List<com.tolete.player.data.LyricWord>, position: Long): Int {
+        if (!timestampsOrdered) {
+            var active = -1
+            for (index in words.indices) {
+                val time = words[index].timeMs
+                if (time >= 0L) {
+                    if (position >= time) active = index else break
+                }
+            }
+            return active
+        }
+
+        var low = 0
+        var high = timedWordIndices.size
+        while (low < high) {
+            val middle = (low + high) ushr 1
+            if (words[timedWordIndices[middle]].timeMs <= position) low = middle + 1
+            else high = middle
+        }
+        return if (low == 0) -1 else timedWordIndices[low - 1]
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SyllableLine(
     line: LyricLine,
     position: Long,
+    positionState: State<Long>? = null,
     fontSize: androidx.compose.ui.unit.TextUnit,
     fontFamily: FontFamily?,
     primary: Color,
@@ -5344,34 +5533,16 @@ private fun SyllableLine(
     modifier: Modifier = Modifier
 ) {
     val words = line.words
-    var activeWordIdx = -1
-    for (i in words.indices) {
-        val timeMs = words[i].timeMs
-        if (timeMs >= 0L) {
-            if (position >= timeMs) activeWordIdx = i else break
-        }
-    }
+    val currentPosition = positionState?.value ?: position
+    val timing = remember(words, line.endMs) { SyllableTiming(words, line.endMs) }
+    val activeWordIdx = timing.activeWordIndex(words, currentPosition)
     val wordProgress = if (activeWordIdx < 0) {
         0f
     } else {
         val current = words[activeWordIdx]
-        // Próxima palavra com tempo maior (sem criar listas a cada quadro).
-        var nextTimed = -1L
-        for (j in activeWordIdx + 1 until words.size) {
-            val t = words[j].timeMs
-            if (t > current.timeMs) { nextTimed = t; break }
-        }
-        // Preferência: endMs já calculado no parse/save → próximo timestamp de palavra → fim da linha.
-        val candidateEnd = when {
-            current.endMs > current.timeMs -> current.endMs
-            nextTimed > current.timeMs -> nextTimed
-            line.endMs > current.timeMs -> line.endMs
-            else -> current.timeMs + 1_200L
-        }
-        // Só limita spans absurdamente longos (silêncios / fim de verso) para não “arrastar” o fill.
-        val end = minOf(candidateEnd, current.timeMs + 2_200L)
+        val end = timing.wordEndTimes[activeWordIdx]
         val span = (end - current.timeMs).coerceAtLeast(1L).toFloat()
-        val linear = ((position - current.timeMs) / span).coerceIn(0f, 1f)
+        val linear = ((currentPosition - current.timeMs) / span).coerceIn(0f, 1f)
         // Smoothstep: desacelera ao entrar/sair da palavra.
         linear * linear * (3f - 2f * linear)
     }
@@ -5386,22 +5557,22 @@ private fun SyllableLine(
             // Tradução: sem karaokê palavra-a-palavra — só palavras com efeito animam no tempo delas
             val fullyActive = if (isTranslation) false else index < activeWordIdx
             val isCurrent = if (isTranslation) {
-                hasFx && (word.timeMs < 0L || position >= word.timeMs) &&
+                hasFx && (word.timeMs < 0L || currentPosition >= word.timeMs) &&
                     (index == activeWordIdx || word.timeMs < 0L)
             } else index == activeWordIdx
             // A animação começa no tempo da palavra (ou da linha se não houver timestamp)
             // {fal} {asc} {crc} disparam quando a palavra COMPLETA (fim do preenchimento do karaokê).
             val isLeaveFx = LyricLeaveFx.isLeave(word.animation)
-            val leaveEnd = if (isLeaveFx) LyricLeaveFx.wordEndMs(words, index, line.endMs) else -1L
-            val effectStarted = if (isLeaveFx) leaveEnd >= 0L && position >= leaveEnd
-            else hasFx && (word.timeMs < 0L || position >= word.timeMs)
+            val leaveEnd = if (isLeaveFx) timing.wordEndTimes[index] else -1L
+            val effectStarted = if (isLeaveFx) leaveEnd >= 0L && currentPosition >= leaveEnd
+            else hasFx && (word.timeMs < 0L || currentPosition >= word.timeMs)
             val animStartMs = when {
                 isLeaveFx -> leaveEnd
                 word.timeMs >= 0L -> word.timeMs
                 line.timeMs >= 0L -> line.timeMs
                 else -> -1L
             }
-            val rawElapsed = if (animStartMs >= 0L) (position - animStartMs).coerceAtLeast(0L) else 0L
+            val rawElapsed = if (animStartMs >= 0L) (currentPosition - animStartMs).coerceAtLeast(0L) else 0L
             // Congela o tempo quando o efeito já terminou: parâmetros iguais → Compose pula a palavra.
             val settle = lyricFxSettleMs(word.animation, word.text.length)
             val animElapsed = when {

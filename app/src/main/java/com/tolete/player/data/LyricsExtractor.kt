@@ -275,7 +275,13 @@ object LyricsExtractor {
     }
 
     private fun toPlainLines(text: String): List<LyricLine> =
-        LyricsFormat.unescapeHtml(text).lines().map { it.trim() }.filter { it.isNotEmpty() }.map { LyricLine(-1, it) }
+        LyricsFormat.unescapeHtml(text).lines().map { it.trim() }.filter { it.isNotEmpty() }.flatMap { raw ->
+            val split = splitParentheticalVocals(raw)
+            buildList {
+                if (split.main.isNotEmpty()) add(LyricLine(-1, split.main))
+                split.background.forEach { add(LyricLine(-1, it.trim(), isBackground = true)) }
+            }
+        }
 
     /** Detecta TTML (Apple Music, etc.) pelo conteúdo, independente da extensão. */
     private fun looksLikeTtml(text: String): Boolean {
@@ -335,6 +341,25 @@ object LyricsExtractor {
     /** Prefixos de cantor (v1:, v2:, V3: …) que algumas fontes embutem no texto da letra. */
     private val singerMarkerRegex = Regex("""^\s*v\d+\s*:\s*""", RegexOption.IGNORE_CASE)
     private val whitespaceRegex = Regex("\\s+")
+    private val parentheticalRegex = Regex("\\(([^()]*)\\)")
+
+    private data class ParentheticalVocalSplit(val main: String, val background: List<String>)
+
+    /** Todo texto entre parênteses vira uma linha independente de backing vocal. */
+    private fun splitParentheticalVocals(raw: String): ParentheticalVocalSplit {
+        val background = mutableListOf<String>()
+        val main = parentheticalRegex.replace(raw) { match ->
+            val contents = match.groupValues[1]
+            if (contents.replace(wordRegex, "").replace(wordMarkerRegex, "").isNotBlank()) {
+                background += contents.trim()
+                " "
+            } else {
+                match.value
+            }
+        }
+        val mainText = if (background.isEmpty()) raw else whitespaceRegex.replace(main, " ").trim()
+        return ParentheticalVocalSplit(mainText, background)
+    }
 
     fun parseLrcText(text: String): List<LyricLine> {
         val lines = mutableListOf<LyricLine>()
@@ -383,6 +408,8 @@ object LyricsExtractor {
             }
             // Marcadores de cantor (v1:, v2:, v3:…) comuns em letras baixadas — não fazem parte da letra.
             lyricPart = singerMarkerRegex.replace(lyricPart, "")
+            val vocalSplit = splitParentheticalVocals(lyricPart)
+            lyricPart = vocalSplit.main
             val words = mutableListOf<LyricWord>()
             // Entidades HTML (&apos;, &quot;, &amp;...) só são convertidas aqui, depois de separar
             // timestamps e marcadores, para que um "&lt;" não vire uma tag <mm:ss> falsa.
@@ -443,6 +470,51 @@ object LyricsExtractor {
                             }
                         )
                     )
+                }
+            }
+            for (background in vocalSplit.background) {
+                // Use the first word timestamp inside the vocal phrase when available; otherwise
+                // keep the parent line's timestamp. Parsing the fragment again preserves eLRC
+                // word times, end markers, and per-word animation/syllable markers.
+                val wordTags = wordRegex.findAll(background).toList()
+                val firstWordTime = wordTags.indices.firstNotNullOfOrNull { index ->
+                    val tag = wordTags[index]
+                    val next = wordTags.getOrNull(index + 1)?.range?.first ?: background.length
+                    val afterTag = background.substring(tag.range.last + 1, next)
+                    if (afterTag.isBlank() || afterTag.trimStart().startsWith("{nt}", ignoreCase = true)) {
+                        null
+                    } else {
+                        parseTimestamp(tag.groupValues[1], tag.groupValues[2], tag.groupValues[3])
+                    }
+                }
+                val backgroundTime = firstWordTime ?: time
+                val timedText = if (backgroundTime >= 0L) {
+                    val mins = backgroundTime / 60_000L
+                    val secs = (backgroundTime % 60_000L) / 1_000L
+                    val millis = backgroundTime % 1_000L
+                    "[${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${millis.toString().padStart(3, '0')}]$background"
+                } else background
+                parseLrcText(timedText).forEach { parsedBackground ->
+                    val markedBackground = parsedBackground.copy(
+                        isBackground = true,
+                        isTranslation = isTranslation,
+                        stageEffect = stageEffect
+                    )
+                    lines.add(markedBackground)
+                    for (extraTime in extraTimes) {
+                        val delta = extraTime - time
+                        lines.add(
+                            markedBackground.copy(
+                                timeMs = markedBackground.timeMs + delta,
+                                words = markedBackground.words.map { word ->
+                                    word.copy(
+                                        timeMs = if (word.timeMs >= 0L) word.timeMs + delta else word.timeMs,
+                                        endMs = if (word.endMs >= 0L) word.endMs + delta else word.endMs
+                                    )
+                                }
+                            )
+                        )
+                    }
                 }
             }
         }

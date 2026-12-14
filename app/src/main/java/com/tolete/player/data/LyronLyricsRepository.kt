@@ -70,8 +70,10 @@ internal object LyronLyricsRepository {
 
     private fun parseFiles(rawIndex: String): List<IndexEntry> {
         return try {
-            // Tolera vírgulas finais para que um erro comum de edição manual não derrube a busca.
-            val validJson = Regex(",\\s*([}\\]])").replace(rawIndex) { it.groupValues[1] }
+            // Tolera vírgulas finais e vírgulas ausentes entre objetos adjacentes: o index.json
+            // publicado no repositório contém atualmente duas entradas sem separador.
+            val withoutTrailingCommas = Regex(",\\s*([}\\]])").replace(rawIndex) { it.groupValues[1] }
+            val validJson = Regex("\\}\\s*(?=\\{)").replace(withoutTrailingCommas, "},")
             val root = JSONObject(validJson)
             val files = root.optJSONArray("files") ?: return emptyList()
             (0 until files.length()).mapNotNull { i ->

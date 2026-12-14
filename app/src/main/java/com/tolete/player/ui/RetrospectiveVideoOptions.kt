@@ -18,7 +18,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -281,11 +280,8 @@ internal fun RetrospectiveVideoOptionsDialog(
                     valueRange = RetrospectiveVideoGenerator.MIN_DURATION_SEC.toFloat()..
                         RetrospectiveVideoGenerator.MAX_DURATION_SEC.toFloat(),
                     steps = RetrospectiveVideoGenerator.MAX_DURATION_SEC - RetrospectiveVideoGenerator.MIN_DURATION_SEC - 1,
-                    colors = SliderDefaults.colors(
-                        thumbColor = dialogAccent,
-                        activeTrackColor = dialogAccent,
-                        inactiveTrackColor = Color.White.copy(0.25f)
-                    )
+                    thumbColor = dialogAccent,
+                    activeTrackColor = dialogAccent
                 )
                 Text(
                     "Quadros por segundo",

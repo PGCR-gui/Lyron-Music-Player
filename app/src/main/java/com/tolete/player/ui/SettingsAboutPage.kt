@@ -303,6 +303,19 @@ internal fun AboutPage(onOpenChangelog: () -> Unit = {}, onOpenLicenses: () -> U
 
 internal val changelogEntries = listOf(
    ChangelogEntry(
+        code = "377",
+        version = "1.5.7",
+        changes = listOf(
+            "Otimizações feitas na exibição de letras",
+            "Correção no efeito {div}, que antes só funcionava corretamente nas letras expressivas em pop up",
+            "Editor de letras mudado para que automaticamente classifique um item dividido em sílaba",
+            "Sliders padrão do app substituídos por Slider de Vidro",
+            "Transição entre presets e foto no Wallpaper suavizada",
+            "Adicionada foto padrão para wallpaper (origem desconhecida)",
+            "Novo modo de visualizador em tela cheia adicionado"
+         )
+    ),        
+   ChangelogEntry(
         code = "375",
         version = "1.5",
         changes = listOf(
@@ -318,7 +331,7 @@ internal val changelogEntries = listOf(
             "Mudança pequena nas configurações do editor de tags",
             "Artistas, Álbuns, Gêneros e Caminho do Arquivo se tornaram clicáveis em Informações Técnicas",
             "MINIJOGOS --> O app agora tem 7 minijogos offline baseados na biblioteca do próprio usuário",
-            "LYRON WALLPAPER --> O app agora tem a função de Live Wallpaper que mostra presets .milk quando toca música e uma foto padrão escolhida pelo usuário quando não toca. Acessível pelas configurações do Visualizador"
+            "LYRON WALLPAPER --> O app agora tem a função de Live Wallpaper que mostra presets .milk quando toca música e uma foto padrão escolhida pelo usuário quando não toca. Acessível pelas configurações do Visualizador."
         )
    ),
    ChangelogEntry(

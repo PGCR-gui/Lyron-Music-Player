@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SliderColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,8 +36,8 @@ private val GlassThumbSize = 28.dp
 /**
  * Slider de vidro: o trilho é uma "cápsula" de vidro (fundo translúcido, brilho no topo e borda
  * clara) e o valor é um objeto de vidro arrastável dentro dela. Tem a mesma assinatura básica do
- * Slider do Material, então é só trocar. A cor de destaque vem do tema ([MaterialTheme]); o
- * parâmetro [colors] é aceito só por compatibilidade e é ignorado.
+ * Slider do Material, então é só trocar. A cor de destaque vem do tema atual; as cores opcionais
+ * permitem personalização sem acessar membros internos de SliderColors.
  */
 @Composable
 internal fun GlassSlider(
@@ -50,7 +48,10 @@ internal fun GlassSlider(
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     steps: Int = 0,
     onValueChangeFinished: (() -> Unit)? = null,
-    @Suppress("UNUSED_PARAMETER") colors: SliderColors? = null
+    activeTrackColor: Color? = null,
+    thumbColor: Color? = null,
+    disabledActiveTrackColor: Color? = null,
+    disabledThumbColor: Color? = null
 ) {
     val onChange by rememberUpdatedState(onValueChange)
     val onFinished by rememberUpdatedState(onValueChangeFinished)
@@ -59,7 +60,11 @@ internal fun GlassSlider(
     val fraction = if (end > start) ((value - start) / (end - start)).coerceIn(0f, 1f) else 0f
     var dragging by remember { mutableStateOf(false) }
     val thumbScale by animateFloatAsState(if (dragging) 1.12f else 1f, label = "glassThumbScale")
-    val accent = MaterialTheme.colorScheme.primary
+    val accent = LocalAppColors.current.accent
+    val activeColor = if (enabled) activeTrackColor ?: accent
+    else disabledActiveTrackColor ?: activeTrackColor ?: accent
+    val currentThumbColor = if (enabled) thumbColor ?: accent
+    else disabledThumbColor ?: thumbColor ?: accent
 
     Box(
         modifier = modifier
@@ -99,11 +104,11 @@ internal fun GlassSlider(
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val alpha = if (enabled) 1f else 0.45f
-            drawGlassTrack(accent, alpha, steps)
+            drawGlassTrack(activeColor, alpha, steps)
             val pad = GlassThumbSize.toPx() / 2f
             val cx = pad + fraction * (size.width - 2f * pad)
-            drawGlassFill(accent, alpha, from = 0f, to = cx)
-            drawGlassThumb(accent, alpha, cx, thumbScale)
+            drawGlassFill(activeColor, alpha, from = 0f, to = cx)
+            drawGlassThumb(currentThumbColor, alpha, cx, thumbScale)
         }
     }
 }
@@ -121,7 +126,10 @@ internal fun GlassRangeSlider(
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     steps: Int = 0,
     onValueChangeFinished: (() -> Unit)? = null,
-    @Suppress("UNUSED_PARAMETER") colors: SliderColors? = null
+    activeTrackColor: Color? = null,
+    thumbColor: Color? = null,
+    disabledActiveTrackColor: Color? = null,
+    disabledThumbColor: Color? = null
 ) {
     val current by rememberUpdatedState(value)
     val onChange by rememberUpdatedState(onValueChange)
@@ -132,7 +140,11 @@ internal fun GlassRangeSlider(
     var dragging by remember { mutableStateOf(false) }
     var activeEnd by remember { mutableStateOf(false) }
     val thumbScale by animateFloatAsState(if (dragging) 1.12f else 1f, label = "glassRangeThumbScale")
-    val accent = MaterialTheme.colorScheme.primary
+    val accent = LocalAppColors.current.accent
+    val activeColor = if (enabled) activeTrackColor ?: accent
+    else disabledActiveTrackColor ?: activeTrackColor ?: accent
+    val currentThumbColor = if (enabled) thumbColor ?: accent
+    else disabledThumbColor ?: thumbColor ?: accent
 
     fun applyThumb(v: Float) {
         val cur = current
@@ -191,14 +203,14 @@ internal fun GlassRangeSlider(
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val alpha = if (enabled) 1f else 0.45f
-            drawGlassTrack(accent, alpha, steps)
+            drawGlassTrack(activeColor, alpha, steps)
             val pad = GlassThumbSize.toPx() / 2f
             val span = size.width - 2f * pad
             val xs = pad + frac(value.start) * span
             val xe = pad + frac(value.endInclusive) * span
-            drawGlassFill(accent, alpha, from = xs, to = xe)
-            drawGlassThumb(accent, alpha, xs, if (dragging && !activeEnd) thumbScale else 1f)
-            drawGlassThumb(accent, alpha, xe, if (dragging && activeEnd) thumbScale else 1f)
+            drawGlassFill(activeColor, alpha, from = xs, to = xe)
+            drawGlassThumb(currentThumbColor, alpha, xs, if (dragging && !activeEnd) thumbScale else 1f)
+            drawGlassThumb(currentThumbColor, alpha, xe, if (dragging && activeEnd) thumbScale else 1f)
         }
     }
 }

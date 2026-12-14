@@ -18,7 +18,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.RangeSlider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -327,11 +326,8 @@ internal fun LyricsVideoDialog(
                             onValueChange = { lineRange = it },
                             valueRange = 0f..(n - 1).toFloat(),
                             steps = (n - 2).coerceAtLeast(0),
-                            colors = SliderDefaults.colors(
-                                thumbColor = Accent,
-                                activeTrackColor = Accent,
-                                inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f)
-                            )
+                            thumbColor = Accent,
+                            activeTrackColor = Accent
                         )
                     }
                     LineInfoRow(label = "Início", line = syncedMain[i0], number = i0 + 1)

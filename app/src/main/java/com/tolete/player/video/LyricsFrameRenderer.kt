@@ -512,7 +512,7 @@ class LyricsFrameRenderer(
             }
 
             // {fal}/{asc}: a palavra sai da tela (cai/sobe), inclinando e esmaecendo perto do fim.
-            if (leaveEl >= 0f && anim != LyricAnimation.CRC) {
+            if (leaveEl >= 0f && anim != LyricAnimation.CRC && anim != LyricAnimation.DIV) {
                 c.translate(0f, LyricLeaveFx.leaveDy(anim, leaveEl, height / scale))
                 c.rotate(LyricLeaveFx.leaveRot(anim, leaveEl), x + segW / 2f, baseline - fontSize * 0.35f)
             }
@@ -590,7 +590,8 @@ class LyricsFrameRenderer(
                 }
             
             } else if (anim == LyricAnimation.DIV && leaveEl >= 0f) {
-                // {div}: ascensão divina com auréola e asas
+                // {div}: compõe palavra e ornamentos no mesmo Canvas transformado para que
+                // a auréola e as asas acompanhem a subida e a rotação da palavra no vídeo.
                 val core = text.trim()
                 if (core.isNotEmpty()) {
                     val lead = text.length - text.trimStart().length
@@ -602,8 +603,12 @@ class LyricsFrameRenderer(
                     val l0 = x + leadW
                     val gold = android.graphics.Color.rgb(255, 224, 138)
                     val tint = ColorUtils.blendARGB(lit, gold, 0.25f + 0.35f * (leaveEl / 500f).coerceIn(0f, 1f))
+                    c.save()
+                    c.translate(0f, LyricLeaveFx.leaveDy(anim, leaveEl, height / scale))
+                    c.rotate(LyricLeaveFx.leaveRot(anim, leaveEl), x + segW / 2f, baseline - fontSize * 0.35f)
                     drawText(c, text, x, baseline, tint, drawAlpha)
                     fx.drawDivine(c, l0, tTop, l0 + coreW, tBot, leaveEl, text.hashCode(), 1f, drawAlpha)
+                    c.restore()
                 }
 
             } else when {

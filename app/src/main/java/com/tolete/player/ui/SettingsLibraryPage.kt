@@ -382,11 +382,8 @@ internal fun LibraryPage(
                 onValueChange = { onMinDurationSecChange(it.toInt()) },
                 valueRange = 0f..50f,
                 steps = 49,
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = Color.White.copy(0.85f),
-                    inactiveTrackColor = Color.White.copy(0.25f)
-                )
+                thumbColor = Color.White,
+                activeTrackColor = Color.White.copy(0.85f)
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("0 (off)", fontSize = 11.sp, color = Color.White.copy(0.45f))

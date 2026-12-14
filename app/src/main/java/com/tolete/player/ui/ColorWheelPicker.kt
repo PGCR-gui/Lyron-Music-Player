@@ -162,11 +162,8 @@ fun ColorWheelPickerDialog(
                         value = alpha,
                         onValueChange = { alpha = it },
                         valueRange = 0f..1f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = pal.content,
-                            activeTrackColor = currentColor.copy(alpha = 1f),
-                            inactiveTrackColor = pal.content.copy(0.2f)
-                        )
+                        thumbColor = pal.content,
+                        activeTrackColor = currentColor.copy(alpha = 1f)
                     )
                 }
 

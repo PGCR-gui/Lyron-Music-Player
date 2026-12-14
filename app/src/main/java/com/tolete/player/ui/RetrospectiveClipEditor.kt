@@ -36,7 +36,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.RangeSlider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -471,11 +470,8 @@ private fun ClipEditorBody(
                     onValueChange = { lineRange = it },
                     valueRange = 0f..lastLine.toFloat(),
                     steps = (lineCount - 2).coerceAtLeast(0),
-                    colors = SliderDefaults.colors(
-                        thumbColor = accent,
-                        activeTrackColor = accent,
-                        inactiveTrackColor = onBg.copy(0.2f)
-                    )
+                    thumbColor = accent,
+                    activeTrackColor = accent
                 )
             }
             LyricLineRow("Início", lines[i0], i0 + 1, accent, onBg)

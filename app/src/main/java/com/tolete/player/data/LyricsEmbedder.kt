@@ -383,6 +383,8 @@ object LyricsEmbedder {
             if (ok) {
                 if (credit != null) LyricsCredit.mark(context, track.id, credit)
                 else LyricsCredit.clear(context, track.id)
+                // Avise telas abertas (Now Playing, popup etc.) após concluir a gravação.
+                LyricsAutoFetch.notifyChanged()
             }
             return ok
         } finally {
