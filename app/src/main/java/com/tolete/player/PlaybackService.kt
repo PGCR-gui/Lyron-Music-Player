@@ -1219,8 +1219,11 @@ class PlaybackService : MediaSessionService() {
                     val permitted = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M ||
                         Settings.canDrawOverlays(this@PlaybackService)
                     val id = player.currentMediaItem?.mediaId
-                    // Com o app aberto o popup também aparece; só some na tela Tocando agora.
-                    if (!enabled || !permitted || (appIsVisible && LyricsPopupOverlay.nowPlayingOpen)) {
+                    // O popup se esconde na interface do Now Playing, mas pode ser exibido
+                    // sobre o ProjectM fullscreen quando o usuário abre essa visualização.
+                    val suppressOnNowPlaying = appIsVisible && LyricsPopupOverlay.nowPlayingOpen &&
+                        !LyricsPopupOverlay.fullscreenVisualizerOpen
+                    if (!enabled || !permitted || suppressOnNowPlaying) {
                         LyricsPopupOverlay.hide()
                         if (lastNotifShown) {
                             LyricsPopupNotifier.cancel(applicationContext)

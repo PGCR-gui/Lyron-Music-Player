@@ -60,6 +60,10 @@ internal object LyricsPopupOverlay {
     @Volatile
     var nowPlayingOpen: Boolean = false
 
+    /** Ativo somente no ProjectM fullscreen; nesse modo o overlay de letras pode ficar visível. */
+    @Volatile
+    var fullscreenVisualizerOpen: Boolean = false
+
     /** Onda triangular 0..1..0 com período 2 (usada pelo tremor do {pop}, igual à tela Tocando agora). */
     private fun tri(x: Float): Float {
         val m = x % 2f
@@ -1248,6 +1252,8 @@ internal object LyricsPopupOverlay {
                 var alpha = if (pending) 1f else (elapsed / 120f).coerceIn(0f, 1f)
                 var color = if (pending) sec else fill
                 var shadow = false
+                var shdExtrudePx = 0f
+                var shdK = 0f
                 var text = w.text
                 var drawSize = size
                 var face = baseFace
@@ -1319,7 +1325,14 @@ internal object LyricsPopupOverlay {
                         color = lerpColor(fill, Color.rgb(255, 241, 194), k * 0.9f)
                         shadow = true
                     }
-                    LyricAnimation.SHD -> if (elapsed < 2300f) shadow = true
+                    LyricAnimation.SHD -> if (elapsed < 2300f) {
+                        val surge = (elapsed / 120f).coerceIn(0f, 1f)
+                        val settle = (elapsed / 450f).coerceIn(0f, 1f)
+                        val out = if (elapsed > 1900f) ((elapsed - 1900f) / 400f).coerceIn(0f, 1f) else 0f
+                        shdK = surge * (1f - out)
+                        shdExtrudePx = (15f - 7f * settle) * d * shdK
+                        shadow = true
+                    }
                     LyricAnimation.ECO -> ghost = true
                     LyricAnimation.TYP -> text = w.text.take(((elapsed / 40f).toInt() + 1).coerceIn(0, w.text.length))
                     LyricAnimation.DES -> {
@@ -1420,6 +1433,18 @@ internal object LyricsPopupOverlay {
                         canvas.drawText(text, left + (5f + 14f * kk) * d * e, baseline + (3f + 9f * kk) * d * e, paint)
                     }
                 }
+                if (anim == LyricAnimation.SHD && shdExtrudePx > 0.5f && shdK > 0f) {
+                    paint.clearShadowLayer()
+                    paint.style = Paint.Style.FILL
+                    paint.strokeWidth = 0f
+                    paint.color = lerpColor(fill, Color.BLACK, 0.55f)
+                    paint.alpha = (255f * 0.9f * shdK * a).toInt().coerceIn(0, 255)
+                    val steps = (shdExtrudePx / 1.5f).toInt().coerceIn(2, 18)
+                    for (i in steps downTo 1) {
+                        val dd = shdExtrudePx * i / steps
+                        canvas.drawText(text, left + dd * 0.6f, baseline + dd * 0.8f, paint)
+                    }
+                }
                 if (strokePx > 0f) {
                     paint.clearShadowLayer()
                     paint.style = Paint.Style.STROKE
@@ -1431,7 +1456,12 @@ internal object LyricsPopupOverlay {
                     paint.style = Paint.Style.FILL
                     paint.strokeWidth = 0f
                 }
-                if (shadow) paint.setShadowLayer(12f * d, 0f, 4f * d, Color.argb((200 * a).toInt().coerceIn(0, 255), 0, 0, 0))
+                if (shadow && anim == LyricAnimation.SHD) {
+                    paint.setShadowLayer(
+                        7f * d * shdK, shdExtrudePx * 0.6f, shdExtrudePx * 0.8f,
+                        Color.argb((153f * shdK * a).toInt().coerceIn(0, 255), 0, 0, 0)
+                    )
+                } else if (shadow) paint.setShadowLayer(12f * d, 0f, 4f * d, Color.argb((200 * a).toInt().coerceIn(0, 255), 0, 0, 0))
                 else if (strokePx <= 0f) paint.setShadowLayer(5f * d, 0f, 2f * d, Color.argb((190 * a).toInt().coerceIn(0, 255), 0, 0, 0))
                 else paint.clearShadowLayer()
                 paint.style = Paint.Style.FILL
@@ -1803,24 +1833,26 @@ internal object LyricsPopupOverlay {
                                 paint.setShadowLayer(shR, shDx, shDy, shCol)
                             }
                             LyricAnimation.SHD -> if (elapsed < 2300f) {
-                                // Sombra longa: surge de supetão, assenta e some (cópias na diagonal + sombra suave).
+                                // Mesma curva, cor, extrusão e sombra de {shd} da tela Tocando agora.
                                 val surge = (elapsed / 120f).coerceIn(0f, 1f)
                                 val settle = (elapsed / 450f).coerceIn(0f, 1f)
                                 val out = if (elapsed > 1900f) ((elapsed - 1900f) / 400f).coerceIn(0f, 1f) else 0f
                                 val k = surge * (1f - out)
-                                val len = (0.30f - 0.14f * settle) * textSizePx * k
-                                val steps = (len / 1.5f).toInt().coerceIn(2, 18)
-                                val baseA = paint.alpha
+                                val extrudePx = (15f - 7f * settle) * resources.displayMetrics.density * k
+                                val steps = (extrudePx / 1.5f).toInt().coerceIn(2, 18)
                                 paint.style = Paint.Style.FILL
-                                paint.color = Color.argb((230 * k).toInt().coerceIn(0, 255), 0, 0, 0)
+                                paint.strokeWidth = 0f
+                                paint.color = lerpColor(primary, Color.BLACK, 0.55f)
+                                paint.alpha = (255f * 0.9f * k).toInt().coerceIn(0, 255)
                                 for (i in steps downTo 1) {
-                                    val dd = len * i / steps
+                                    val dd = extrudePx * i / steps
                                     canvas.drawText(part.text, drawX + dd * 0.6f, drawY + dd * 0.8f, paint)
                                 }
-                                paint.alpha = baseA
+                                paint.alpha = 255
                                 shadowOn = true
-                                shR = 0.14f * textSizePx * k; shDx = len * 0.6f; shDy = len * 0.8f
-                                shCol = Color.argb((150 * k).toInt().coerceIn(0, 255), 0, 0, 0)
+                                shR = 7f * resources.displayMetrics.density * k
+                                shDx = extrudePx * 0.6f; shDy = extrudePx * 0.8f
+                                shCol = Color.argb((153f * k).toInt().coerceIn(0, 255), 0, 0, 0)
                                 if (shR > 0.5f) paint.setShadowLayer(shR, shDx, shDy, shCol)
                             }
                             LyricAnimation.BLE -> {

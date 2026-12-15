@@ -445,49 +445,75 @@ internal fun GlassLensContent(
 
     fun rowCenter(r: GlassLensRegistry.Row) = r.screenTop - sourceOrigin.y + r.height / 2f
 
-    fun visibleRows(): List<GlassLensRegistry.Row> = registry.rows.filter { row ->
-        row.height > 0f && rowCenter(row) in 0f..panelSize.height.toFloat()
-    }
+    // As funções abaixo rodam a cada quadro durante o arraste (layout + draw chamam pillH/pillTop
+    // várias vezes). Por isso usam laços simples, sem criar listas (filter/ifEmpty/minBy), para
+    // não gerar lixo para o GC. O comportamento é o mesmo de antes: linhas visíveis têm
+    // prioridade; se nenhuma estiver visível, vale qualquer linha já medida.
 
     fun nearestRow(y: Float): GlassLensRegistry.Row? {
-        val candidates = visibleRows().ifEmpty { registry.rows }
-        var best: GlassLensRegistry.Row? = null
-        var bestDist = Float.MAX_VALUE
-        for (r in candidates) {
+        val panelH = panelSize.height.toFloat()
+        var bestVisible: GlassLensRegistry.Row? = null
+        var bestVisibleDist = Float.MAX_VALUE
+        var bestAny: GlassLensRegistry.Row? = null
+        var bestAnyDist = Float.MAX_VALUE
+        val rows = registry.rows
+        for (i in rows.indices) {
+            val r = rows[i]
             if (r.height <= 0f) continue
-            val d = abs(rowCenter(r) - y)
-            if (d < bestDist) {
-                bestDist = d
-                best = r
-            }
+            val c = rowCenter(r)
+            val d = abs(c - y)
+            if (d < bestAnyDist) { bestAnyDist = d; bestAny = r }
+            if (c in 0f..panelH && d < bestVisibleDist) { bestVisibleDist = d; bestVisible = r }
         }
-        return best
+        return bestVisible ?: bestAny
     }
 
     /** Mantém o centro da pílula entre a primeira e a última linha do menu. */
     fun clampToRows(y: Float): Float {
-        val candidates = visibleRows().ifEmpty { registry.rows }
-        var lo = Float.MAX_VALUE
-        var hi = -Float.MAX_VALUE
-        for (r in candidates) {
+        val panelH = panelSize.height.toFloat()
+        var visLo = Float.MAX_VALUE
+        var visHi = -Float.MAX_VALUE
+        var anyLo = Float.MAX_VALUE
+        var anyHi = -Float.MAX_VALUE
+        val rows = registry.rows
+        for (i in rows.indices) {
+            val r = rows[i]
             if (r.height <= 0f) continue
             val c = rowCenter(r)
-            if (c < lo) lo = c
-            if (c > hi) hi = c
+            if (c < anyLo) anyLo = c
+            if (c > anyHi) anyHi = c
+            if (c in 0f..panelH) {
+                if (c < visLo) visLo = c
+                if (c > visHi) visHi = c
+            }
         }
+        val lo = if (visLo <= visHi) visLo else anyLo
+        val hi = if (visLo <= visHi) visHi else anyHi
         return if (lo > hi) y else y.coerceIn(lo, hi)
     }
 
     /** Retorna a direção quando a pílula está junto à primeira/última linha visível. */
     fun edgeDirectionFor(y: Float): Int {
         if (panelSize.height <= 0) return 0
-        val visible = visibleRows()
-        val first = visible.minByOrNull { rowCenter(it) } ?: return 0
-        val last = visible.maxByOrNull { rowCenter(it) } ?: return 0
-        if (first === last) return if (y < panelSize.height / 2f) -1 else 1
+        val panelH = panelSize.height.toFloat()
+        var first: GlassLensRegistry.Row? = null
+        var last: GlassLensRegistry.Row? = null
+        var firstC = Float.MAX_VALUE
+        var lastC = -Float.MAX_VALUE
+        val rows = registry.rows
+        for (i in rows.indices) {
+            val r = rows[i]
+            if (r.height <= 0f) continue
+            val c = rowCenter(r)
+            if (c !in 0f..panelH) continue
+            if (c < firstC) { firstC = c; first = r }
+            if (c > lastC) { lastC = c; last = r }
+        }
+        if (first == null || last == null) return 0
+        if (first === last) return if (y < panelH / 2f) -1 else 1
 
-        val topDistance = abs(y - rowCenter(first))
-        val bottomDistance = abs(y - rowCenter(last))
+        val topDistance = abs(y - firstC)
+        val bottomDistance = abs(y - lastC)
         val nearTop = topDistance <= first.height * 0.55f
         val nearBottom = bottomDistance <= last.height * 0.55f
         return when {

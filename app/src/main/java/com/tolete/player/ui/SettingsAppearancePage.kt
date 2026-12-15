@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -1093,11 +1094,20 @@ private fun FontDropdownSelector(
         AppDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            modifier = Modifier.widthIn(min = 250.dp, max = 340.dp),
+            modifier = Modifier
+                .widthIn(min = 250.dp, max = 340.dp)
+                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.70f).dp),
             scrollState = rememberScrollState(),
             shape = RoundedCornerShape(24.dp)
         ) {
             Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                if (onLoadFont != null && loadLabel != null) {
+                    FontMenuOption(loadLabel, selected = false, onClick = {
+                        expanded = false
+                        onLoadFont()
+                    }, action = true)
+                    HorizontalDivider(color = Color.White.copy(0.12f), modifier = Modifier.padding(vertical = 5.dp))
+                }
                 FontMenuOption(
                     label = systemLabel,
                     selected = selectedPath.isNullOrBlank() || selectedPath == "system",
@@ -1121,13 +1131,6 @@ private fun FontDropdownSelector(
                             expanded = false
                         })
                     }
-                }
-                if (onLoadFont != null && loadLabel != null) {
-                    HorizontalDivider(color = Color.White.copy(0.12f), modifier = Modifier.padding(vertical = 5.dp))
-                    FontMenuOption(loadLabel, selected = false, onClick = {
-                        expanded = false
-                        onLoadFont()
-                    }, action = true)
                 }
             }
         }

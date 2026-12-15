@@ -244,8 +244,7 @@ object AudioTap {
     }
 
     /**
-     * Como [snapshotRecent], mas deslocado [advanceFrames] para o futuro (adiantamento).
-     * Útil para a waveform ao vivo da seekbar acompanhar o áudio com 0,5 s de antecipação.
+     * Como [snapshotRecent], mas deslocado [advanceFrames] frames para o futuro.
      * Se não houver frames futuros suficientes, usa o máximo disponível.
      */
     fun snapshotRecentAhead(out: FloatArray, maxFrames: Int, advanceFrames: Int): Int {

@@ -169,12 +169,9 @@ class LyricsFrameRenderer(
         .sortedBy { it.timeMs }
     private val starts = LongArray(lines.size) { lines[it].timeMs }
 
-    /**
-     * Linhas principais sincronizadas, INCLUINDO as que só têm efeito de linha ({fwk}, {rai}…) e texto
-     * vazio (que ficam de fora de [lines]). Serve para saber qual efeito de linha está ativo em cada instante.
-     */
+    /** Linhas principais sincronizadas, inclusive vazias; delimitam o início e o fim dos efeitos de linha. */
     private val stageTimeline: List<LyricLine> = rawLines
-        .filter { it.timeMs >= 0 && !it.isTranslation && !it.isBackground && (it.text.isNotBlank() || it.stageEffect != LyricStageEffect.NONE) }
+        .filter { it.timeMs >= 0 && !it.isTranslation && !it.isBackground }
         .sortedBy { it.timeMs }
     private val hasStageFx: Boolean = stageTimeline.any { it.stageEffect != LyricStageEffect.NONE }
     private val fx = LyricFxPainter()
@@ -233,13 +230,21 @@ class LyricsFrameRenderer(
 
     /** Desenha (em pixels, sem a escala de projeto) o efeito da linha principal ativa, com saída suave de 400 ms. */
     private fun drawStageFx(c: Canvas, tMs: Long) {
-        var current = -1      // última linha principal que já começou
         var withFx = -1       // última linha principal COM efeito que já começou
+        var fadeOutStartMs = -1L
         for (i in stageTimeline.indices) {
             val l = stageTimeline[i]
             if (l.timeMs > tMs) break
-            current = i
-            if (l.stageEffect != LyricStageEffect.NONE) withFx = i
+            if (l.stageEffect != LyricStageEffect.NONE) {
+                if (withFx < 0 || stageTimeline[withFx].stageEffect != l.stageEffect || fadeOutStartMs >= 0L) {
+                    withFx = i
+                }
+                fadeOutStartMs = -1L
+            } else if (withFx >= 0 && fadeOutStartMs < 0L) {
+                // Começa a saída na primeira linha sem efeito; linhas NONE posteriores
+                // não reiniciam o temporizador e, portanto, não fazem o efeito piscar.
+                fadeOutStartMs = l.timeMs
+            }
         }
         if (withFx < 0) return
         val line = stageTimeline[withFx]
@@ -249,8 +254,8 @@ class LyricsFrameRenderer(
             while (chain > 0 && stageTimeline[chain - 1].stageEffect == LyricStageEffect.CELESTIAL) chain--
         }
         val base = stageTimeline[chain]
-        val alpha = if (current == withFx) 1f
-        else (1f - (tMs - stageTimeline[current].timeMs) / 400f).coerceIn(0f, 1f)
+        val alpha = if (fadeOutStartMs < 0L) 1f
+        else (1f - (tMs - fadeOutStartMs) / 400f).coerceIn(0f, 1f)
         if (alpha <= 0.01f) return
         // Densidade equivalente a um celular (~390dp na menor dimensão) para os efeitos terem o mesmo tamanho.
         val density = min(width, height) / 390f

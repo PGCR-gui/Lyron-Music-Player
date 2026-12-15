@@ -303,6 +303,25 @@ internal fun AboutPage(onOpenChangelog: () -> Unit = {}, onOpenLicenses: () -> U
 
 internal val changelogEntries = listOf(
    ChangelogEntry(
+        code = "378",
+        version = "1.6",
+        changes = listOf(
+            "Letras pop up agora aparecem no Visualizador em Tela Cheia",
+            "Correção de efeito de sombra em letras pop up",
+            "Adicionados controles de fim individuais para cada palavra do editor",
+            "Animação de seekbars com waveforms alterada",
+            "Correção do efeito no gerador de vídeo para que linhas sem efeito não façam o efeito reaparecer brevemente.",
+            "Fade out de 400 ms dos efeitos no Now Playing quando a linha seguinte não tem efeito.",
+            "Adicionado preview de linha ao clicar e segurar no botão de play numa caixa de linha do editor",
+            "Clicar no botão de fechar do mini player externo agora para a música",
+            "Cor dos sliders de vidro alteradas para cor padrão do tema escolhido no app",
+            "Tema de seekbar baseado nos sliders de vidro do app",
+            "Otimizações na exibição de letras",
+            "Correções nos layouts de menus",
+            "Otimizações gerais no app"
+        )
+   ),
+   ChangelogEntry(
         code = "377",
         version = "1.5.7",
         changes = listOf(
@@ -313,25 +332,6 @@ internal val changelogEntries = listOf(
             "Transição entre presets e foto no Wallpaper suavizada",
             "Adicionada foto padrão para wallpaper (origem desconhecida)",
             "Novo modo de visualizador em tela cheia adicionado"
-         )
-    ),        
-   ChangelogEntry(
-        code = "375",
-        version = "1.5",
-        changes = listOf(
-            "Mudado comportamento do app ao trocar de presets manualmente: agora não bloqueia sempre que trocar um preset",
-            "O Visualizador agora salva qual o último preset em exibição antes de trocar de tela",
-            "O timer de troca de presets agora conta somente o tempo em que um preset está de fato sendo visualizado",
-            "Animação de Congelar das letras alterada para congelar de fato",
-            "Resolvido problema que limitava reprodução de arquivos dsf à 48 khz",
-            "Alterada a opção de Ordem Alfabética pela primeira letra; agora ela também ignora caracteres como kanji, hiragana, katakana, hangul na organização de biblioteca",
-            "Mudada a forma como os créditos de letra são salvos; agora os créditos são salvos nas próprias letras",
-            "Adaptação no pop up de changelog para textos grandes",
-            "Sliders do app trocados",
-            "Mudança pequena nas configurações do editor de tags",
-            "Artistas, Álbuns, Gêneros e Caminho do Arquivo se tornaram clicáveis em Informações Técnicas",
-            "MINIJOGOS --> O app agora tem 7 minijogos offline baseados na biblioteca do próprio usuário",
-            "LYRON WALLPAPER --> O app agora tem a função de Live Wallpaper que mostra presets .milk quando toca música e uma foto padrão escolhida pelo usuário quando não toca. Acessível pelas configurações do Visualizador."
         )
    ),
    ChangelogEntry(
@@ -806,6 +806,13 @@ internal val changelogEntries = listOf(
 @Composable
 internal fun ChangelogPage() {
     val entries = changelogEntries
+    val context = LocalContext.current
+    val secretPrefs = remember(context) {
+        context.getSharedPreferences("tolete", android.content.Context.MODE_PRIVATE)
+    }
+    var newGlassTapCount by remember(secretPrefs) {
+        mutableIntStateOf(secretPrefs.getInt("secret_new_glass_157_taps", 0))
+    }
     LazyColumn(
         Modifier
             .fillMaxSize()
@@ -820,6 +827,21 @@ internal fun ChangelogPage() {
                     .clip(RoundedCornerShape(16.dp))
                     .background(Color.White.copy(0.08f))
                     .border(1.dp, Color.White.copy(0.12f), RoundedCornerShape(16.dp))
+                    .then(
+                        if (e.version == "New Glass!" && e.code == "157") {
+                            Modifier.clickable(interactionSource = null, indication = null) {
+                                if (!secretPrefs.getBoolean(SecretFeature.ANIMATED_COVER.preferenceKey, false)) {
+                                    newGlassTapCount = (newGlassTapCount + 1).coerceAtMost(12)
+                                    secretPrefs.edit()
+                                        .putInt("secret_new_glass_157_taps", newGlassTapCount)
+                                        .apply()
+                                    if (newGlassTapCount >= 12) {
+                                        SecretFeatureRegistry.unlock(context, SecretFeature.ANIMATED_COVER)
+                                    }
+                                }
+                            }
+                        } else Modifier
+                    )
                     .padding(16.dp)
             ) {
                 Text(
@@ -992,12 +1014,6 @@ internal fun FontCreditsPage() {
             "Khurasan (Khurasan Studio)",
             "100% gratuita para uso pessoal e comercial",
             "khurasantype@gmail.com · www.khurasanstudio.com"
-        ),
-        FontCredit(
-            "Unifont Ex Mono",
-            "stgiga",
-            "Domínio público / GPL / OFL (conforme readme)",
-            "Informações adicionais limitadas no pacote"
         ),
     )
     Column(

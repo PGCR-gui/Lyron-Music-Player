@@ -3,6 +3,7 @@ package com.tolete.player.ui
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -42,6 +44,8 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -372,7 +376,14 @@ private fun AppDialogBody(
     }
 }
 
-/** Menu suspenso compartilhado, com paleta temática ou lente de vidro conforme a preferência. */
+/**
+ * Menu suspenso compartilhado, com paleta temática ou lente de vidro conforme a preferência.
+ *
+ * No estilo Vidro com lente, a rolagem fica DENTRO da pílula ([GlassLensContent]), igual ao menu
+ * de multisseleção de faixas: a pílula fica presa à área visível, comanda a rolagem quando chega
+ * na primeira/última linha e o conteúdo desliza por baixo dela. O [DropdownMenu] do Material
+ * rolaria o painel inteiro (pílula junto), então ele recebe um estado de rolagem próprio e inerte.
+ */
 @Composable
 fun AppDropdownMenu(
     expanded: Boolean,
@@ -383,6 +394,7 @@ fun AppDropdownMenu(
     properties: PopupProperties = PopupProperties(focusable = true),
     shape: Shape = MaterialTheme.shapes.extraSmall,
     lensEnabled: Boolean = true,
+    maxMenuHeight: Dp = (LocalConfiguration.current.screenHeightDp * 0.70f).dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
     AppMenuTheme {
@@ -390,12 +402,15 @@ fun AppDropdownMenu(
         val style = LocalMenuVisualStyle.current
         val backdrop = LocalGlassBackdrop.current
         val glass = style == MenuVisualStyle.GLASS && backdrop != null
+        val lens = glass && lensEnabled && GlassConfig.quality != GlassQuality.LIGHT
+        // Com a lente, a rolagem do Material fica inerte (a de verdade é a de dentro da pílula).
+        val outerScroll = if (lens) rememberScrollState() else scrollState
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = onDismissRequest,
-            modifier = modifier,
+            modifier = if (lens) modifier.heightIn(max = maxMenuHeight) else modifier,
             offset = offset,
-            scrollState = scrollState,
+            scrollState = outerScroll,
             properties = properties,
             shape = shape,
             containerColor = if (glass) Color.Transparent else p.container,
@@ -408,7 +423,11 @@ fun AppDropdownMenu(
                         backdrop = backdrop!!,
                         sourceOrigin = LocalGlassBackdropOrigin.current,
                         shape = shape,
-                        modifier = Modifier.widthIn(min = 112.dp),
+                        modifier = Modifier
+                            .widthIn(min = 112.dp)
+                            // 16.dp = padding vertical do DropdownMenu; assim o painel nunca
+                            // passa do limite e a rolagem externa nunca tem o que rolar.
+                            .heightIn(max = (maxMenuHeight - 16.dp).coerceAtLeast(120.dp)),
                         style = GlassStyle.Panel.copy(
                             refraction = 5.dp,
                             edgeWidth = 12.dp,
@@ -416,8 +435,10 @@ fun AppDropdownMenu(
                             dispersion = 0.15f
                         )
                     ) {
-                        if (lensEnabled && GlassConfig.quality != GlassQuality.LIGHT) {
-                            GlassLensContent(scrollState = scrollState) { Column(content = content) }
+                        if (lens) {
+                            GlassLensContent(scrollState = scrollState) {
+                                Column(Modifier.verticalScroll(scrollState), content = content)
+                            }
                         } else {
                             Column(content = content)
                         }

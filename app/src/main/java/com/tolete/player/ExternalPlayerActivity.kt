@@ -112,7 +112,11 @@ class ExternalPlayerActivity : ComponentActivity() {
                                     viewModel.seekTo((fraction * duration).toLong())
                                 }
                             },
-                            onDismiss = { finish() },
+                            onDismiss = {
+                                // Fechar o mini player externo também interrompe o áudio.
+                                viewModel.pausePlayback()
+                                finish()
+                            },
                             onOpenFull = { openNowPlaying(externalTrackId) }
                         )
                     }

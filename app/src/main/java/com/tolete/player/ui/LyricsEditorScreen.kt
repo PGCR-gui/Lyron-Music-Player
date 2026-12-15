@@ -98,9 +98,11 @@ import com.tolete.player.data.Track
 import java.io.File
 import kotlin.math.roundToLong
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.common.util.UnstableApi
 
 /**
@@ -182,8 +184,17 @@ fun LyricsEditorScreen(
         )
     }
 
-    val editorPlayer = remember(track.id) { createEditorPreviewPlayer(editorContext, track) }
+    val editorPlayer = remember(track.id) {
+        createEditorPreviewPlayer(editorContext, track).also {
+            // O player padrão pode buscar no sync point mais próximo, deslocando os timestamps.
+            it.setSeekParameters(SeekParameters.EXACT)
+        }
+    }
     var previewIsPlaying by remember(track.id) { mutableStateOf(editorPlayer.isPlaying) }
+    val editorScope = rememberCoroutineScope()
+    val linePreviewJob = remember(editorPlayer) { arrayOfNulls<Job>(1) }
+    var linePreviewIndex by remember(track.id) { mutableStateOf<Int?>(null) }
+    var linePreviewGeneration by remember(track.id) { mutableStateOf(0) }
     DisposableEffect(editorPlayer) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -192,6 +203,7 @@ fun LyricsEditorScreen(
         }
         editorPlayer.addListener(listener)
         onDispose {
+            linePreviewJob[0]?.cancel()
             editorPlayer.removeListener(listener)
             editorPlayer.release()
         }
@@ -255,8 +267,8 @@ fun LyricsEditorScreen(
         }
     }
     var position by remember(track.id) { mutableLongStateOf(editorPlayer.currentPosition) }
-    // Editor manual de tempo (long-press no relógio)
-    var manualTimeTarget by remember { mutableStateOf<Pair<Int, Int?>?>(null) } // lineIndex to wordIndex?
+    // Editor manual de tempo (long-press nos controles de linha/palavra/fim da palavra)
+    var manualTimeTarget by remember { mutableStateOf<ManualTimeTarget?>(null) }
     var manualTimeMs by remember { mutableLongStateOf(0L) }
     var animationTarget by remember { mutableStateOf<AnimationTarget?>(null) }
     /** Pré-visualização em tela cheia ao segurar um efeito (5 s em fundo preto). */
@@ -456,11 +468,14 @@ fun LyricsEditorScreen(
     }
     fun estimateEditorPosition(nowNs: Long, playerPositionMs: Long): Long {
         val playerPosition = playerPositionMs.coerceIn(0L, duration)
-        if (!previewIsPlaying) return playerPosition
+        if (!editorPlayer.isPlaying) return playerPosition
         val elapsedNs = (nowNs - playbackPositionSample[1]).coerceIn(0L, 250_000_000L)
         val extrapolated = playbackPositionSample[0] +
             (elapsedNs / 1_000_000.0 * editorPlayer.playbackParameters.speed.toDouble()).roundToLong()
-        return maxOf(playerPosition, extrapolated).coerceIn(0L, duration)
+        // O relógio monotônico suaviza atualizações espaçadas do ExoPlayer, mas não deve
+        // adiantar a letra centenas de ms enquanto um seek ainda está sendo processado.
+        val smoothed = extrapolated.coerceIn(playerPosition, (playerPosition + 40L).coerceAtMost(duration))
+        return maxOf(playerPosition, smoothed)
     }
     fun captureEditorPositionMs(): Long {
         val nowNs = android.os.SystemClock.elapsedRealtimeNanos()
@@ -480,6 +495,69 @@ fun LyricsEditorScreen(
             .getLong("lyrics_editor_sync_lead_ms", 0L)
             .coerceIn(0L, 300L)
         return (captureEditorPositionMs() - lead).coerceAtLeast(0L)
+    }
+
+    fun cancelLinePreview(pause: Boolean = false) {
+        linePreviewGeneration++
+        linePreviewJob[0]?.cancel()
+        linePreviewJob[0] = null
+        linePreviewIndex = null
+        if (pause) editorPlayer.pause()
+    }
+
+    /** Segurar Play faz uma pré-escuta isolada da linha até seu fim conhecido ou a próxima linha. */
+    fun previewLine(index: Int) {
+        val line = lines.getOrNull(index) ?: return
+        val startMs = if (line.timeMs >= 0L) line.timeMs
+        else line.words.firstOrNull { it.timeMs >= 0L }?.timeMs ?: return
+        val start = startMs.coerceIn(0L, duration)
+        if (start >= duration) return
+        val wordEnd = line.words.mapNotNull { it.endMs.takeIf { end -> end > start } }.maxOrNull()
+        val nextLineStart = lines.drop(index + 1).mapNotNull { next ->
+            next.timeMs.takeIf { it > start }
+                ?: next.words.firstOrNull { it.timeMs > start }?.timeMs
+        }.minOrNull()
+        val explicitEnd = listOfNotNull(
+            line.endMs.takeIf { it > start },
+            wordEnd,
+            nextLineStart
+        ).minOrNull()
+        val end = (explicitEnd ?: (start + 5_000L)).coerceAtMost(duration).coerceAtLeast(start + 1L)
+        linePreviewJob[0]?.cancel()
+        linePreviewGeneration++
+        val generation = linePreviewGeneration
+        linePreviewIndex = index
+        editorPlayer.seekTo(start)
+        reanchorEditorPosition(start)
+        editorPlayer.play()
+        linePreviewJob[0] = editorScope.launch {
+            try {
+                var playbackStarted = false
+                val startDeadlineMs = android.os.SystemClock.elapsedRealtime() + 5_000L
+                while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                    if (!editorPlayer.playWhenReady && !editorPlayer.isPlaying) break
+                    if (editorPlayer.isPlaying) {
+                        playbackStarted = true
+                        if (editorPlayer.currentPosition >= end) {
+                            editorPlayer.pause()
+                            break
+                        }
+                    }
+                    if (editorPlayer.playbackState == Player.STATE_ENDED ||
+                        (!playbackStarted && android.os.SystemClock.elapsedRealtime() >= startDeadlineMs)
+                    ) {
+                        editorPlayer.pause()
+                        break
+                    }
+                    kotlinx.coroutines.delay(8L)
+                }
+            } finally {
+                if (linePreviewGeneration == generation) {
+                    linePreviewIndex = null
+                    linePreviewJob[0] = null
+                }
+            }
+        }
     }
 
     LaunchedEffect(editorPlayer, previewIsPlaying, playbackSpeed) {
@@ -1017,10 +1095,30 @@ fun LyricsEditorScreen(
                             ).show()
                             return@IconButton
                         }
-                        // Preenche endMs de palavras e linhas — mesmo pós-processamento do parse de LRC baixado,
-                        // para o karaokê ter a mesma suavidade nas letras sincronizadas manualmente.
+                        // End individual inferido para palavras sem fim manual válido: fecha 50 ms
+                        // antes da próxima palavra sincronizada na letra (inclusive noutra linha).
                         val normalized = LyricsFormat.normalizeBackgroundLines(out)
-                        pendingSave = com.tolete.player.data.LyricsExtractor.finalizeLyricsTimings(normalized)
+                        val timedWordStarts = normalized.asSequence()
+                            .flatMap { it.words.asSequence() }
+                            .mapNotNull { it.timeMs.takeIf { time -> time >= 0L } }
+                            .distinct()
+                            .sorted()
+                            .toList()
+                        val nextWordStartByTime = timedWordStarts.zipWithNext().toMap()
+                        val withInferredWordEnds = normalized.map { line ->
+                            line.copy(words = line.words.map { word ->
+                                if (word.timeMs < 0L || word.endMs > word.timeMs) {
+                                    word
+                                } else {
+                                    val nextStart = nextWordStartByTime[word.timeMs]
+                                    val inferredEnd = nextStart?.let { (it - 50L).coerceAtLeast(word.timeMs + 1L) }
+                                    if (inferredEnd != null) word.copy(endMs = inferredEnd) else word
+                                }
+                            })
+                        }
+                        // finalizeLyricsTimings mantém os fins manuais válidos e completa os
+                        // casos sem próxima palavra, além de inferir o fim das linhas.
+                        pendingSave = com.tolete.player.data.LyricsExtractor.finalizeLyricsTimings(withInferredWordEnds)
                     },
                     modifier = Modifier
                         .size(40.dp)
@@ -1276,11 +1374,13 @@ fun LyricsEditorScreen(
                             },
                             onPlayLine = {
                                 if (line.timeMs >= 0) {
+                                    cancelLinePreview()
                                     editorPlayer.seekTo(line.timeMs)
                                     reanchorEditorPosition(line.timeMs)
                                     if (!previewIsPlaying) editorPlayer.play()
                                 }
                             },
+                            onLongPlayLine = { previewLine(index) },
                             onSync = {
                                 val t = captureSyncPositionMs()
                                 lines[index] = line.copy(timeMs = t)
@@ -1296,7 +1396,7 @@ fun LyricsEditorScreen(
                                 }
                             },
                             onLongSync = {
-                                manualTimeTarget = index to null
+                                manualTimeTarget = ManualTimeTarget(lineIndex = index)
                                 manualTimeMs = if (line.timeMs >= 0) line.timeMs else captureSyncPositionMs()
                             },
                             onToggleBackground = {
@@ -1375,18 +1475,20 @@ fun LyricsEditorScreen(
                             onPlayLine = {
                                 val time = lines[index].timeMs
                                 if (time >= 0) {
+                                    cancelLinePreview()
                                     editorPlayer.seekTo(time)
                                     reanchorEditorPosition(time)
-                                    if (!previewIsPlaying) editorPlayer.play()
+                                    editorPlayer.play()
                                 }
                             },
+                            onLongPlayLine = { previewLine(index) },
                             onLineSync = { coords ->
                                 val t = captureSyncPositionMs()
                                 lines[index] = lines[index].copy(timeMs = t)
                                 autoScrollWordList(coords)
                             },
                             onLongLineSync = {
-                                manualTimeTarget = index to null
+                                manualTimeTarget = ManualTimeTarget(lineIndex = index)
                                 manualTimeMs = if (lines[index].timeMs >= 0) lines[index].timeMs else captureSyncPositionMs()
                             },
                             onWordSync = { wordIndex, coords ->
@@ -1396,7 +1498,9 @@ fun LyricsEditorScreen(
                                 if (wordIndex in newWords.indices) {
                                     newWords[wordIndex] = newWords[wordIndex].copy(timeMs = t)
                                     val adjusted = el.copy(words = newWords).rebuildTextFromWords().autoAdjustLineTime()
-                                    lines[index] = adjusted
+                                    val firstWordShouldSetLine = wordIndex == 0 &&
+                                        (el.timeMs < 0L || el.timeMs > t)
+                                    lines[index] = if (firstWordShouldSetLine) adjusted.copy(timeMs = t) else adjusted
                                     // Auto-scroll quando a palavra sincronizada está no fim da tela
                                     autoScrollWordList(coords)
                                 }
@@ -1404,22 +1508,32 @@ fun LyricsEditorScreen(
                             onLongWordSync = { wordIndex ->
                                 val el = lines[index].ensureWords()
                                 val t = el.words.getOrNull(wordIndex)?.timeMs ?: -1L
-                                manualTimeTarget = index to wordIndex
+                                manualTimeTarget = ManualTimeTarget(lineIndex = index, wordIndex = wordIndex)
                                 manualTimeMs = if (t >= 0) t else captureSyncPositionMs()
                             },
-                            onLastWordEndSync = {
+                            onWordEndSync = { wordIndex ->
                                 val t = captureSyncPositionMs()
                                 val el = lines[index].ensureWords()
                                 val newWords = el.words.toMutableList()
-                                if (newWords.isNotEmpty()) {
-                                    val last = newWords.lastIndex
-                                    // endMs só faz sentido se for depois do início da palavra (ou da linha)
-                                    val minStart = newWords[last].timeMs.takeIf { it >= 0 }
-                                        ?: el.timeMs.takeIf { it >= 0 }
-                                        ?: 0L
-                                    newWords[last] = newWords[last].copy(endMs = t.coerceAtLeast(minStart))
+                                if (wordIndex in newWords.indices) {
+                                    val word = newWords[wordIndex]
+                                    val minStart = word.timeMs.takeIf { it >= 0L }
+                                        ?: el.timeMs.takeIf { it >= 0L }
+                                    val end = if (minStart != null) t.coerceAtLeast(minStart + 1L)
+                                    else t.coerceAtLeast(1L)
+                                    newWords[wordIndex] = word.copy(endMs = end)
                                     lines[index] = el.copy(words = newWords)
                                 }
+                            },
+                            onLongWordEndSync = { wordIndex ->
+                                val el = lines[index].ensureWords()
+                                val end = el.words.getOrNull(wordIndex)?.endMs ?: -1L
+                                manualTimeTarget = ManualTimeTarget(
+                                    lineIndex = index,
+                                    wordIndex = wordIndex,
+                                    isEnd = true
+                                )
+                                manualTimeMs = if (end >= 0L) end else captureSyncPositionMs()
                             },
                             onOpenAnimationMenu = { wordIndex ->
                                 animationTarget = AnimationTarget(lineIndex = index, wordIndex = wordIndex)
@@ -1687,12 +1801,18 @@ fun LyricsEditorScreen(
 
             // Diálogo de tempo manual (long-press no relógio)
             if (manualTimeTarget != null) {
-                val (lineIdx, wordIdx) = manualTimeTarget!!
+                val target = manualTimeTarget!!
+                val lineIdx = target.lineIndex
+                val wordIdx = target.wordIndex
                 AppAlertDialog(
                     onDismissRequest = { manualTimeTarget = null },
                     title = {
                         Text(
-                            if (wordIdx == null) "Tempo da linha" else "Tempo da palavra",
+                            when {
+                                wordIdx == null -> "Tempo da linha"
+                                target.isEnd -> "Fim da palavra"
+                                else -> "Tempo da palavra"
+                            },
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     },
@@ -1767,8 +1887,21 @@ fun LyricsEditorScreen(
                                 val ensured = el.ensureWords()
                                 val nw = ensured.words.toMutableList()
                                 if (wordIdx in nw.indices) {
-                                    nw[wordIdx] = nw[wordIdx].copy(timeMs = manualTimeMs)
-                                    lines[lineIdx] = ensured.copy(words = nw).rebuildTextFromWords().autoAdjustLineTime()
+                                    if (target.isEnd) {
+                                        val word = nw[wordIdx]
+                                        val minStart = word.timeMs.takeIf { it >= 0L }
+                                            ?: ensured.timeMs.takeIf { it >= 0L }
+                                        val end = if (minStart != null) manualTimeMs.coerceAtLeast(minStart + 1L)
+                                        else manualTimeMs.coerceAtLeast(0L)
+                                        nw[wordIdx] = word.copy(endMs = end)
+                                        lines[lineIdx] = ensured.copy(words = nw)
+                                    } else {
+                                        nw[wordIdx] = nw[wordIdx].copy(timeMs = manualTimeMs)
+                                        val adjusted = ensured.copy(words = nw).rebuildTextFromWords().autoAdjustLineTime()
+                                        val shouldSetLine = wordIdx == 0 &&
+                                            (el.timeMs < 0L || el.timeMs > manualTimeMs)
+                                        lines[lineIdx] = if (shouldSetLine) adjusted.copy(timeMs = manualTimeMs) else adjusted
+                                    }
                                 }
                             }
                             manualTimeTarget = null
@@ -2459,6 +2592,75 @@ fun LyricsEditorScreen(
             }
         }
 
+        if (linePreviewIndex != null) {
+            val lineSnapshot = lines.toList()
+            val previewLyrics = remember(lineSnapshot) {
+                lineSnapshot.flatMapIndexed { editableIndex, editable ->
+                    val previewLineTime = if (editableIndex == linePreviewIndex && editable.timeMs < 0L) {
+                        editable.words.firstOrNull { it.timeMs >= 0L }?.timeMs ?: editable.timeMs
+                    } else editable.timeMs
+                    val words = editable.words.filter { it.text.isNotBlank() }.map { word ->
+                        LyricWord(
+                            timeMs = word.timeMs,
+                            text = word.text,
+                            endMs = word.endMs,
+                            isSyllable = word.isSyllable,
+                            animation = word.animation
+                        )
+                    }
+                    val mainLine = LyricLine(
+                        timeMs = previewLineTime,
+                        text = editable.text,
+                        words = words,
+                        endMs = editable.endMs,
+                        agent = editable.agent,
+                        isBackground = editable.isBackground,
+                        isTranslation = editable.isTranslation,
+                        stageEffect = editable.stageEffect
+                    )
+                    buildList {
+                        add(mainLine)
+                        if (!editable.isTranslation &&
+                            (editable.translationText.isNotBlank() || editable.translationWords.any { it.text.isNotBlank() })
+                        ) {
+                            add(
+                                LyricLine(
+                                    timeMs = previewLineTime,
+                                    text = editable.translationText,
+                                    words = editable.translationWords.filter { it.text.isNotBlank() }.map { word ->
+                                        LyricWord(
+                                            timeMs = word.timeMs,
+                                            text = word.text,
+                                            endMs = word.endMs,
+                                            isSyllable = word.isSyllable,
+                                            animation = word.animation
+                                        )
+                                    },
+                                    endMs = editable.endMs,
+                                    isTranslation = true
+                                )
+                            )
+                        }
+                    }
+                }.sortedBy { it.timeMs.takeIf { time -> time >= 0L } ?: Long.MAX_VALUE }
+            }
+            FullscreenLyrics(
+                track = track,
+                lyrics = previewLyrics,
+                position = position,
+                lyricsFont = null,
+                fontSizeSp = 22f,
+                primaryColor = Color.White,
+                secondaryColor = Color.White.copy(alpha = 0.40f),
+                lineEndGraceMs = 0L,
+                onSeek = { target ->
+                    editorPlayer.seekTo(target)
+                    reanchorEditorPosition(target)
+                },
+                onClose = { cancelLinePreview(pause = true) }
+            )
+        }
+
     }
 
 }
@@ -2504,6 +2706,7 @@ private fun LineBox(
     /** Efeito de linha inteira ({fwk} {fir} {trl} {spk} {mix}). */
     onOpenStageEffect: () -> Unit = {},
     onPlayLine: () -> Unit,
+    onLongPlayLine: () -> Unit = {},
     onSync: () -> Unit,
     onLongSync: () -> Unit = {},
     onToggleBackground: () -> Unit,
@@ -2552,10 +2755,20 @@ private fun LineBox(
                 fontWeight = FontWeight.Medium
             )
         }
-        IconButton(onClick = onPlayLine, enabled = line.timeMs >= 0, modifier = Modifier.size(32.dp)) {
+        Box(
+            Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .combinedClickable(
+                    enabled = line.timeMs >= 0,
+                    onClick = onPlayLine,
+                    onLongClick = onLongPlayLine
+                ),
+            contentAlignment = Alignment.Center
+        ) {
             Icon(
                 Icons.Rounded.PlayArrow,
-                contentDescription = "Reproduzir a partir desta linha",
+                contentDescription = "Tocar: clique; segure para pré-escutar esta linha",
                 tint = if (line.timeMs >= 0) accent else Color.White.copy(0.25f),
                 modifier = Modifier.size(20.dp)
             )
@@ -2653,12 +2866,15 @@ private fun WordLineBox(
     line: EditableLine,
     formatTime: (Long) -> String,
     onPlayLine: () -> Unit,
+    onLongPlayLine: () -> Unit = {},
     onLineSync: (LayoutCoordinates?) -> Unit,
     onLongLineSync: () -> Unit = {},
     onWordSync: (Int, LayoutCoordinates?) -> Unit,
     onLongWordSync: (Int) -> Unit = {},
-    /** Sincroniza só o endMs da última palavra da linha (posição atual do player). */
-    onLastWordEndSync: () -> Unit = {},
+    /** Marca o endMs da palavra indicada com o tempo atual do player. */
+    onWordEndSync: (Int) -> Unit = {},
+    /** Abre o editor manual do endMs da palavra indicada. */
+    onLongWordEndSync: (Int) -> Unit = {},
     onWordTextChange: (Int, String) -> Unit,
     onToggleSyllable: (Int) -> Unit = {},
     onToggleBackground: () -> Unit,
@@ -2718,10 +2934,20 @@ private fun WordLineBox(
                     fontWeight = FontWeight.Medium
                 )
             }
-            IconButton(onClick = onPlayLine, enabled = line.timeMs >= 0, modifier = Modifier.size(30.dp)) {
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .combinedClickable(
+                        enabled = line.timeMs >= 0,
+                        onClick = onPlayLine,
+                        onLongClick = onLongPlayLine
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
                 Icon(
                     Icons.Rounded.PlayArrow,
-                    contentDescription = "Reproduzir a partir desta linha",
+                    contentDescription = "Tocar: clique; segure para pré-escutar esta linha",
                     tint = if (line.timeMs >= 0) accent else Color.White.copy(0.25f),
                     modifier = Modifier.size(19.dp)
                 )
@@ -2896,32 +3122,30 @@ private fun WordLineBox(
                             .clickable { onToggleSyllable(wi) }
                             .padding(horizontal = 6.dp, vertical = 4.dp)
                     )
-                    // Só na última palavra: botão para marcar o endMs (fim do fill do karaokê)
-                    if (wi == line.words.lastIndex) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (word.endMs > word.timeMs && word.timeMs >= 0)
-                                        accent.copy(alpha = 0.18f)
-                                    else Color.White.copy(0.08f)
-                                )
-                                .clickable(onClick = onLastWordEndSync)
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                "fim",
-                                color = if (word.endMs > word.timeMs && word.timeMs >= 0) accent else Color.White.copy(0.55f),
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold
+                    val wordStartForEnd = word.timeMs.takeIf { it >= 0L } ?: line.timeMs
+                    val hasWordEnd = word.endMs >= 0L && (wordStartForEnd < 0L || word.endMs > wordStartForEnd)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (hasWordEnd) accent.copy(alpha = 0.18f) else Color.White.copy(0.08f))
+                            .combinedClickable(
+                                onClick = { onWordEndSync(wi) },
+                                onLongClick = { onLongWordEndSync(wi) }
                             )
-                            Text(
-                                formatTime(word.endMs),
-                                fontSize = 9.sp,
-                                color = if (word.endMs > word.timeMs && word.timeMs >= 0) accent else Color.White.copy(0.4f)
-                            )
-                        }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            "fim",
+                            color = if (hasWordEnd) accent else Color.White.copy(0.55f),
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            formatTime(word.endMs),
+                            fontSize = 9.sp,
+                            color = if (hasWordEnd) accent else Color.White.copy(0.4f)
+                        )
                     }
                     IconButton(onClick = { onDeleteWord(wi) }, modifier = Modifier.size(28.dp)) {
                         Icon(
@@ -2933,19 +3157,28 @@ private fun WordLineBox(
                     }
                 }
             }
-            Text(
-                "+ palavra",
-                color = accent.copy(alpha = 0.9f),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier
-                    .padding(top = 2.dp)
-                    .clickable(onClick = onAddWord)
-                    .padding(vertical = 4.dp)
-            )
+            Row(
+                Modifier.fillMaxWidth().padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    "+ palavra",
+                    color = accent.copy(alpha = 0.9f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.clickable(onClick = onAddWord).padding(vertical = 5.dp)
+                )
+            }
         }
     }
 }
+
+private data class ManualTimeTarget(
+    val lineIndex: Int,
+    val wordIndex: Int? = null,
+    val isEnd: Boolean = false
+)
 
 private enum class EditorMode { SIMPLE, LINE, WORD, TRANSLATION }
 
@@ -3134,7 +3367,7 @@ private data class EditableWord(
     val text: String,
     val isSyllable: Boolean = false,
     val animation: LyricAnimation = LyricAnimation.NONE,
-    /** Fim explícito da palavra (ms). Usado sobretudo na última palavra da linha. -1 = desconhecido. */
+    /** Fim explícito desta palavra (ms). -1 = desconhecido. */
     val endMs: Long = -1L,
     val id: Long = System.nanoTime()
 )

@@ -35,7 +35,6 @@ object BuiltInFonts {
         EmbeddedFont("better_vcr", "Better VCR", R.font.better_vcr),
         EmbeddedFont("matcha_style", "Matcha Style", R.font.matcha_style),
         EmbeddedFont("gak_tahu", "Gak Tahu", R.font.gak_tahu),
-        EmbeddedFont("unifontexmono", "Unifont Ex Mono", R.font.unifontexmono),
     )
 
     fun builtinKey(id: String) = "builtin:$id"

@@ -487,8 +487,8 @@ internal fun PlayerPage(
             SeekBarStyle.Slim to "Slim — bem fina",
             SeekBarStyle.Liquid to "Liquid — bolha no progresso",
             SeekBarStyle.WavyLiquid to "Wavy Liquid — onda + bolha líquida",
-            SeekBarStyle.Waveform to "Waveform — forma de onda da música",
-            SeekBarStyle.Glass to "Glass — vidro fumê + progresso champagne"
+            SeekBarStyle.Waveform to "Waveform — faixa ou espectro ao vivo",
+            SeekBarStyle.Glass to "Glass — vidro fumê + acento do tema"
         )
         seekStyles.forEach { (style, label) ->
             val selected = seekBarStyle == style
@@ -521,8 +521,8 @@ internal fun PlayerPage(
             )
             Text(
                 if (liveWaveformEnabled)
-                    "Modo ao vivo: a barra mostra a forma de onda do trecho que está tocando agora " +
-                        "(não o envelope da faixa inteira). Usa o mesmo áudio do visualizer milk."
+                    "Modo ao vivo: barras fixas reagem às frequências do áudio atual, com graves no centro e agudos nas extremidades. " +
+                        "Usa o mesmo áudio do visualizer milk."
                 else
                     "Usa a cor de destaque do tema (exceto Multicolor). A forma de onda de cada música é calculada " +
                         "uma vez, em segundo plano, e fica guardada para as próximas vezes.",
@@ -581,7 +581,7 @@ internal fun PlayerPage(
                         fontWeight = FontWeight.Medium
                     )
                     Text(
-                        "A waveform reflete o áudio que está tocando agora (posição atual)",
+                        "Barras fixas pulsam conforme o espectro do áudio em tempo real",
                         fontSize = 12.sp,
                         color = Color.White.copy(0.5f)
                     )

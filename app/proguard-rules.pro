@@ -25,3 +25,17 @@
 -dontwarn org.jaudiotagger.**
 -dontwarn java.awt.**
 -dontwarn javax.swing.**
+
+# Preserva metadados de assinatura/anotações usados por APIs e bibliotecas durante reflexão.
+-keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
+
+# Pontes JNI: nomes de classe e métodos nativos devem continuar idênticos aos símbolos nativos.
+-keep class com.tolete.player.visualizer.ProjectMNative { native <methods>; }
+-keep class androidx.media3.decoder.ffmpeg.FfmpegLibrary { native <methods>; }
+-keep class androidx.media3.decoder.ffmpeg.FfmpegAudioDecoder { native <methods>; }
+-keep class androidx.media3.decoder.ffmpeg.DsdFfmpegBridge { native <methods>; }
+
+# O código nativo do FFmpeg procura este callback pelo nome e pela assinatura Java.
+-keepclassmembers class androidx.media3.decoder.ffmpeg.FfmpegAudioDecoder {
+    private java.nio.ByteBuffer growOutputBuffer(androidx.media3.decoder.SimpleDecoderOutputBuffer, int);
+}

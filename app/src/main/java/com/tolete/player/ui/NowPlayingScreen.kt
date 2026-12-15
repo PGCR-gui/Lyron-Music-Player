@@ -1,6 +1,7 @@
 package com.tolete.player.ui
 
 import android.content.Intent
+import com.tolete.player.LyricsPopupOverlay
 
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
@@ -68,6 +69,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -193,6 +195,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.sin
 import androidx.compose.ui.text.font.Font
 import androidx.compose.runtime.DisposableEffect
@@ -624,6 +627,33 @@ private fun continuousStageRun(
     )
 }
 
+@Composable
+private fun LyricStageEffectFadeLayer(
+    run: ContinuousStageRun?,
+    positionMs: Long,
+    modifier: Modifier = Modifier
+) {
+    var lastRun by remember { mutableStateOf<ContinuousStageRun?>(null) }
+    LaunchedEffect(run) {
+        if (run != null) lastRun = run
+    }
+    val alpha by animateFloatAsState(
+        targetValue = if (run == null) 0f else 1f,
+        animationSpec = tween(durationMillis = if (run == null) 400 else 0),
+        label = "lyricStageFadeOut"
+    )
+    LaunchedEffect(run, alpha) {
+        if (run == null && alpha <= 0f) lastRun = null
+    }
+    val visibleRun = run ?: lastRun ?: return
+    LyricStageEffectOverlay(
+        effect = visibleRun.effect,
+        lineKey = visibleRun.key,
+        startOffsetMs = (positionMs - visibleRun.startTimeMs).coerceAtLeast(0L),
+        modifier = modifier.graphicsLayer { this.alpha = alpha }
+    )
+}
+
 private fun codecDrawableRes(codec: String?): Int? {
     if (codec.isNullOrBlank()) return null
     val c = codec.lowercase()
@@ -751,6 +781,10 @@ fun NowPlayingScreen(
     KeepScreenOn()
 
     var showFullscreenVisualizer by remember { mutableStateOf(false) }
+    DisposableEffect(showFullscreenVisualizer) {
+        LyricsPopupOverlay.fullscreenVisualizerOpen = showFullscreenVisualizer
+        onDispose { LyricsPopupOverlay.fullscreenVisualizerOpen = false }
+    }
 
     // Modo imersivo: esconde barra de status e de navegação enquanto o Now Playing estiver aberto
     val view = LocalView.current
@@ -781,6 +815,7 @@ fun NowPlayingScreen(
     var showExactJump by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
+    val nowPlayingMenuScrollState = rememberScrollState()
     var showTechDetails by remember { mutableStateOf(false) }
     var techPillShowsPreset by remember(track.id) { mutableStateOf(false) }
     // Com o visualizador ProjectM ativo a pill fica no menu de presets e não volta sozinha para as
@@ -821,6 +856,49 @@ fun NowPlayingScreen(
     var artNavForward by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val secretPrefs = remember(context) {
+        context.getSharedPreferences("tolete", Context.MODE_PRIVATE)
+    }
+    val animatedCoverPrefKey = remember(track.albumKey, track.album, track.albumArtist, track.artist, track.id) {
+        animatedCoverPreferenceKey(track)
+    }
+    var animatedCoverUriText by remember(secretPrefs, animatedCoverPrefKey) {
+        mutableStateOf(secretPrefs.getString(animatedCoverPrefKey, null))
+    }
+    var pendingAnimatedCoverPrefKey by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(animatedCoverPrefKey) {
+        if (!secretPrefs.contains(animatedCoverPrefKey)) {
+            val legacyUri = secretPrefs.getString("secret_animated_cover_uri", null)
+            if (!legacyUri.isNullOrBlank()) {
+                secretPrefs.edit().putString(animatedCoverPrefKey, legacyUri)
+                    .remove("secret_animated_cover_uri").apply()
+                animatedCoverUriText = legacyUri
+            }
+        }
+    }
+    val animatedCoverPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) {
+            pendingAnimatedCoverPrefKey = null
+        } else scope.launch {
+            val targetPrefKey = pendingAnimatedCoverPrefKey ?: animatedCoverPrefKey
+            val validationError = withContext(Dispatchers.IO) { validateAnimatedCover(context, uri) }
+            if (validationError != null) {
+                Toast.makeText(context, validationError, Toast.LENGTH_LONG).show()
+                pendingAnimatedCoverPrefKey = null
+            } else {
+                val previousUri = secretPrefs.getString(targetPrefKey, null)?.let(Uri::parse)
+                try {
+                    context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (_: Exception) { }
+                secretPrefs.edit().putString(targetPrefKey, uri.toString()).apply()
+                if (targetPrefKey == animatedCoverPrefKey) animatedCoverUriText = uri.toString()
+                pendingAnimatedCoverPrefKey = null
+                if (previousUri != null && previousUri != uri) {
+                    releaseAnimatedCoverPermissionIfUnused(context, previousUri)
+                }
+            }
+        }
+    }
     val overlayPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
@@ -1030,21 +1108,21 @@ fun NowPlayingScreen(
             return@LaunchedEffect
         }
         val periodMs = (1000L / liveWaveformFps.coerceIn(30, 90)).coerceAtLeast(8L)
-        // Adiantamento de 0,5 s: o buffer do AudioTap já tem o áudio futuro (sink adiantado).
-        val advanceFrames = (AudioTap.effectiveSampleRate() * 0.5f).toInt().coerceAtLeast(0)
         while (isActive) {
             if (isPlaying) {
-                val frames = AudioTap.snapshotRecentAhead(livePcmBuf, 24_000, advanceFrames)
+                // Usa o áudio que está tocando agora, sem antecipar a animação da waveform.
+                val frames = AudioTap.snapshotRecent(livePcmBuf, 24_000)
                 if (frames > 32) {
                     // ~480 colunas no máximo; o SeekBar reduz depois conforme a largura
                     // Suavização forte + decay → as barras “pulsam no lugar” em vez de deslizarem.
-                    livePeaks = pcmToLiveAmpsSmoothed(
+                    livePeaks = pcmToLiveSpectrumAmpsSmoothed(
                         pcm = livePcmBuf,
                         frames = frames,
+                        sampleRate = AudioTap.effectiveSampleRate(),
                         cols = 480,
                         smoothed = liveSmoothed,
-                        attack = 0.42f,
-                        release = 0.18f
+                        attack = 0.56f,
+                        release = 0.14f
                     )
                 }
             } else {
@@ -1161,15 +1239,12 @@ fun NowPlayingScreen(
         if (!showFullLyrics) {
             val activeMainIdx = activeSet.mainIndices.lastOrNull() ?: -1
             val run = continuousStageRun(synced, activeMainIdx)
-            if (run != null) {
-                val pos = if (isPlaying) lyricsPosition else position
-                LyricStageEffectOverlay(
-                    effect = run.effect,
-                    lineKey = run.key,
-                    startOffsetMs = (pos - run.startTimeMs).coerceAtLeast(0L),
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+            val pos = if (isPlaying) lyricsPosition else position
+            LyricStageEffectFadeLayer(
+                run = run,
+                positionMs = pos,
+                modifier = Modifier.fillMaxSize()
+            )
         }
 
         if (!showFullscreenVisualizer) {
@@ -1203,9 +1278,11 @@ fun NowPlayingScreen(
                     AppDropdownMenu(
                         expanded = showMenu,
                         onDismissRequest = { showMenu = false },
+                        scrollState = nowPlayingMenuScrollState,
                         shape = RoundedCornerShape(16.dp),
                         lensEnabled = true,
                         modifier = Modifier.appMenuOutline(RoundedCornerShape(16.dp))
+                            .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.70f).dp)
                     ) {
                         LensMenuItem(
                             text = {
@@ -1231,6 +1308,35 @@ fun NowPlayingScreen(
                                 }
                             }
                         )
+                        SecretFeatureRegistry.unlocked(context).forEach { feature ->
+                            when (feature) {
+                                SecretFeature.ANIMATED_COVER -> LensMenuItem(
+                                    text = {
+                                        Text(
+                                            if (animatedCoverUriText == null) feature.menuLabel else "Trocar capa animada",
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    onClick = {
+                                        showMenu = false
+                                        pendingAnimatedCoverPrefKey = animatedCoverPrefKey
+                                        animatedCoverPicker.launch(arrayOf("video/*", "image/gif"))
+                                    }
+                                )
+                            }
+                        }
+                        if (animatedCoverUriText != null) {
+                            LensMenuItem(
+                                text = { Text("Remover capa animada", color = MaterialTheme.colorScheme.onSurface) },
+                                onClick = {
+                                    showMenu = false
+                                    val previousUri = animatedCoverUriText?.let(Uri::parse)
+                                    secretPrefs.edit().remove(animatedCoverPrefKey).apply()
+                                    animatedCoverUriText = null
+                                    if (previousUri != null) releaseAnimatedCoverPermissionIfUnused(context, previousUri)
+                                }
+                            )
+                        }
                         LensMenuItem(
                             text = {
                                 Text("Adicionar a uma playlist", color = MaterialTheme.colorScheme.onSurface)
@@ -1647,6 +1753,13 @@ fun NowPlayingScreen(
                                 size = side,
                                 shape = RoundedCornerShape(20.dp),
                                 modifier = Modifier.shadow(24.dp, RoundedCornerShape(20.dp))
+                            )
+                        }
+                        animatedCoverUriText?.let { uriText ->
+                            AnimatedCoverMedia(
+                                uri = Uri.parse(uriText),
+                                isPlaying = isPlaying,
+                                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp))
                             )
                         }
                         // Visualizador .milk: ocupa exatamente a área da capa (mesmos cantos)
@@ -2969,13 +3082,13 @@ enum class SeekBarStyle {
     Liquid,    // bolha/elipse no ponto de progresso (efeito “líquido”)
     WavyLiquid, // onda que corre (Wavy) + thumb de vidro líquido (Liquid)
     Waveform,  // forma de onda real da música; o desenho é escolhido em Configurações
-    Glass      // trilho escuro de vidro fumê, progresso champagne e cursor branco
+    Glass      // trilho translúcido, progresso com acento do tema e cursor de vidro
 }
 
 /**
  * Converte PCM estéreo intercalado (últimos [frames] frames) em amplitudes 0..1
  * para a waveform ao vivo da seekbar. Usa RMS por coluna com leve boost visual.
- * Mantido para compatibilidade; a versão ao vivo usa [pcmToLiveAmpsSmoothed].
+ * Mantido para compatibilidade; a versão ao vivo usa [pcmToLiveSpectrumAmpsSmoothed].
  */
 private fun pcmToLiveAmps(pcm: FloatArray, frames: Int, cols: Int): FloatArray {
     val out = FloatArray(cols.coerceAtLeast(1))
@@ -3005,44 +3118,72 @@ private fun pcmToLiveAmps(pcm: FloatArray, frames: Int, cols: Int): FloatArray {
 }
 
 /**
- * Versão “no lugar”: calcula RMS por coluna e aplica ataque/release no array [smoothed]
- * (persistente entre frames). Assim as barras só sobem/descem de altura e não “deslizam”
- * como uma janela de tempo se movendo — comportamento parecido com o vídeo de fundo branco.
+ * Barras presas a posições fixas, com altura calculada por bandas logarítmicas do áudio atual.
+ * Goertzel mede 40 frequências do PCM real; o grave fica no centro e agudos nas extremidades.
+ * Assim as barras pulsam verticalmente em resposta ao espectro, sem parecer uma janela de áudio
+ * deslizando horizontalmente. O custo é limitado a 40 bandas x 1024 amostras por atualização.
  */
-private fun pcmToLiveAmpsSmoothed(
+private const val LIVE_SPECTRUM_WINDOW_SIZE = 1024
+private val LIVE_SPECTRUM_HANN = FloatArray(LIVE_SPECTRUM_WINDOW_SIZE) { n ->
+    0.5f - 0.5f * kotlin.math.cos(
+        (2.0 * Math.PI * n / (LIVE_SPECTRUM_WINDOW_SIZE - 1)).toFloat()
+    )
+}
+
+private fun pcmToLiveSpectrumAmpsSmoothed(
     pcm: FloatArray,
     frames: Int,
+    sampleRate: Int,
     cols: Int,
     smoothed: FloatArray,
     attack: Float,
     release: Float
 ): FloatArray {
     val nCols = cols.coerceAtLeast(1).coerceAtMost(smoothed.size)
-    if (frames <= 0) {
-        for (c in 0 until nCols) {
-            smoothed[c] = (smoothed[c] * (1f - release)).coerceAtLeast(0.04f)
-        }
+    val bands = 40
+    val windowSize = LIVE_SPECTRUM_WINDOW_SIZE
+    if (frames < windowSize || sampleRate <= 0) {
+        for (c in 0 until nCols) smoothed[c] = (smoothed[c] * (1f - release)).coerceAtLeast(0.035f)
         return smoothed.copyOf(nCols)
     }
-    val samplesPerCol = (frames / nCols).coerceAtLeast(1)
-    for (c in 0 until nCols) {
-        val start = c * samplesPerCol
-        val end = minOf(frames, start + samplesPerCol)
-        var sumSq = 0.0
-        var n = 0
-        for (f in start until end) {
-            val i = f * 2
-            if (i + 1 >= pcm.size) break
-            val l = pcm[i]
-            val r = pcm[i + 1]
-            sumSq += (l * l + r * r).toDouble()
-            n++
+    val nyquistSafe = (sampleRate * 0.44f).coerceAtMost(12_000f)
+    val minFreq = 65f.coerceAtMost(nyquistSafe * 0.25f)
+    val logRange = kotlin.math.ln(nyquistSafe / minFreq)
+    val frameStart = frames - windowSize
+    val bandLevels = FloatArray(bands)
+    for (b in 0 until bands) {
+        val norm = b / (bands - 1f)
+        val freq = minFreq * kotlin.math.exp(logRange * norm)
+        val k = (0.5f + windowSize * freq / sampleRate).toInt().coerceIn(1, windowSize / 2 - 1)
+        val omega = (2.0 * Math.PI * k / windowSize).toFloat()
+        val coeff = 2f * kotlin.math.cos(omega)
+        var s1 = 0f
+        var s2 = 0f
+        for (n in 0 until windowSize) {
+            val frame = frameStart + n
+            val pcmIndex = frame * 2
+            if (pcmIndex + 1 >= pcm.size) break
+            val mono = (pcm[pcmIndex] + pcm[pcmIndex + 1]) * 0.5f
+            val x = mono * LIVE_SPECTRUM_HANN[n]
+            val next = x + coeff * s1 - s2
+            s2 = s1
+            s1 = next
         }
-        val rms = if (n > 0) kotlin.math.sqrt(sumSq / n).toFloat() else 0f
-        val target = (rms * 2.8f).coerceIn(0.04f, 1f)
+        val power = (s1 * s1 + s2 * s2 - coeff * s1 * s2).coerceAtLeast(0f)
+        val magnitude = kotlin.math.sqrt(power) / (windowSize * 0.25f)
+        // Boost low-level PCM while preserving headroom; a small floor keeps silent bands visible.
+        bandLevels[b] = (magnitude * 5.2f).coerceIn(0f, 1f).let { it.pow(0.72f) }.coerceIn(0.035f, 1f)
+    }
+    for (c in 0 until nCols) {
+        val x = if (nCols <= 1) 0.5f else c / (nCols - 1f)
+        val distanceFromCenter = kotlin.math.abs(x * 2f - 1f)
+        val bandPos = distanceFromCenter.pow(0.82f) * (bands - 1)
+        val lo = bandPos.toInt().coerceIn(0, bands - 1)
+        val hi = (lo + 1).coerceAtMost(bands - 1)
+        val target = bandLevels[lo] + (bandLevels[hi] - bandLevels[lo]) * (bandPos - lo)
         val prev = smoothed[c]
         val coeff = if (target > prev) attack else release
-        smoothed[c] = (prev + (target - prev) * coeff).coerceIn(0.04f, 1f)
+        smoothed[c] = (prev + (target - prev) * coeff).coerceIn(0.035f, 1f)
     }
     return smoothed.copyOf(nCols)
 }
@@ -3107,7 +3248,7 @@ private fun SeekBar(
         SeekBarStyle.Wavy -> 8.dp
         SeekBarStyle.WavyLiquid -> 8.dp
         SeekBarStyle.Waveform -> 38.dp
-        SeekBarStyle.Glass -> 8.dp
+        SeekBarStyle.Glass -> 20.dp
         SeekBarStyle.Liquid -> 6.dp
         SeekBarStyle.Standard -> 5.dp
     }
@@ -3117,7 +3258,7 @@ private fun SeekBar(
         SeekBarStyle.Liquid -> 16.dp
         SeekBarStyle.WavyLiquid -> 16.dp
         SeekBarStyle.Waveform -> 14.dp
-        SeekBarStyle.Glass -> 13.dp
+        SeekBarStyle.Glass -> 28.dp
         SeekBarStyle.Wavy -> 12.dp
         SeekBarStyle.Standard -> 14.dp
     }
@@ -3307,33 +3448,43 @@ private fun SeekBar(
 
             when (style) {
                 SeekBarStyle.Glass -> {
+                    val thumbRadius = thumbSize.toPx() / 2f
+                    val glassProgressW = thumbRadius + frac * (size.width - thumbRadius * 2f)
                     val border = 1.dp.toPx()
                     val innerHeight = (h - border * 2f).coerceAtLeast(1f)
                     val radius = CornerRadius(h / 2f, h / 2f)
                     val innerRadius = CornerRadius(innerHeight / 2f, innerHeight / 2f)
+                    val top = (h - innerHeight) / 2f
                     drawRoundRect(
-                        color = Color(0xFF101114).copy(alpha = 0.82f),
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.07f))
+                        ),
                         cornerRadius = radius
                     )
-                    if (progW > border) {
+                    drawRoundRect(
+                        color = accentColor.copy(alpha = 0.10f),
+                        cornerRadius = radius
+                    )
+                    if (frac > 0f && glassProgressW > border) {
                         drawRoundRect(
                             brush = Brush.horizontalGradient(
-                                colors = listOf(Color(0xFFB9A77A), Color(0xFFF2E8C8))
+                                colors = listOf(accentColor.copy(alpha = 0.30f), accentColor.copy(alpha = 0.68f))
                             ),
-                            topLeft = androidx.compose.ui.geometry.Offset(border, border),
-                            size = Size((progW - border).coerceAtMost(size.width - border), innerHeight),
+                            topLeft = androidx.compose.ui.geometry.Offset(0f, top),
+                            size = Size(glassProgressW.coerceAtMost(size.width), innerHeight),
                             cornerRadius = innerRadius
                         )
                     }
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.20f),
-                        start = androidx.compose.ui.geometry.Offset(border * 2f, border),
-                        end = androidx.compose.ui.geometry.Offset(size.width - border * 2f, border),
-                        strokeWidth = 0.7.dp.toPx(),
-                        cap = androidx.compose.ui.graphics.StrokeCap.Round
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.14f),
+                        topLeft = androidx.compose.ui.geometry.Offset(4.dp.toPx(), top + 1.5.dp.toPx()),
+                        size = Size((size.width - 8.dp.toPx()).coerceAtLeast(0f), innerHeight * 0.30f),
+                        cornerRadius = CornerRadius(innerHeight * 0.15f)
                     )
                     drawRoundRect(
-                        color = Color.White.copy(alpha = 0.22f),
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color.White.copy(alpha = 0.65f), Color.White.copy(alpha = 0.12f))
+                        ),
                         cornerRadius = radius,
                         style = androidx.compose.ui.graphics.drawscope.Stroke(width = border)
                     )
@@ -3481,31 +3632,43 @@ private fun SeekBar(
         when (style) {
             SeekBarStyle.Glass -> {
                 Canvas(Modifier.fillMaxSize()) {
-                    val thumbW = 13.dp.toPx()
-                    val thumbH = 10.dp.toPx()
-                    val cx = (fraction.coerceIn(0f, 1f) * size.width)
-                        .coerceIn(thumbW / 2f, size.width - thumbW / 2f)
+                    val diameter = thumbSize.toPx()
+                    val radius = diameter / 2f
+                    val cx = radius + fraction.coerceIn(0f, 1f) * (size.width - radius * 2f)
                     val cy = size.height / 2f
-                    val top = cy - thumbH / 2f
-                    val radius = CornerRadius(thumbH / 2f, thumbH / 2f)
-                    drawRoundRect(
-                        color = Color.Black.copy(alpha = 0.56f),
-                        topLeft = androidx.compose.ui.geometry.Offset(cx - thumbW / 2f - 1.dp.toPx(), top - 1.dp.toPx()),
-                        size = Size(thumbW + 2.dp.toPx(), thumbH + 2.dp.toPx()),
-                        cornerRadius = radius
+                    val center = androidx.compose.ui.geometry.Offset(cx, cy)
+                    drawCircle(
+                        color = Color.Black.copy(alpha = 0.25f),
+                        radius = radius + 1.dp.toPx(),
+                        center = androidx.compose.ui.geometry.Offset(cx, cy + 1.5.dp.toPx())
                     )
-                    drawRoundRect(
-                        color = Color(0xFFF5F5F2),
-                        topLeft = androidx.compose.ui.geometry.Offset(cx - thumbW / 2f, top),
-                        size = Size(thumbW, thumbH),
-                        cornerRadius = radius
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.95f),
+                                Color.White.copy(alpha = 0.45f),
+                                accentColor.copy(alpha = 0.40f)
+                            ),
+                            center = androidx.compose.ui.geometry.Offset(cx - radius * 0.3f, cy - radius * 0.35f),
+                            radius = radius * 1.5f
+                        ),
+                        radius = radius,
+                        center = center
                     )
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.72f),
-                        start = androidx.compose.ui.geometry.Offset(cx - thumbW * 0.28f, top + 1.5.dp.toPx()),
-                        end = androidx.compose.ui.geometry.Offset(cx + thumbW * 0.28f, top + 1.5.dp.toPx()),
-                        strokeWidth = 0.8.dp.toPx(),
-                        cap = androidx.compose.ui.graphics.StrokeCap.Round
+                    drawCircle(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color.White.copy(alpha = 0.90f), Color.White.copy(alpha = 0.25f)),
+                            startY = cy - radius,
+                            endY = cy + radius
+                        ),
+                        radius = radius,
+                        center = center,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx())
+                    )
+                    drawOval(
+                        color = Color.White.copy(alpha = 0.55f),
+                        topLeft = androidx.compose.ui.geometry.Offset(cx - radius * 0.55f, cy - radius * 0.82f),
+                        size = Size(radius * 0.9f, radius * 0.42f)
                     )
                 }
             }
@@ -4626,6 +4789,7 @@ internal fun FullscreenLyrics(
     fontSizeSp: Float = 22f,
     primaryColor: Color = Color.White,
     secondaryColor: Color = Color.White.copy(alpha = 0.40f),
+    lineEndGraceMs: Long = 120L,
     translationColor: Color = Color(0xFFB0BEC5),
     backingColor: Color = Color(0xFFCE93D8),
     backingSecondaryColor: Color = Color(0x99CE93D8),
@@ -4645,7 +4809,7 @@ internal fun FullscreenLyrics(
     // Índices ativos: principal + backing + tradução.
     // A linha principal nunca é uma tradução; a tradução ativa é a que pertence (pela ordem)
     // à principal ativa.
-    val (activeIndex, activeBgIndex, activeTrIndex) = remember(lyrics, position, hasTimestamps) {
+    val (activeIndex, activeBgIndex, activeTrIndex) = remember(lyrics, position, hasTimestamps, lineEndGraceMs) {
         if (!hasTimestamps) Triple(-1, -1, -1)
         else {
             var bestMain = -1
@@ -4662,7 +4826,7 @@ internal fun FullscreenLyrics(
                 val stillActive = if (line.isBackground && !line.isTranslation) {
                     isBackingLineVisible(line, position)
                 } else {
-                    line.endMs < 0 || position <= line.endMs + 120L
+                    line.endMs < 0 || position <= line.endMs + lineEndGraceMs
                 }
                 if (!stillActive) continue
                 when {
