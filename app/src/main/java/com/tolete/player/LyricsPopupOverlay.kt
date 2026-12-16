@@ -1264,7 +1264,8 @@ internal object LyricsPopupOverlay {
                 val anim = w.animation
                 if (!pending &&
                     anim != LyricAnimation.ZIN && anim != LyricAnimation.ZOU &&
-                    anim != LyricAnimation.DES && anim != LyricAnimation.STT && anim != LyricAnimation.SQH && anim != LyricAnimation.ALT
+                    anim != LyricAnimation.DES && anim != LyricAnimation.STT && anim != LyricAnimation.SQH && anim != LyricAnimation.ALT &&
+                    anim != LyricAnimation.SLI
                 ) {
                     val x = (elapsed / 190f).coerceIn(0f, 1f) - 1f
                     val easeOutBack = 1f + 2.70158f * x * x * x + 1.70158f * x * x
@@ -1283,7 +1284,13 @@ internal object LyricsPopupOverlay {
                     }
                     LyricAnimation.VIB -> if (elapsed < 450f) dx += sin(elapsed / 30f) * 3.5f * d
                     LyricAnimation.WAV -> dy += sin(elapsed / 180f + w.startMs / 100f) * size * 0.18f
-                    LyricAnimation.SLI -> { val k = (elapsed / 320f).coerceIn(0f, 1f); dy += (1f - k) * size * 0.6f; alpha *= k }
+                    // {sli}: cai de fora do topo da janela até o lugar da palavra e quica ao pousar.
+                    LyricAnimation.SLI -> dy += LyricSlideFx.dy(elapsed, w.cy + size, size)
+                    LyricAnimation.BUG -> dx += fx.glitchShift(elapsed, w.text.hashCode() + w.startMs.toInt(), d)
+                    LyricAnimation.WAT -> {
+                        val env = (elapsed / 400f).coerceIn(0f, 1f) * (1f - ((elapsed - 3000f) / 600f).coerceIn(0f, 1f))
+                        color = lerpColor(fill, Color.rgb(111, 203, 255), 0.30f * env)
+                    }
                     LyricAnimation.ZOU -> {
                         val k = (elapsed / 300f).coerceIn(0f, 1f)
                         val s = 1.55f - 0.55f * (1f - (1f - k) * (1f - k))
@@ -1515,12 +1522,18 @@ internal object LyricsPopupOverlay {
                 }
                 paint.clearShadowLayer()
                 // {ble} / {bur}: gotas e chamas por cima da palavra (mesmo motor do Now Playing).
-                if (anim == LyricAnimation.BLE || anim == LyricAnimation.BUR || anim == LyricAnimation.FRZ) {
+                if (anim == LyricAnimation.BLE || anim == LyricAnimation.BUR || anim == LyricAnimation.FRZ ||
+                    anim == LyricAnimation.BUG || anim == LyricAnimation.WAT
+                ) {
                     val fxD = d * (size / refPx).coerceIn(1f, 2.2f)
                     val fxSeed = w.text.hashCode() + w.startMs.toInt()
                     val fxA = a.coerceIn(0f, 1f)
                     if (anim == LyricAnimation.BLE) {
                         fx.drawBleed(canvas, left, baseline + fm.ascent, left + fullW, baseline + fm.descent, elapsed, fxSeed, fxD, fxA)
+                    } else if (anim == LyricAnimation.BUG) {
+                        fx.drawWordGlitch(canvas, left, baseline + fm.ascent, left + fullW, baseline + fm.descent, elapsed, fxSeed, fxD, fxA)
+                    } else if (anim == LyricAnimation.WAT) {
+                        fx.drawWater(canvas, left, baseline + fm.ascent, left + fullW, baseline + fm.descent, elapsed, fxSeed, fxD, fxA)
                     } else if (anim == LyricAnimation.FRZ) {
                         fx.drawFreeze(canvas, left, baseline + fm.ascent, left + fullW, baseline + fm.descent, elapsed, fxSeed, fxD, fxA)
                     } else {
@@ -1773,7 +1786,8 @@ internal object LyricsPopupOverlay {
                     var drawStr = part.text
                     var scaleX = 1f
                     var scaleY = 1f
-                    var alpha = 255
+                    // {sli}: a palavra só aparece quando começa a cair do topo.
+                    var alpha = if (!started && word.animation == LyricAnimation.SLI) 0 else 255
                     var color = part.color
                     var shadowOn = false
                     var shR = 12f
@@ -1790,7 +1804,13 @@ internal object LyricsPopupOverlay {
                             }
                             LyricAnimation.VIB -> if (elapsed < 450f) drawX += sin(elapsed / 30f) * 3.5f
                             LyricAnimation.WAV -> drawY += sin(elapsed / 180f + word.timeMs / 100f) * (textSizePx * 0.18f)
-                            LyricAnimation.SLI -> { val k = (elapsed / 320f).coerceIn(0f, 1f); drawY += (1f - k) * textSizePx * 0.6f; alpha = (k * 255).toInt() }
+                            // {sli}: cai de fora do topo da janela até o lugar da palavra e quica ao pousar.
+                            LyricAnimation.SLI -> drawY += LyricSlideFx.dy(elapsed, baseline + textSizePx, textSizePx)
+                            LyricAnimation.BUG -> drawX += fx.glitchShift(elapsed, word.text.hashCode() + word.timeMs.toInt(), resources.displayMetrics.density)
+                            LyricAnimation.WAT -> {
+                                val env = (elapsed / 400f).coerceIn(0f, 1f) * (1f - ((elapsed - 3000f) / 600f).coerceIn(0f, 1f))
+                                color = lerpColor(color, Color.rgb(111, 203, 255), 0.30f * env)
+                            }
                             LyricAnimation.ZOU -> {
                                 val k = (elapsed / 300f).coerceIn(0f, 1f)
                                 val s = 1.55f - 0.55f * (1f - (1f - k) * (1f - k))
@@ -1967,7 +1987,8 @@ internal object LyricsPopupOverlay {
                         drawBody(alpha)
                     }
                     // {ble} / {bur}: gotas e chamas por cima da palavra.
-                    if (started && (word.animation == LyricAnimation.BLE || word.animation == LyricAnimation.BUR || word.animation == LyricAnimation.FRZ)) {
+                    if (started && (word.animation == LyricAnimation.BLE || word.animation == LyricAnimation.BUR || word.animation == LyricAnimation.FRZ ||
+                            word.animation == LyricAnimation.BUG || word.animation == LyricAnimation.WAT)) {
                         val fmx = paint.fontMetrics
                         val halfW = paint.measureText(drawStr) / 2f
                         val fxSeed = word.text.hashCode() + word.timeMs.toInt()
@@ -1975,6 +1996,10 @@ internal object LyricsPopupOverlay {
                         val fxA = alpha / 255f
                         if (word.animation == LyricAnimation.BLE) {
                             fx.drawBleed(canvas, drawX - halfW, drawY + fmx.ascent, drawX + halfW, drawY + fmx.descent, elapsed, fxSeed, dens, fxA)
+                        } else if (word.animation == LyricAnimation.BUG) {
+                            fx.drawWordGlitch(canvas, drawX - halfW, drawY + fmx.ascent, drawX + halfW, drawY + fmx.descent, elapsed, fxSeed, dens, fxA)
+                        } else if (word.animation == LyricAnimation.WAT) {
+                            fx.drawWater(canvas, drawX - halfW, drawY + fmx.ascent, drawX + halfW, drawY + fmx.descent, elapsed, fxSeed, dens, fxA)
                         } else if (word.animation == LyricAnimation.FRZ) {
                             fx.drawFreeze(canvas, drawX - halfW, drawY + fmx.ascent, drawX + halfW, drawY + fmx.descent, elapsed, fxSeed, dens, fxA)
                         } else {

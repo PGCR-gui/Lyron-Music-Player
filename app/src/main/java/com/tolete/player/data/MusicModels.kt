@@ -91,7 +91,7 @@ enum class LyricAnimation {
     ZOU,
     /** Zoom in: começa pequeno e cresce. */
     ZIN,
-    /** Desliza de baixo para o lugar. */
+    /** Cai de fora do topo da tela até o lugar da palavra. */
     SLI,
     /** Máquina de escrever (letras em sequência). */
     TYP,
@@ -124,13 +124,17 @@ enum class LyricAnimation {
     /** Quebrar: quando a palavra termina de ser cantada, ela quebra no meio. */
     CRC,
     /** Ascensão divina: sobe como {asc}, com auréola (e asas, se o render permitir). */
-    DIV
+    DIV,
+    /** Glitch só na palavra: tremida digital, divisão RGB e blocos corrompidos. */
+    BUG,
+    /** Água escorrendo da palavra, como uma torneira ou cachoeira. */
+    WAT
 }
 
 /**
  * Efeito de linha (tela cheia) para o modo letras expressivas.
  * Substitui o texto da linha por partículas/animações espalhadas pela tela.
- * Marcadores LRC: {fwk} {fir} {trl} {spk} {mix} {rai} {sno} {pet} {brk} {ceu} {glc}
+ * Marcadores LRC: {fwk} {fir} {trl} {spk} {mix} {rai} {sno} {pet} {brk} {ceu} {glc} {bkg} {dnd}
  */
 enum class LyricStageEffect {
     NONE,
@@ -155,7 +159,11 @@ enum class LyricStageEffect {
     /** Celestial: raios de luz divinos do topo (e nuvens, se o render permitir). */
     CELESTIAL,
     /** Interferência digital com faixas RGB e saltos horizontais em tela cheia. */
-    GLITCH
+    GLITCH,
+    /** Tela quebrada e, 3 s depois, glitch por cima das rachaduras. */
+    BROKEN_GLITCH,
+    /** Dentes-de-leão no canto de baixo soltando sementes ao vento. */
+    DANDELION
 }
 
 data class LyricWord(

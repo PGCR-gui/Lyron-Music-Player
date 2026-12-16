@@ -83,7 +83,9 @@ data class LyricsSearchResult(
     /** Variante oferecida explicitamente pela fonte (ex.: original/romanizada da NetEase). */
     val variant: LyricsVariant? = null,
     /** Página de origem (link do crédito exigido por fontes como o lrc.red). */
-    val sourceUrl: String? = null
+    val sourceUrl: String? = null,
+    /** Versão do Lyron que sincronizou a letra (tag [lyron:] do .lrc do repositório). */
+    val lyronVersion: String? = null
 ) {
     /** Efeitos/segmentos ELRC+ são adicionais ao tipo simples, sincronizado ou por palavra. */
     val hasElrcEffects: Boolean
@@ -509,3 +511,26 @@ internal object LyricsHttp {
         }
     }
 }
+
+
+/** "3:25", ou "3:25 (+2s)" / "3:25 (−1s)" / "3:25 (igual)" comparando com a duração do arquivo de música. */
+fun LyricsSearchResult.durationLabel(trackDurationMs: Long): String? {
+    if (durationSec <= 0) return null
+    val base = "%d:%02d".format(durationSec / 60, durationSec % 60)
+    if (trackDurationMs <= 0L) return base
+    val diff = durationSec - ((trackDurationMs + 500L) / 1000L).toInt()
+    return when {
+        diff == 0 -> "$base (igual)"
+        diff > 0 -> "$base (+${diff}s)"
+        else -> "$base (−${-diff}s)"
+    }
+}
+
+/** Letra do repositório do Lyron salva por uma versão do app mais recente que a instalada. */
+fun LyricsSearchResult.isFromNewerLyron(installedVersion: String): Boolean {
+    val v = lyronVersion?.takeIf { it.isNotBlank() } ?: return false
+    return source == LyricsSource.LYRON_REPOSITORY && UpdateManager.compareVersions(v, installedVersion) > 0
+}
+
+fun LyricsSearchResult.newerLyronWarning(): String =
+    "Salva numa versão mais recente do Lyron (${lyronVersion.orEmpty()}): pode ter efeitos extras que este app não reconhece."

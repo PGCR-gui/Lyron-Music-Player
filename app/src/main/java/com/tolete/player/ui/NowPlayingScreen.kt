@@ -2,6 +2,8 @@ package com.tolete.player.ui
 
 import android.content.Intent
 import com.tolete.player.LyricsPopupOverlay
+import com.tolete.player.LyricSlideFx
+import androidx.compose.ui.layout.positionInWindow
 
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
@@ -115,6 +117,10 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.rememberCoroutineScope
 import com.tolete.player.data.LyricsSearchResult
+import com.tolete.player.data.UpdateManager
+import com.tolete.player.data.durationLabel
+import com.tolete.player.data.isFromNewerLyron
+import com.tolete.player.data.newerLyronWarning
 import com.tolete.player.data.LyricsSource
 import com.tolete.player.data.LyricsType
 import kotlinx.coroutines.Dispatchers
@@ -1234,8 +1240,10 @@ fun NowPlayingScreen(
                 )
         )
 
-        // Efeito de linha ({fwk} {fir} {trl} {spk} {mix}): tela inteira, atrás de todo o conteúdo,
-        // sempre que a linha ativa tiver efeito. Mesmo efeito em linhas consecutivas continua sem reiniciar.
+        // Efeito de linha ({fwk} {fir} {trl} {spk} {mix} {brk} {glc} {bkg} {dnd}…): tela inteira,
+        // POR CIMA da capa e do visualizador (inclusive o de tela cheia, que usa zIndex 5), sempre
+        // que a linha ativa tiver efeito. O Canvas não trata toque, então os botões continuam
+        // funcionando por baixo. Mesmo efeito em linhas consecutivas continua sem reiniciar.
         if (!showFullLyrics) {
             val activeMainIdx = activeSet.mainIndices.lastOrNull() ?: -1
             val run = continuousStageRun(synced, activeMainIdx)
@@ -1243,7 +1251,7 @@ fun NowPlayingScreen(
             LyricStageEffectFadeLayer(
                 run = run,
                 positionMs = pos,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize().zIndex(6f)
             )
         }
 
@@ -2615,7 +2623,8 @@ fun NowPlayingScreen(
                 onSearch = { t, a -> searchLyrics(t, a) },
                 onPick = { result ->
                     pendingLyricResult = result
-                }
+                },
+                trackDurationMs = track.duration
             )
             pendingLyricResult?.let { result ->
                 AppAlertDialog(
@@ -4462,8 +4471,11 @@ internal fun LyricsSearchDialog(
     initialArtist: String,
     onDismiss: () -> Unit,
     onSearch: suspend (String, String) -> List<LyricsSearchResult>,
-    onPick: (LyricsSearchResult) -> Unit
+    onPick: (LyricsSearchResult) -> Unit,
+    /** Duração do arquivo de música (ms), para mostrar a diferença de tempo de cada resultado. */
+    trackDurationMs: Long = 0L
 ) {
+    val installedLyronVersion = UpdateManager.installedVersion(androidx.compose.ui.platform.LocalContext.current)
     var title by remember { mutableStateOf(initialTitle) }
     var artist by remember { mutableStateOf(initialArtist) }
     var results by remember { mutableStateOf<List<LyricsSearchResult>>(emptyList()) }
@@ -4566,7 +4578,7 @@ internal fun LyricsSearchDialog(
                                         buildString {
                                             append(r.artistName)
                                             if (r.albumName.isNotBlank()) append(" · ${r.albumName}")
-                                            if (r.durationSec > 0) append(" · ${r.durationSec}s")
+                                            r.durationLabel(trackDurationMs)?.let { append(" · $it") }
                                             r.syncedBy?.takeIf { it.isNotBlank() }?.let {
                                                 append(" · sync: $it")
                                             }
@@ -4601,6 +4613,14 @@ internal fun LyricsSearchDialog(
                                         if (r.hasElrcEffects) {
                                             LyricsBadge("ELRC+", Color(0xFFFFE0B2), Color(0xFF8A3B00))
                                         }
+                                    }
+                                    if (r.isFromNewerLyron(installedLyronVersion)) {
+                                        Text(
+                                            "⚠ " + r.newerLyronWarning(),
+                                            fontSize = 11.sp,
+                                            color = Color(0xFFFFB74D),
+                                            modifier = Modifier.padding(top = 4.dp)
+                                        )
                                     }
                                 } else {
                                     // Preview estilo referência: faixa/artista + linhas sincronizadas
@@ -4691,6 +4711,14 @@ internal fun LyricsSearchDialog(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
+                                    }
+                                    if (r.isFromNewerLyron(installedLyronVersion)) {
+                                        Text(
+                                            "⚠ " + r.newerLyronWarning(),
+                                            fontSize = 11.sp,
+                                            color = Color(0xFFFFB74D),
+                                            modifier = Modifier.padding(bottom = 4.dp)
+                                        )
                                     }
                                     Text(
                                         "Toque de novo para usar esta letra",
@@ -5166,6 +5194,11 @@ private const val FX_ECO_STAGGER_MS = 220f
 private const val FX_ECO_LIFE_MS = 900f
 
 /** Onda triangular 0→1→0 (período 2 em x). */
+private fun smoothEnv(x: Float): Float {
+    val k = x.coerceIn(0f, 1f)
+    return k * k * (3f - 2f * k)
+}
+
 private fun fxTri(x: Float): Float {
     val m = ((x % 2f) + 2f) % 2f
     return if (m <= 1f) m else 2f - m
@@ -5182,7 +5215,10 @@ internal fun lyricFxSettleMs(animation: LyricAnimation, textLen: Int): Long = wh
     LyricAnimation.ECO -> (FX_ECO_STAGGER_MS * (FX_ECO_RINGS - 1) + FX_ECO_LIFE_MS).toLong() + 40L
     LyricAnimation.TYP -> textLen * FX_TYP_CHAR_MS + 120L
     LyricAnimation.ZOU, LyricAnimation.ZIN -> 320L
-    LyricAnimation.STT, LyricAnimation.SQH, LyricAnimation.SLI -> 300L
+    LyricAnimation.STT, LyricAnimation.SQH -> 300L
+    LyricAnimation.SLI -> LyricSlideFx.SETTLE_MS
+    LyricAnimation.BUG -> com.tolete.player.LyricFxPainter.GLITCH_MS + 40L
+    LyricAnimation.WAT -> com.tolete.player.LyricFxPainter.WATER_MS + 40L
     LyricAnimation.VIB -> 460L
     LyricAnimation.DED -> 1300L
     LyricAnimation.BLE -> 1800L
@@ -5239,6 +5275,8 @@ internal fun KaraokeWord(
     val isBle = animation == LyricAnimation.BLE && effectStarted
     val isBur = animation == LyricAnimation.BUR && effectStarted
     val isFrz = animation == LyricAnimation.FRZ && effectStarted
+    val isBug = animation == LyricAnimation.BUG && effectStarted
+    val isWat = animation == LyricAnimation.WAT && effectStarted
     // {fal} cai, {asc} sobe (ambos para fora da tela) e {crc} quebra no meio — sempre ao completar a palavra.
     val isFal = animation == LyricAnimation.FAL && effectStarted
     val isAsc = animation == LyricAnimation.ASC && effectStarted
@@ -5279,6 +5317,11 @@ internal fun KaraokeWord(
             if (elF > 1600f) Color(0xFFFFB066)
             else androidx.compose.ui.graphics.lerp(Color(0xFFFF8A1F), Color(0xFFFFD34D), 0.5f + 0.5f * sin(elF / 70f)),
             0.45f + 0.35f * (elF / 400f).coerceIn(0f, 1f)
+        )
+        // {wat}: a palavra ganha um tom azul-água enquanto escorre.
+        isWat -> androidx.compose.ui.graphics.lerp(
+            baseColor, Color(0xFF6FCBFF),
+            0.30f * smoothEnv(elF / 400f) * (1f - smoothEnv((elF - 3000f) / 600f))
         )
         // {frz}: a palavra esfria até um azul de gelo.
         isFrz -> androidx.compose.ui.graphics.lerp(
@@ -5330,19 +5373,23 @@ internal fun KaraokeWord(
         else -> zoomScale
     }
     val desFontMul = if (isDes) 1.24f else 1f
-    val slideY = if (isSli) {
-        val k = (elF / 280f).coerceIn(0f, 1f)
-        val e = 1f - (1f - k) * (1f - k)
-        (1f - e) * 14f
+    // {sli}: a palavra cai de fora do topo da tela; a posição dela na janela dá a distância da queda.
+    val wordPos = remember { floatArrayOf(0f, 0f) }
+    val fxSeedBug = text.hashCode()
+    val bugShiftPx = if (isBug) {
+        val painter = remember { com.tolete.player.LyricFxPainter() }
+        painter.glitchShift(elF, fxSeedBug, dp)
     } else 0f
     val shakeT = fxTri(elF / 110f)
 
     val leaveAlpha = if (isLeaveV) LyricLeaveFx.leaveAlpha(animation, elF) else 1f
     val wordLayer = Modifier.graphicsLayer {
-        alpha = dedAlpha * leaveAlpha
+        // {sli}: a palavra fica invisível até começar a cair do topo.
+        alpha = if (animation == LyricAnimation.SLI && !effectStarted) 0f else dedAlpha * leaveAlpha
         scaleX = scaleXEff
         scaleY = scaleYEff
-        var ty = slideY.dp.toPx()
+        var ty = 0f
+        if (isSli) ty += LyricSlideFx.dy(elF, wordPos[0] + wordPos[1], fontSize.toPx())
         if (isWav) ty += (sin((elF / 160f) * 2f * Math.PI.toFloat()) * 2.8f).dp.toPx()
         if (isPop) {
             val phase = shakeT * 2f * Math.PI.toFloat()
@@ -5353,7 +5400,7 @@ internal fun KaraokeWord(
             translationX = (sin(phase) * 1.1f).dp.toPx()
             ty += (sin(phase * 1.7f) * 0.7f).dp.toPx()
         } else {
-            translationX = 0f
+            translationX = bugShiftPx
         }
         if (isLeaveV) {
             ty += LyricLeaveFx.leaveDy(animation, elF, screenHeightPx)
@@ -5406,7 +5453,7 @@ internal fun KaraokeWord(
     }
     // Sangrar / queimar: desenhado por cima da palavra pelo motor compartilhado (LyricFxPainter), sem
     // mudar o layout (nada de Canvas com fillMaxWidth, que alargava a palavra e quebrava a linha).
-    val fxPainter = if (isBle || isBur || isFrz || isDiv) remember { com.tolete.player.LyricFxPainter() } else null
+    val fxPainter = if (isBle || isBur || isFrz || isDiv || isBug || isWat) remember { com.tolete.player.LyricFxPainter() } else null
     val fxSeed = text.hashCode()
     val fxModifier = if (fxPainter != null) {
         Modifier.drawWithContent {
@@ -5416,6 +5463,8 @@ internal fun KaraokeWord(
                     isBle -> fxPainter.drawBleed(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
                     isBur -> fxPainter.drawBurn(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
                     isFrz -> fxPainter.drawFreeze(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
+                    isBug -> fxPainter.drawWordGlitch(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
+                    isWat -> fxPainter.drawWater(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
                     isDiv -> fxPainter.drawDivine(
                         cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha
                     )
@@ -5431,7 +5480,17 @@ internal fun KaraokeWord(
 
     // A camada de transformação envolve texto e FX juntos; se o drawWithContent ficar no Box
     // externo enquanto a palavra se move no filho, auréola e asas permanecem para trás.
-    Box(modifier = (if (isCrc) Modifier else wordLayer).then(fxModifier)) {
+    Box(
+        modifier = Modifier
+            .then(
+                if (isSli) Modifier.onGloballyPositioned {
+                    wordPos[0] = it.positionInWindow().y
+                    wordPos[1] = it.size.height.toFloat()
+                } else Modifier
+            )
+            .then(if (isCrc) Modifier else wordLayer)
+            .then(fxModifier)
+    ) {
         // Eco: anéis fantasmas que se expandem e somem, um após o outro (sem ocupar espaço no layout).
         if (isEco) {
             for (e in 0 until FX_ECO_RINGS) {

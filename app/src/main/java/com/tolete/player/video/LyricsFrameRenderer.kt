@@ -13,6 +13,7 @@ import android.graphics.Typeface
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.ColorUtils
 import com.tolete.player.LyricFxPainter
+import com.tolete.player.LyricSlideFx
 import com.tolete.player.LyricLeaveFx
 import com.tolete.player.data.LyricAnimation
 import com.tolete.player.data.LyricStageEffect
@@ -25,6 +26,9 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+
+/** Fator (0..1) aplicado ao RGB da cor inativa no vídeo; menor = mais escura. */
+private const val INACTIVE_DARKEN = 0.78f
 
 /** Aparência da letra no vídeo (mesmos valores usados na tela Tocando agora). */
 data class LyricsVideoStyle(
@@ -99,7 +103,16 @@ class LyricsFrameRenderer(
         resolveTypeface(style.emphasisFontPath) ?: lyricTypeface
 
     private val primary = (style.primaryColor and 0x00FFFFFF) or (0xF2 shl 24)
-    private val dim = (style.secondaryColor and 0x00FFFFFF) or (0x94 shl 24)
+    /** Escurece só o RGB (mantém o alpha): em vídeo de baixa resolução o inativo se separa melhor do ativo. */
+    private fun darken(color: Int, factor: Float): Int {
+        val r = (((color shr 16) and 0xFF) * factor).toInt().coerceIn(0, 255)
+        val g = (((color shr 8) and 0xFF) * factor).toInt().coerceIn(0, 255)
+        val b = ((color and 0xFF) * factor).toInt().coerceIn(0, 255)
+        return (color and (0xFF shl 24)) or (r shl 16) or (g shl 8) or b
+    }
+
+    /** Cor de palavras/sílabas/linhas ainda não cantadas: a secundária, um pouco mais escura. */
+    private val dim = darken((style.secondaryColor and 0x00FFFFFF) or (0x94 shl 24), INACTIVE_DARKEN)
 
     private val baseSize = 58f
 
@@ -462,7 +475,7 @@ class LyricsFrameRenderer(
 
             // Dim da tradução: versão mais apagada da própria cor de tradução (não a secundária da letra)
             val localDim = if (lay.line.isTranslation) {
-                ColorUtils.setAlphaComponent(lit, 0x94)
+                darken(ColorUtils.setAlphaComponent(lit, 0x94), INACTIVE_DARKEN)
             } else dim
 
             c.save()
@@ -476,9 +489,8 @@ class LyricsFrameRenderer(
             } else if (anim == LyricAnimation.WAV) {
                 c.translate(0f, sin((elapsed / 160f) * 2f * Math.PI.toFloat()) * WAV_AMP)
             } else if (anim == LyricAnimation.SLI) {
-                val k = (elapsed / SLI_MS).coerceIn(0f, 1f)
-                val e = 1f - (1f - k) * (1f - k)
-                c.translate(0f, (1f - e) * 18f)
+                // {sli}: a palavra cai de fora do topo do quadro até o lugar e quica ao pousar.
+                c.translate(0f, LyricSlideFx.dy(elapsed, baseline + fontSize, fontSize))
             }
             // Zoom / stretch em torno do centro do segmento
             val (sx, sy) = when (anim) {
@@ -639,6 +651,28 @@ class LyricsFrameRenderer(
                     strokePaint.clearShadowLayer()
                     fillPaint.clearShadowLayer()
                 }
+                anim == LyricAnimation.BUG || anim == LyricAnimation.WAT -> {
+                    // {bug}: tremida + RGB/blocos por cima; {wat}: tom azul-água e fios escorrendo.
+                    val base = if (lin >= 1f) lit
+                    else ColorUtils.blendARGB(localDim, lit, lin * lin * (3f - 2f * lin))
+                    val isWater = anim == LyricAnimation.WAT
+                    val fxD = fontSize / 21f
+                    val seed = w.text.hashCode() + w.timeMs.toInt()
+                    val shift = if (isWater) 0f else fx.glitchShift(elapsed, seed, fxD)
+                    val wetK = (elapsed / 400f).coerceIn(0f, 1f) * (1f - ((elapsed - 3000f) / 600f).coerceIn(0f, 1f))
+                    val tint = if (isWater) ColorUtils.blendARGB(base, 0xFF6FCBFF.toInt(), 0.30f * wetK) else base
+                    drawText(c, text, x + shift, baseline, tint, drawAlpha)
+                    val core = text.trim()
+                    if (core.isNotEmpty()) {
+                        val lead = text.length - text.trimStart().length
+                        val leadW = if (lead > 0) fillPaint.measureText(text.substring(0, lead)) else 0f
+                        val coreW = fillPaint.measureText(core)
+                        val fm = fillPaint.fontMetrics
+                        val l0 = x + leadW + shift
+                        if (isWater) fx.drawWater(c, l0, baseline + fm.ascent, l0 + coreW, baseline + fm.descent, elapsed, seed, fxD, drawAlpha)
+                        else fx.drawWordGlitch(c, l0, baseline + fm.ascent, l0 + coreW, baseline + fm.descent, elapsed, seed, fxD, drawAlpha)
+                    }
+                }
                 anim == LyricAnimation.BLE || anim == LyricAnimation.BUR -> {
                     // Cor normal do karaokê, tingida: {ble} vermelho-sangue / {bur} brasa piscando.
                     val base = if (lin >= 1f) lit
@@ -715,6 +749,8 @@ class LyricsFrameRenderer(
                     }
                     drawText(c, text, x, baseline, lit, drawAlpha)
                 }
+                // {sli}: invisível até o início da palavra, quando ela cai do topo do quadro.
+                w.animation == LyricAnimation.SLI && !started -> Unit
                 trNoKaraoke -> drawText(c, text, x, baseline, lit, drawAlpha)
                 tMs < w.timeMs -> drawText(c, text, x, baseline, localDim, drawAlpha)
                 lin >= 1f || anim == LyricAnimation.FRZ -> drawText(c, text, x, baseline, lit, drawAlpha)

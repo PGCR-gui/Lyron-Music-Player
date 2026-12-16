@@ -303,6 +303,21 @@ internal fun AboutPage(onOpenChangelog: () -> Unit = {}, onOpenLicenses: () -> U
 
 internal val changelogEntries = listOf(
    ChangelogEntry(
+        code = "381",
+        version = "1.6.1",
+        changes = listOf(
+            "Efeitos de tela cheia agora renderizam por cima da capa",
+            "Novo efeito de tela cheia: Dentes de leão {dnd}",
+            "Efeito de Glitch refinado",
+            "Novo efeito que une Glitch e Vidro Quebrado {bkg}",
+            "Novo efeito de Glitch somente em palavra {bug}",
+            "Novo efeito de água escorrendo em palavra {wat}",
+            "Novas tags salvas e lidas em letras do Lyron; versão do app e duração da música",
+            "Efeito de deslizar {sli} alterado (ainda não tão funcional)",
+            "Cor de palavra inativa em vídeos escurecida"
+        )
+   ),
+   ChangelogEntry(
         code = "378",
         version = "1.6",
         changes = listOf(

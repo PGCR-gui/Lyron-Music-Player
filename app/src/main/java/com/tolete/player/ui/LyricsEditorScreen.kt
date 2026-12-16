@@ -387,6 +387,8 @@ fun LyricsEditorScreen(
                         LyricStageEffect.CRACKED -> append("{brk}")
                         LyricStageEffect.CELESTIAL -> append("{ceu}")
                         LyricStageEffect.GLITCH -> append("{glc}")
+                        LyricStageEffect.BROKEN_GLITCH -> append("{bkg}")
+                        LyricStageEffect.DANDELION -> append("{dnd}")
                         LyricStageEffect.NONE -> Unit
                     }
                 }
@@ -738,7 +740,7 @@ fun LyricsEditorScreen(
         // o mesmo timestamp depois de adicionar uma linha numa letra já sincronizada.
         val newMainTexts = ArrayList<String>()
         run {
-            val lm = Regex("^\\{(tr|bg|fwk|fir|trl|spk|mix|rai|sno|pet|brk|ceu)\\}", RegexOption.IGNORE_CASE)
+            val lm = Regex("^\\{(tr|bg|fwk|fir|trl|spk|mix|rai|sno|pet|brk|ceu|glc|bkg|dnd)\\}", RegexOption.IGNORE_CASE)
             parts.forEach { raw ->
                 var sp = raw.trimStart()
                 var isTr = false
@@ -757,7 +759,7 @@ fun LyricsEditorScreen(
             var startsWithTranslation = false
             var startsWithBackground = false
             var stageEffect = LyricStageEffect.NONE
-            val lineMarker = Regex("^\\{(tr|bg|fwk|fir|trl|spk|mix|rai|sno|pet|brk|ceu|glc)\\}", RegexOption.IGNORE_CASE)
+            val lineMarker = Regex("^\\{(tr|bg|fwk|fir|trl|spk|mix|rai|sno|pet|brk|ceu|glc|bkg|dnd)\\}", RegexOption.IGNORE_CASE)
             while (true) {
                 val marker = lineMarker.find(sourcePart) ?: break
                 when (marker.groupValues[1].lowercase()) {
@@ -774,6 +776,8 @@ fun LyricsEditorScreen(
                     "brk" -> stageEffect = LyricStageEffect.CRACKED
                     "ceu" -> stageEffect = LyricStageEffect.CELESTIAL
                     "glc" -> stageEffect = LyricStageEffect.GLITCH
+                    "bkg" -> stageEffect = LyricStageEffect.BROKEN_GLITCH
+                    "dnd" -> stageEffect = LyricStageEffect.DANDELION
                 }
                 sourcePart = sourcePart.substring(marker.range.last + 1).trimStart()
             }
@@ -1073,7 +1077,7 @@ fun LyricsEditorScreen(
                                     rebuildTextFromWords(adjusted.translationWords)
                                 } else {
                                     adjusted.translationText
-                                        .replace(Regex("\\{(?:sil|nt|glo|pop|des|ded|eco|zou|zin|sli|typ|fla|vib|rnb|frz|shd|wav|stt|sqh|ble|bur|alt|fal|asc|crc|div)\\}", RegexOption.IGNORE_CASE), "")
+                                        .replace(Regex("\\{(?:sil|nt|glo|pop|des|ded|eco|zou|zin|sli|typ|fla|vib|rnb|frz|shd|wav|stt|sqh|ble|bur|alt|fal|asc|crc|div|bug|wat)\\}", RegexOption.IGNORE_CASE), "")
                                         .trim()
                                 }
                                 out += LyricLine(
@@ -2366,6 +2370,8 @@ fun LyricsEditorScreen(
                         Triple(LyricAnimation.ASC, "Ascensão", "{asc}"),
                         Triple(LyricAnimation.CRC, "Quebrar", "{crc}"),
                         Triple(LyricAnimation.DIV, "Ascensão divina", "{div}"),
+                        Triple(LyricAnimation.BUG, "Glitch", "{bug}"),
+                        Triple(LyricAnimation.WAT, "Água", "{wat}"),
                         Triple(LyricAnimation.NONE, "Remover", "—")
                     )
                     Column(
@@ -2506,6 +2512,8 @@ fun LyricsEditorScreen(
                         Triple(LyricStageEffect.CRACKED, "Tela quebrada", "{brk}"),
                         Triple(LyricStageEffect.CELESTIAL, "Celestial", "{ceu}"),
                         Triple(LyricStageEffect.GLITCH, "Glitch", "{glc}"),
+                        Triple(LyricStageEffect.BROKEN_GLITCH, "Tela quebrada + glitch", "{bkg}"),
+                        Triple(LyricStageEffect.DANDELION, "Dentes-de-leão", "{dnd}"),
                         Triple(LyricStageEffect.MIX, "Mix aleatório", "{mix}"),
                         Triple(LyricStageEffect.NONE, "Remover", "—")
                     )
@@ -2833,6 +2841,8 @@ private fun LineBox(
                 LyricStageEffect.CRACKED -> "brk"
                 LyricStageEffect.CELESTIAL -> "ceu"
                 LyricStageEffect.GLITCH -> "glc"
+                LyricStageEffect.BROKEN_GLITCH -> "bkg"
+                LyricStageEffect.DANDELION -> "dnd"
                 LyricStageEffect.NONE -> "FX*"
             },
             color = if (line.stageEffect != LyricStageEffect.NONE) Color.Black else Color.White.copy(0.65f),
@@ -2986,6 +2996,10 @@ private fun WordLineBox(
                     LyricStageEffect.CRACKED -> "brk"
                     LyricStageEffect.CELESTIAL -> "ceu"
                     LyricStageEffect.GLITCH -> "glc"
+                    LyricStageEffect.BROKEN_GLITCH -> "bkg"
+                    LyricStageEffect.DANDELION -> "dnd"
+                LyricStageEffect.BROKEN_GLITCH -> "bkg"
+                LyricStageEffect.DANDELION -> "dnd"
                     LyricStageEffect.NONE -> "FX*"
                 },
                 color = if (line.stageEffect != LyricStageEffect.NONE) Color.Black else Color.White.copy(0.65f),
@@ -3097,6 +3111,8 @@ private fun WordLineBox(
                             LyricAnimation.ASC -> "asc"
                             LyricAnimation.CRC -> "crc"
                             LyricAnimation.DIV -> "div"
+                            LyricAnimation.BUG -> "bug"
+                            LyricAnimation.WAT -> "wat"
                             LyricAnimation.NONE -> "FX"
                         },
                         color = if (word.animation == LyricAnimation.NONE) Color.White.copy(0.45f) else accent,
@@ -3254,6 +3270,8 @@ private fun animationMarker(animation: LyricAnimation): String = when (animation
     LyricAnimation.ASC -> "{asc}"
     LyricAnimation.CRC -> "{crc}"
     LyricAnimation.DIV -> "{div}"
+    LyricAnimation.BUG -> "{bug}"
+    LyricAnimation.WAT -> "{wat}"
     LyricAnimation.NONE -> ""
 }
 
@@ -3353,7 +3371,7 @@ private fun expandEditableWords(words: List<EditableWord>): List<EditableWord> =
 private fun addAnimationMarker(text: String, startOffset: Int, endOffset: Int, animation: LyricAnimation): String {
     val start = startOffset.coerceIn(0, text.length)
     val end = endOffset.coerceIn(start, text.length)
-    val markerRegex = Regex("\\{(?:glo|pop|des|ded|eco|zou|zin|sli|typ|fla|vib|rnb|frz|shd|wav|stt|sqh|ble|bur|alt|fal|asc|crc|div)\\}", RegexOption.IGNORE_CASE)
+    val markerRegex = Regex("\\{(?:glo|pop|des|ded|eco|zou|zin|sli|typ|fla|vib|rnb|frz|shd|wav|stt|sqh|ble|bur|alt|fal|asc|crc|div|bug|wat)\\}", RegexOption.IGNORE_CASE)
     var suffixEnd = end
     while (true) {
         val existing = markerRegex.find(text, suffixEnd)?.takeIf { it.range.first == suffixEnd } ?: break

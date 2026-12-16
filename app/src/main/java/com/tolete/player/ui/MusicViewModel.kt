@@ -2365,7 +2365,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         watermarkBy: String? = null
     ): Boolean {
         val credit = watermarkBy?.trim()?.takeIf { it.isNotEmpty() }?.let { LyricsCredit.userCredit(it) }
-        return LyricsEmbedder.save(getApplication(), track, lines, target, credit = credit)
+        return LyricsEmbedder.save(getApplication(), track, lines, target, credit = credit, syncedInApp = true)
     }
 
     // ---------- Letras (.lrc + tags embutidas, sem cache) ----------

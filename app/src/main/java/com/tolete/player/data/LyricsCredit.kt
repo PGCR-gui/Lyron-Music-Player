@@ -122,6 +122,46 @@ object LyricsCredit {
 }
 
 /**
+ * Tags de cabeçalho LRC gravadas pelo editor do Lyron quando a letra é sincronizada no app:
+ *  - "[lyron:0.44.3]" = versão do Lyron usada para sincronizar (efeitos/recursos da letra);
+ *  - "[length:03:25]" = duração da música (tag padrão do LRC), para comparar com o arquivo de áudio.
+ * Ficam só dentro do .lrc/letra embutida; o index.json do repositório não precisa mudar.
+ */
+object LyronSyncTags {
+    private val versionRegex = Regex("""^\[lyron:\s*([^\]]+?)\s*]$""", RegexOption.IGNORE_CASE)
+    private val lengthRegex = Regex("""^\[length:\s*(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\s*]$""", RegexOption.IGNORE_CASE)
+
+    data class Parsed(val version: String?, val lengthSec: Int)
+
+    fun versionLine(version: String): String? {
+        val v = version.replace('\n', ' ').replace(']', ')').trim()
+        return if (v.isEmpty() || v == "0") null else "[lyron:$v]"
+    }
+
+    fun lengthLine(durationMs: Long): String? {
+        if (durationMs <= 0L) return null
+        val total = (durationMs + 500L) / 1000L
+        return "[length:%02d:%02d]".format(total / 60, total % 60)
+    }
+
+    /** Lê as tags no começo do texto da letra (até 800 caracteres, como o crédito). */
+    fun parse(text: String): Parsed {
+        var version: String? = null
+        var length = 0
+        for (line in text.removePrefix("\uFEFF").take(800).lineSequence()) {
+            val t = line.trim()
+            if (version == null) versionRegex.find(t)?.let { version = it.groupValues[1] }
+            if (length == 0) lengthRegex.find(t)?.let {
+                val sec = it.groupValues[1].toInt() * 60 + it.groupValues[2].toInt()
+                val frac = it.groupValues[3]
+                length = if (frac.isNotEmpty() && frac.padEnd(3, '0').take(3).toInt() >= 500) sec + 1 else sec
+            }
+        }
+        return Parsed(version, length)
+    }
+}
+
+/**
  * Crédito a gravar junto com a letra desta fonte. Letras do repositório do Lyron no GitHub com autor
  * (sync_by) saem como "Letra sincronizada por {autor} no Lyron."; as demais, com o link da fonte.
  */

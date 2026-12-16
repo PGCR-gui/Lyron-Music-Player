@@ -974,7 +974,8 @@ fun TagEditorScreen(
                                 LyricsEmbedder.save(
                                     context, track, lines, saveTarget,
                                     credit = watermarkBy?.trim()?.takeIf { it.isNotEmpty() }
-                                        ?.let { com.tolete.player.data.LyricsCredit.userCredit(it) }
+                                        ?.let { com.tolete.player.data.LyricsCredit.userCredit(it) },
+                                    syncedInApp = true
                                 )
                             }
                             savingLyricsSync = false

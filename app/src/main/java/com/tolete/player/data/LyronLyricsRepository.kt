@@ -45,6 +45,7 @@ internal object LyronLyricsRepository {
             val lines = LyricsExtractor.parseLyricsContent(rawLyrics)
             if (lines.isEmpty()) return@mapNotNull null
 
+            val tags = LyronSyncTags.parse(rawLyrics)
             val type = when {
                 wordTimestampRegex.containsMatchIn(rawLyrics) -> LyricsType.WORD
                 lines.any { it.timeMs >= 0L } -> LyricsType.SYNCED
@@ -56,12 +57,13 @@ internal object LyronLyricsRepository {
                 trackName = item.title,
                 artistName = item.artist,
                 albumName = "",
-                durationSec = 0,
+                durationSec = tags.lengthSec,
                 type = type,
                 lines = lines,
                 // Preserva os marcadores ELRC+ exatamente como foram publicados.
                 lrcText = rawLyrics,
-                syncedBy = item.syncedBy
+                syncedBy = item.syncedBy,
+                lyronVersion = tags.version
             )
         }
     }

@@ -51,7 +51,11 @@ import com.tolete.player.data.LibraryCache
 import com.tolete.player.data.LyricsEmbedder
 import com.tolete.player.data.LyricsSearch
 import com.tolete.player.data.LyricsSearchResult
+import com.tolete.player.data.UpdateManager
 import com.tolete.player.data.creditValue
+import com.tolete.player.data.durationLabel
+import com.tolete.player.data.isFromNewerLyron
+import com.tolete.player.data.newerLyronWarning
 import com.tolete.player.data.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -260,9 +264,12 @@ class LyricsManualSearchActivity : ComponentActivity() {
                                         add(r.source.label)
                                         add(r.type.label)
                                         r.variant?.let { add(it.label) }
-                                        if (r.durationSec > 0) add("%d:%02d".format(r.durationSec / 60, r.durationSec % 60))
+                                        r.durationLabel(track?.duration ?: 0L)?.let { add(it) }
                                     }
                                     Text(tags.joinToString(" · "), color = Color(0xFF80CBC4), fontSize = 11.sp)
+                                    if (r.isFromNewerLyron(UpdateManager.installedVersion(app))) {
+                                        Text("⚠ " + r.newerLyronWarning(), color = Color(0xFFFFB74D), fontSize = 11.sp)
+                                    }
                                     val preview = r.lines
                                         .filter { !it.isTranslation && !it.isBackground && it.text.isNotBlank() }
                                         .take(2)

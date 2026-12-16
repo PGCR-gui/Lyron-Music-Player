@@ -1,5 +1,7 @@
 package com.tolete.player
 
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -17,6 +19,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -26,6 +29,27 @@ private const val CRACK_SEGS = 14
 private val CRACK_RINGS = intArrayOf(2, 4, 6, 9, 12)
 /** Índices (nos raios) de onde saem ramificações laterais. */
 private val CRACK_BRANCHES = intArrayOf(3, 7, 10)
+
+/** {bkg}: quanto tempo (ms) depois da tela quebrar o glitch aparece por cima das rachaduras. */
+private const val BROKEN_GLITCH_DELAY_MS = 3000f
+
+// {dnd} Dentes-de-leão: posição (fração da largura), altura da haste e raio da cabeça (em dp),
+// inclinação base da haste (fração da altura). Três no canto esquerdo, dois no direito.
+private val DND_X = floatArrayOf(0.07f, 0.17f, 0.27f, 0.84f, 0.94f)
+private val DND_STEM = floatArrayOf(250f, 175f, 125f, 205f, 140f)
+private val DND_R = floatArrayOf(34f, 28f, 24f, 31f, 25f)
+private val DND_LEAN = floatArrayOf(0.11f, 0.06f, -0.05f, -0.10f, -0.04f)
+private const val DND_SPOKES = 32
+private const val DND_CYCLE_MS = 12800f
+/** Janela (ms) em que os fios de cada cabeça vão se soltando; maior = solta mais devagar. */
+private const val DND_RELEASE_SPREAD_MS = 5000f
+private const val DND_FLIGHT_MS = 4800f
+/** Leque de filamentos da semente voando (ângulos de -72° a 72°). */
+private val DND_FAN_SIN = FloatArray(9) { sin((-72f + it * 18f) * 0.017453292f) }
+private val DND_FAN_COS = FloatArray(9) { cos((-72f + it * 18f) * 0.017453292f) }
+/** Tufo na ponta de cada filamento da cabeça (6 pelinhos abertos em leque). */
+private val DND_TUFT_SIN = FloatArray(6) { sin((-60f + it * 24f) * 0.017453292f) }
+private val DND_TUFT_COS = FloatArray(6) { cos((-60f + it * 24f) * 0.017453292f) }
 
 /**
  * Motor procedural dos efeitos visuais de letra, compartilhado pelo Now Playing (Compose, via
@@ -117,7 +141,8 @@ class LyricFxPainter {
             }
         } else effect
         // {brk}: o impacto tem que ser seco, sem aparecer devagar.
-        val fadeIn = if (resolved == LyricStageEffect.CRACKED) 1f else smooth(tMs / 320f)
+        val fadeIn = if (resolved == LyricStageEffect.CRACKED || resolved == LyricStageEffect.BROKEN_GLITCH) 1f
+        else smooth(tMs / 320f)
         val a = alpha * fadeIn
         val t = tMs.toFloat()
         when (resolved) {
@@ -131,39 +156,173 @@ class LyricFxPainter {
             LyricStageEffect.CRACKED -> brokenScreen(c, w, h, t, seed, density, a)
             LyricStageEffect.CELESTIAL -> celestial(c, w, h, t, seed, density, a)
             LyricStageEffect.GLITCH -> glitch(c, w, h, t, seed, density, a)
+            LyricStageEffect.BROKEN_GLITCH -> brokenGlitch(c, w, h, t, seed, density, a)
+            LyricStageEffect.DANDELION -> dandelions(c, w, h, t, seed, density, a)
             else -> Unit
         }
         p.shader = null
     }
 
-    /** Rajadas determinísticas de blocos RGB, scanlines e deslocamentos horizontais. */
-    private fun glitch(c: Canvas, w: Float, h: Float, t: Float, seed: Int, d: Float, a: Float) {
-        val frame = (t / 58f).toInt()
-        // Linhas de varredura muito sutis ficam no fundo sem cobrir a letra.
-        for (i in 0 until 18) {
-            val y = i * (h / 18f) + (hash01(seed, frame * 29 + i) - 0.5f) * 3f * d
-            fill(rgba(if (i % 2 == 0) 0x53F5FF else 0xFF3DAA, a * 0.10f))
-            c.drawRect(0f, y, w, y + max(1f, d), p)
+    // ---------------------------------------------------------------------------------------------
+    // {glc} Glitch
+    // ---------------------------------------------------------------------------------------------
+
+    private var scanShader: BitmapShader? = null
+    private var scanPitch = -1
+
+    /** Textura 1×N repetida (1 linha escura + linhas vazias): scanlines de CRT numa só chamada de desenho. */
+    private fun scanlineShader(d: Float): BitmapShader {
+        val pitch = (3f * d).roundToInt().coerceAtLeast(3)
+        var sh = scanShader
+        if (sh == null || scanPitch != pitch) {
+            val bmp = Bitmap.createBitmap(1, pitch, Bitmap.Config.ARGB_8888)
+            bmp.setPixel(0, 0, 0xFF000000.toInt())
+            sh = BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+            scanShader = sh
+            scanPitch = pitch
         }
-        for (i in 0 until 9) {
-            val active = hash01(seed + frame, i * 17 + 3)
-            if (active < 0.36f) continue
-            val y = hash01(seed + frame * 7, i * 31 + 1) * h
-            val bandH = (2f + hash01(seed + frame, i * 13 + 5) * 20f) * d
-            val shift = (hash01(seed + frame * 3, i * 19 + 7) - 0.5f) * w * 0.20f
-            val left = min(0f, shift)
-            val right = max(w, w + shift)
-            val hue = if (i % 2 == 0) 0x00EFFF else 0xFF31A8
-            fill(rgba(hue, a * (0.28f + active * 0.42f)))
-            c.drawRect(left, y, right, y + bandH, p)
-            fill(rgba(0xFFFFFF, a * 0.48f))
-            c.drawRect(shift, y + bandH * 0.38f, shift + w * (0.10f + active * 0.22f), y + bandH * 0.58f, p)
+        return sh
+    }
+
+    /**
+     * Envelope (0..1) das rajadas de glitch: no máximo uma rajada curta por janela de ~1,1 s, em
+     * instantes pseudoaleatórios, e algumas janelas ficam calmas. Entre as rajadas só sobra um
+     * chiado leve, então não há strobe contínuo.
+     */
+    private fun glitchBurst(t: Float, seed: Int): Float {
+        if (t < 0f) return 0f
+        val slot = (t / 1100f).toInt()
+        if (hash01(seed, slot * 7 + 3) < 0.22f) return 0f
+        val within = t - slot * 1100f
+        val start = hash01(seed, slot * 7 + 1) * 560f
+        val len = 150f + hash01(seed, slot * 7 + 2) * 400f
+        val k = (within - start) / len
+        if (k <= 0f || k >= 1f) return 0f
+        return sin(k * 3.1415927f)
+    }
+
+    /**
+     * Interferência digital: scanlines de CRT, faixa de tracking de VHS, blocos de compressão
+     * corrompidos, fatias com divisão RGB (ciano/magenta) deslocadas e chuvisco. O quadro "congela"
+     * a ~24 fps (cada quadro é determinístico), como um sinal ruim de verdade.
+     * [power] escala tudo (0..~1,3); [boost] força uma rajada (usado na entrada do {bkg}).
+     */
+    private fun glitch(
+        c: Canvas, w: Float, h: Float, t: Float, seed: Int, d: Float, a: Float,
+        power: Float = 1f, boost: Float = 0f
+    ) {
+        val burst = max(glitchBurst(t, seed), boost.coerceIn(0f, 1f))
+        val level = (0.20f + 0.80f * burst) * power
+        if (level <= 0.01f) return
+        val frame = (t / 42f).toInt()
+        val fs = seed + frame * 7919
+
+        // 1) scanlines de CRT, rolando devagar
+        val pitch = (3f * d).roundToInt().coerceAtLeast(3).toFloat()
+        p.style = Paint.Style.FILL
+        p.shader = scanlineShader(d)
+        p.color = Color.argb((255f * (0.05f + 0.10f * level) * a).toInt().coerceIn(0, 255), 0, 0, 0)
+        c.save()
+        c.translate(0f, (t / 55f) % pitch)
+        c.drawRect(0f, -pitch, w, h, p)
+        c.restore()
+        p.shader = null
+
+        // 2) faixa de tracking descendo, com chuvisco na borda de baixo
+        val bandH = h * 0.14f
+        val bandY = ((t * 0.32f) % (h + bandH)) - bandH
+        fill(rgba(0xFFFFFF, a * 0.035f * level))
+        c.drawRect(0f, bandY, w, bandY + bandH, p)
+        val dashes = (6 + 26 * level).toInt()
+        for (i in 0 until dashes) {
+            val x = hash01(fs, 100 + i) * w
+            val len = (6f + hash01(fs, 200 + i) * 50f) * d
+            val y = bandY + bandH - hash01(fs, 300 + i) * 18f * d
+            fill(rgba(0xFFFFFF, a * (0.18f + 0.30f * hash01(fs, 350 + i)) * level))
+            c.drawRect(x, y, x + len, y + 1.2f * d, p)
         }
-        // Um clarão curto a cada poucos quadros dá o aspecto de erro de sinal, sem strobe contínuo.
-        if (hash01(seed + frame, 991) > 0.88f) {
-            fill(rgba(0xFFFFFF, a * 0.14f))
+
+        // 3) blocos de compressão corrompidos (presos a uma grade, como macroblocos)
+        val cell = 14f * d
+        val blocks = (2 + 12 * level).toInt()
+        for (i in 0 until blocks) {
+            val bx = (hash01(fs, 400 + i) * w / cell).toInt() * cell
+            val by = (hash01(fs, 410 + i) * h / cell).toInt() * cell
+            val bw = cell * (1 + (hash01(fs, 420 + i) * 4f).toInt())
+            val bh = cell * (1 + (hash01(fs, 430 + i) * 2f).toInt())
+            val pick = hash01(fs, 440 + i)
+            val col = when {
+                pick < 0.40f -> 0x00EFFF
+                pick < 0.75f -> 0xFF31A8
+                pick < 0.90f -> 0xFFFFFF
+                else -> 0x000000
+            }
+            fill(rgba(col, a * (0.12f + 0.30f * hash01(fs, 450 + i)) * level))
+            c.drawRect(bx, by, bx + bw, by + bh, p)
+        }
+
+        // 4) fatias deslocadas com divisão RGB: um canal vai para cada lado
+        val slices = (2 + 8 * level).toInt()
+        for (i in 0 until slices) {
+            val y = (hash01(fs, 10 + i * 5) * h / (2f * d)).toInt() * 2f * d
+            val sh = (2f + hash01(fs, 11 + i * 5) * (10f + 36f * level)) * d
+            val maxShift = w * (0.012f + 0.16f * level)
+            val shift = (hash01(fs, 12 + i * 5) - 0.5f) * 2f * maxShift
+            val x0 = w * hash01(fs, 13 + i * 5) * 0.5f
+            val x1 = x0 + w * (0.30f + 0.70f * hash01(fs, 14 + i * 5))
+            val al = a * (0.16f + 0.34f * hash01(fs, 15 + i * 5)) * (0.5f + 0.5f * level)
+            fill(rgba(0x00EFFF, al))
+            c.drawRect(x0 + shift, y, x1 + shift, y + sh, p)
+            fill(rgba(0xFF31A8, al))
+            c.drawRect(x0 - shift * 0.6f, y + sh * 0.15f, x1 - shift * 0.6f, y + sh, p)
+            fill(rgba(0xFFFFFF, al * 0.9f))
+            val core = (x1 - x0) * (0.25f + 0.50f * hash01(fs, 16 + i * 5))
+            c.drawRect(x0 + shift * 0.2f, y + sh * 0.38f, x0 + shift * 0.2f + core, y + sh * 0.62f, p)
+        }
+
+        // 5) chuvisco: pontinhos brancos, só nas rajadas
+        val specks = (40f * burst * power).toInt()
+        for (i in 0 until specks) {
+            val x = hash01(fs, 600 + i) * w
+            val y = hash01(fs, 650 + i) * h
+            val sz = (1f + 1.6f * hash01(fs, 700 + i)) * d
+            fill(rgba(0xFFFFFF, a * (0.25f + 0.35f * hash01(fs, 750 + i))))
+            c.drawRect(x, y, x + sz, y + sz, p)
+        }
+
+        // 6) clarão discreto, só no pico de uma rajada (sem piscar continuamente)
+        if (burst > 0.85f && hash01(fs, 991) > 0.70f) {
+            fill(rgba(0xFFFFFF, a * 0.07f * level))
             c.drawRect(0f, 0f, w, h, p)
         }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // {bkg} Tela quebrada + glitch
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * A tela quebra de imediato ([brokenScreen]) e, [BROKEN_GLITCH_DELAY_MS] depois, o glitch aparece
+     * por cima das rachaduras: entra com uma rajada forte, o vidro treme e as rachaduras ganham
+     * divisão RGB durante as rajadas.
+     */
+    private fun brokenGlitch(c: Canvas, w: Float, h: Float, t: Float, seed: Int, d: Float, a: Float) {
+        val gt = t - BROKEN_GLITCH_DELAY_MS
+        if (gt <= 0f) {
+            brokenScreen(c, w, h, t, seed, d, a)
+            return
+        }
+        val ramp = smooth(gt / 350f)
+        val onset = (1f - gt / 700f).coerceIn(0f, 1f)
+        val power = ramp * (0.85f + 0.50f * onset)
+        val burst = max(glitchBurst(gt, seed), onset)
+        val frame = (gt / 42f).toInt()
+        val jitter = burst * (hash01(seed + frame * 7919, 77) - 0.5f) * 10f * d
+        c.save()
+        c.translate(jitter, 0f)
+        brokenScreen(c, w, h, t, seed, d, a, split = power * (0.35f + 0.65f * burst))
+        c.restore()
+        glitch(c, w, h, gt, seed, d, a, power = power, boost = onset)
     }
 
     /** Foguetes sobem deixando rastro e explodem em dois anéis de faíscas com rastro e gravidade. */
@@ -528,6 +687,10 @@ class LyricFxPainter {
         const val BURN_MS = 1600L
         /** Tempo até a geada de {frz} assentar; depois a palavra fica congelada (quadro parado). */
         const val FREEZE_MS = 1500L
+        /** Duração do glitch de {bug}; depois disso a palavra volta ao normal. */
+        const val GLITCH_MS = 2400L
+        /** Duração da água de {wat} (entra, escorre e vai diminuindo até secar). */
+        const val WATER_MS = 3600L
     }
 
     /**
@@ -793,7 +956,10 @@ class LyricFxPainter {
      * ramificações laterais, estilhaços que refletem luz e lascas que caem. Fica na tela enquanto a
      * linha durar, com um brilho sutil nos estilhaços.
      */
-    private fun brokenScreen(c: Canvas, w: Float, h: Float, t: Float, seed: Int, d: Float, a: Float) {
+    private fun brokenScreen(
+        c: Canvas, w: Float, h: Float, t: Float, seed: Int, d: Float, a: Float,
+        split: Float = 0f
+    ) {
         val minSide = min(w, h)
         for (k in 0 until 2) {
             val delay = if (k == 0) 0f else 240f + hash01(seed, 91) * 140f
@@ -911,6 +1077,21 @@ class LyricFxPainter {
                     path.lineTo(x2, y2)
                 }
             }
+            // divisão RGB das rachaduras (só quando o glitch do {bkg} está ativo)
+            if (split > 0.02f) {
+                val off = (1.2f + 4.5f * split) * d
+                val sa = 0.75f * a * split.coerceAtMost(1f)
+                c.save()
+                c.translate(-off, 0f)
+                stroke(rgba(0x00F0FF, sa), 1.5f * d)
+                c.drawPath(path, p)
+                c.restore()
+                c.save()
+                c.translate(off, 0f)
+                stroke(rgba(0xFF2FA8, sa), 1.5f * d)
+                c.drawPath(path, p)
+                c.restore()
+            }
             // sombra, linha clara e fio brilhante no centro de cada rachadura
             c.save()
             c.translate(0.9f * d, 1.2f * d)
@@ -970,6 +1151,442 @@ class LyricFxPainter {
                 stroke(rgba(0xFFFFFF, fa), 0.6f * d)
                 c.drawPath(path, p)
                 c.restore()
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // {bug} Glitch só na palavra
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * Intensidade (0..1) do glitch da palavra: entrada forte, depois rajadas curtas em instantes
+     * pseudoaleatórios com um chiado leve entre elas; some nos últimos 500 ms.
+     */
+    private fun wordGlitchLevel(el: Float, seed: Int): Float {
+        if (el < 0f || el >= GLITCH_MS) return 0f
+        val slot = (el / 420f).toInt()
+        val start = hash01(seed, slot * 5 + 1) * 160f
+        val len = 90f + hash01(seed, slot * 5 + 2) * 190f
+        val k = (el - slot * 420f - start) / len
+        val burst = if (hash01(seed, slot * 5 + 3) < 0.18f || k <= 0f || k >= 1f) 0f
+        else sin(k * 3.1415927f)
+        val intro = (1f - el / 360f).coerceIn(0f, 1f)
+        val env = 1f - smooth((el - (GLITCH_MS - 500f)) / 500f)
+        return (max(burst, intro) * 0.85f + 0.15f) * env
+    }
+
+    /** Tremida horizontal (px) que o desenhista da palavra aplica ao texto durante as rajadas de {bug}. */
+    fun glitchShift(elapsedMs: Float, seed: Int, density: Float): Float {
+        val lvl = wordGlitchLevel(elapsedMs, seed)
+        if (lvl <= 0.2f) return 0f
+        val frame = (elapsedMs / 42f).toInt()
+        return (hash01(seed + frame * 7919, 77) - 0.5f) * 2f * 4.5f * density * lvl
+    }
+
+    /**
+     * {bug}: fatias com divisão RGB (ciano/magenta) deslocadas, blocos corrompidos, riscos que
+     * escapam da palavra, scanlines e chuvisco por cima da caixa [l,t,r,b] da palavra. O quadro
+     * "congela" a ~22 fps, como um sinal ruim.
+     */
+    fun drawWordGlitch(
+        c: Canvas,
+        l: Float, t: Float, r: Float, b: Float,
+        elapsedMs: Float,
+        seed: Int,
+        density: Float,
+        alpha: Float = 1f
+    ) {
+        if (elapsedMs < 0f || elapsedMs >= GLITCH_MS || alpha <= 0.01f) return
+        val lvl = wordGlitchLevel(elapsedMs, seed)
+        if (lvl <= 0.02f) return
+        val d = density
+        val bw = (r - l).coerceAtLeast(8f * d)
+        val bh = (b - t).coerceAtLeast(8f * d)
+        val fs = seed + (elapsedMs / 45f).toInt() * 7919
+        val a = alpha
+
+        // scanlines dentro da caixa
+        val pitch = max(3f * d, 2f)
+        fill(rgba(0x000000, a * (0.08f + 0.14f * lvl)))
+        var sy = t + (elapsedMs / 50f) % pitch
+        while (sy < b) {
+            c.drawRect(l, sy, r, sy + max(1f, pitch * 0.35f), p)
+            sy += pitch
+        }
+
+        // fatias deslocadas com divisão RGB
+        val slices = (2 + 5 * lvl).toInt()
+        for (i in 0 until slices) {
+            val y = t + hash01(fs, 10 + i * 5) * bh * 0.9f
+            val sh = bh * (0.05f + 0.16f * hash01(fs, 11 + i * 5))
+            val shift = (hash01(fs, 12 + i * 5) - 0.5f) * 2f * bw * 0.22f * lvl
+            val x0 = l + bw * hash01(fs, 13 + i * 5) * 0.4f
+            val x1 = x0 + bw * (0.35f + 0.60f * hash01(fs, 14 + i * 5))
+            val al = a * (0.24f + 0.32f * hash01(fs, 15 + i * 5)) * (0.4f + 0.6f * lvl)
+            fill(rgba(0x00EFFF, al))
+            c.drawRect(x0 + shift, y, x1 + shift, y + sh, p)
+            fill(rgba(0xFF31A8, al))
+            c.drawRect(x0 - shift * 0.6f, y + sh * 0.2f, x1 - shift * 0.6f, y + sh, p)
+            fill(rgba(0xFFFFFF, al * 0.8f))
+            val core = (x1 - x0) * (0.25f + 0.45f * hash01(fs, 16 + i * 5))
+            c.drawRect(x0 + shift * 0.2f, y + sh * 0.38f, x0 + shift * 0.2f + core, y + sh * 0.62f, p)
+        }
+
+        // riscos finos que escapam da palavra
+        val tears = (1 + 3 * lvl).toInt()
+        for (i in 0 until tears) {
+            val y = t + hash01(fs, 120 + i) * bh
+            val x0 = l - bw * 0.25f * hash01(fs, 130 + i)
+            val x1 = r + bw * 0.25f * hash01(fs, 140 + i)
+            fill(rgba(if (i % 2 == 0) 0x00EFFF else 0xFFFFFF, a * (0.30f + 0.30f * hash01(fs, 150 + i)) * lvl))
+            c.drawRect(x0, y, x1, y + 1.3f * d, p)
+        }
+
+        // blocos de compressão corrompidos (presos a uma grade)
+        val cell = max(4f * d, bh * 0.20f)
+        val blocks = (1 + 6 * lvl).toInt()
+        for (i in 0 until blocks) {
+            val bx = l + (hash01(fs, 400 + i) * bw / cell).toInt() * cell
+            val by = t + (hash01(fs, 410 + i) * bh / cell).toInt() * cell
+            val bwid = cell * (1 + (hash01(fs, 420 + i) * 3f).toInt())
+            val pick = hash01(fs, 440 + i)
+            val col = when {
+                pick < 0.40f -> 0x00EFFF
+                pick < 0.75f -> 0xFF31A8
+                pick < 0.90f -> 0xFFFFFF
+                else -> 0x000000
+            }
+            fill(rgba(col, a * (0.22f + 0.30f * hash01(fs, 450 + i)) * lvl))
+            c.drawRect(bx, by, bx + bwid, by + cell, p)
+        }
+
+        // chuvisco
+        val specks = (14f * lvl).toInt()
+        for (i in 0 until specks) {
+            val x = l + hash01(fs, 600 + i) * bw
+            val y = t + hash01(fs, 650 + i) * bh
+            val sz = (1f + 1.4f * hash01(fs, 700 + i)) * d
+            fill(rgba(0xFFFFFF, a * (0.30f + 0.35f * hash01(fs, 750 + i))))
+            c.drawRect(x, y, x + sz, y + sz, p)
+        }
+
+        // clarão discreto no pico
+        if (lvl > 0.9f && hash01(fs, 991) > 0.65f) {
+            fill(rgba(0xFFFFFF, a * 0.10f * lvl))
+            c.drawRect(l, t, r, b, p)
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // {wat} Água escorrendo da palavra (torneira / cachoeira)
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * {wat}: película d'água na base da palavra e vários fios que escorrem para baixo como uma
+     * cachoeira, com reflexos que descem, cabeças arredondadas e gotas que se soltam e caem. Entra
+     * em ~400 ms, corre e vai secando nos últimos 700 ms de [WATER_MS].
+     */
+    fun drawWater(
+        c: Canvas,
+        l: Float, t: Float, r: Float, b: Float,
+        elapsedMs: Float,
+        seed: Int,
+        density: Float,
+        alpha: Float = 1f
+    ) {
+        if (elapsedMs < 0f || elapsedMs >= WATER_MS || alpha <= 0.01f) return
+        val d = density
+        val bw = (r - l).coerceAtLeast(8f * d)
+        val bh = (b - t).coerceAtLeast(8f * d)
+        val env = smooth(elapsedMs / 380f) * (1f - smooth((elapsedMs - (WATER_MS - 700f)) / 700f))
+        val a = alpha * env
+        if (a <= 0.01f) return
+        val baseY = t + bh * 0.86f
+
+        // película d'água ao longo da base
+        stroke(rgba(0x4FC3F7, a * 0.55f), 3.2f * d)
+        c.drawLine(l + bw * 0.03f, baseY, r - bw * 0.03f, baseY, p)
+        stroke(rgba(0xE1F5FE, a * 0.55f), 1.1f * d)
+        c.drawLine(l + bw * 0.05f, baseY - 1.3f * d, r - bw * 0.05f, baseY - 1.3f * d, p)
+
+        val n = (bw / (10f * d)).toInt().coerceIn(4, 16)
+        val segs = 6
+        for (i in 0 until n) {
+            val fx = ((i + 0.15f + 0.7f * hash01(seed, i * 9)) / n.toFloat()).coerceIn(0f, 1f)
+            val x = l + bw * (0.04f + 0.92f * fx)
+            val tt = elapsedMs - hash01(seed, i * 9 + 1) * 420f
+            if (tt <= 0f) continue
+            val wd = (2.0f + 2.8f * hash01(seed, i * 9 + 2)) * d
+            val reach = bh * (1.3f + 1.6f * hash01(seed, i * 9 + 3))
+            val grow = smooth(tt / 520f)
+            val len = reach * grow
+            if (len < 1f) continue
+            val swayAmp = 1.2f * d * (1f + len / bh) * sin(tt / 240f + hash01(seed, i * 9 + 4) * 6.2831855f)
+
+            // corpo do fio (6 trechos que esmaecem para baixo)
+            for (j in 0 until segs) {
+                val f0 = j / segs.toFloat()
+                val f1 = (j + 1) / segs.toFloat()
+                val fade = 1f - 0.75f * f0
+                stroke(rgba(0x39A9E8, a * 0.62f * fade), wd)
+                c.drawLine(x + swayAmp * f0, baseY + len * f0, x + swayAmp * f1, baseY + len * f1, p)
+            }
+
+            // reflexos que descem pelo fio
+            val speed = (0.18f + 0.20f * hash01(seed, i * 9 + 5)) * bh
+            for (q in 0..1) {
+                val pos = ((tt * speed / 1000f) * 3.2f + q * len * 0.5f + hash01(seed, i * 9 + 6) * len) % len
+                val dl = min(len - pos, (4f + 5f * hash01(seed, i * 9 + 7)) * d)
+                val fade = 1f - 0.75f * (pos / len)
+                stroke(rgba(0xFFFFFF, a * 0.75f * fade), max(0.8f, wd * 0.35f))
+                val f = pos / len
+                c.drawLine(x + swayAmp * f - wd * 0.15f, baseY + pos, x + swayAmp * f - wd * 0.15f, baseY + pos + dl, p)
+            }
+
+            if (grow >= 1f) {
+                // cabeça arredondada do fio e gotas que se soltam dela
+                fill(rgba(0x39A9E8, a * 0.55f))
+                c.drawCircle(x + swayAmp, baseY + len, wd * 0.75f, p)
+                val cyc = 900f + 500f * hash01(seed, i * 9 + 8)
+                val u = (tt + hash01(seed, i * 9 + 9) * cyc) % cyc
+                val fall = u / 1000f
+                val dy = fall * fall * bh * 3.2f
+                val da = (1f - u / cyc).coerceIn(0f, 1f)
+                fill(rgba(0x81D4FA, a * 0.85f * da))
+                c.drawCircle(x + swayAmp, baseY + len + wd + dy, wd * 0.55f * (1f - 0.3f * u / cyc), p)
+            }
+        }
+        p.shader = null
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // {dnd} Dentes-de-leão no canto de baixo, soltando sementes (o "papus") ao vento
+    // ---------------------------------------------------------------------------------------------
+
+    private val dndLines = FloatArray(64)
+    private var dndTipX = 0f
+    private var dndTipY = 0f
+    private var dndTilt = 0f
+
+    /** Vento global (~-1..1 mais uma brisa constante para a direita): rajadas lentas e tremor rápido. */
+    private fun dndWind(t: Float): Float =
+        0.30f + 0.55f * sin(t / 1700f) + 0.30f * sin(t / 610f + 1.7f) + 0.12f * sin(t / 230f + 0.4f)
+
+    /** Integral de [dndWind] (ms·unidade): quanto o vento empurrou uma semente entre dois instantes. */
+    private fun dndWindDisp(t: Float): Float =
+        0.30f * t - 0.55f * 1700f * cos(t / 1700f) - 0.30f * 610f * cos(t / 610f + 1.7f) -
+            0.12f * 230f * cos(t / 230f + 0.4f)
+
+    /** Posição (centro da cabeça) e inclinação da planta no instante [t]; resultado em dndTipX/Y/Tilt. */
+    private fun dndPlantTip(t: Float, bx: Float, baseY: Float, stemH: Float, lean: Float, phase: Float) {
+        val dx = (lean + dndWind(t - phase) * 0.13f + 0.012f * sin(t / 140f + phase)) * stemH
+        dndTipX = bx + dx
+        dndTipY = baseY - stemH * 0.97f + abs(dx) * 0.18f
+        dndTilt = Math.toDegrees(atan2(dx.toDouble(), stemH.toDouble())).toFloat()
+    }
+
+    /** Folha serrilhada do dente-de-leão, apontando para [angDeg] (0 = direita, negativo = para cima). */
+    private fun dndLeaf(c: Canvas, x: Float, y: Float, angDeg: Float, len: Float, wid: Float, color: Int, rib: Int) {
+        val teeth = 6
+        path.reset()
+        path.moveTo(0f, 0f)
+        for (i in 1..teeth) {
+            val sm = (i - 0.55f) / teeth
+            val sv = i / teeth.toFloat()
+            path.lineTo(len * sm, -wid * sin(3.1415927f * sm) * (1f - 0.35f * sm) * 0.5f)
+            path.lineTo(len * sv, -wid * sin(3.1415927f * sv) * (1f - 0.35f * sv))
+        }
+        for (i in teeth - 1 downTo 1) {
+            val sv = i / teeth.toFloat()
+            val sm = (i + 0.45f) / teeth
+            path.lineTo(len * sm, wid * sin(3.1415927f * sm) * (1f - 0.35f * sm) * 0.5f)
+            path.lineTo(len * sv, wid * sin(3.1415927f * sv) * (1f - 0.35f * sv))
+        }
+        path.close()
+        c.save()
+        c.translate(x, y)
+        c.rotate(angDeg)
+        fill(color)
+        c.drawPath(path, p)
+        stroke(rib, max(0.8f, wid * 0.05f))
+        c.drawLine(0f, 0f, len * 0.94f, 0f, p)
+        c.restore()
+    }
+
+    /** Semente voando: achene escuro, haste fina e o leque de filamentos (papus), com brilho suave. */
+    private fun dndSeed(c: Canvas, x: Float, y: Float, rotDeg: Float, s: Float, alpha: Float) {
+        val rad = rotDeg * 0.017453292f
+        val cs = cos(rad)
+        val sn = sin(rad)
+        val tx = x + 9f * s * sn
+        val ty = y - 9f * s * cs
+        dndLines[0] = x; dndLines[1] = y; dndLines[2] = tx; dndLines[3] = ty
+        for (j in 0 until 9) {
+            val lx = DND_FAN_SIN[j] * 7f * s
+            val ly = -9f * s - DND_FAN_COS[j] * 7f * s
+            val o = 4 + j * 4
+            dndLines[o] = tx
+            dndLines[o + 1] = ty
+            dndLines[o + 2] = x + lx * cs - ly * sn
+            dndLines[o + 3] = y + lx * sn + ly * cs
+        }
+        fill(rgba(0xFFFFFF, alpha * 0.10f))
+        c.drawCircle(tx, ty, 8f * s, p)
+        stroke(rgba(0xF4F8FF, alpha * 0.92f), max(0.7f, s * 0.13f))
+        c.drawLines(dndLines, 0, 40, p)
+        fill(rgba(0x5E4E3A, alpha * 0.9f))
+        c.drawCircle(x, y, 1.1f * s, p)
+    }
+
+    private fun dandelions(c: Canvas, w: Float, h: Float, t: Float, seed: Int, d: Float, a: Float) {
+        // Em telas baixas as plantas encolhem para não passar de ~30% da altura.
+        val dd = d * min(1f, h * 0.30f / (DND_STEM[0] * d))
+        val baseY = h + 3f * d
+        val n = DND_X.size
+        val wind = dndWind(t)
+
+        // 1) grama nos dois cantos (balança com o vento)
+        for (side in 0..1) {
+            val blades = if (side == 0) 9 else 6
+            val x0 = if (side == 0) 0f else w * 0.78f
+            val span = if (side == 0) w * 0.34f else w * 0.22f
+            for (i in 0 until blades) {
+                val bx = x0 + span * (i + hash01(seed, 1500 + side * 20 + i)) / blades
+                val len = (16f + 34f * hash01(seed, 1520 + side * 20 + i)) * dd
+                val bw = (2.6f + 2.2f * hash01(seed, 1540 + side * 20 + i)) * dd
+                val sway = (wind * 0.30f + 0.06f * sin(t / 200f + i)) * len +
+                    (hash01(seed, 1560 + side * 20 + i) - 0.5f) * len * 0.3f
+                path.reset()
+                path.moveTo(bx - bw, baseY)
+                path.quadTo(bx + sway * 0.25f, baseY - len * 0.6f, bx + sway, baseY - len)
+                path.quadTo(bx + sway * 0.35f + bw * 0.3f, baseY - len * 0.55f, bx + bw, baseY)
+                path.close()
+                fill(rgba(if (i % 2 == 0) 0x2F7A3E else 0x3F9150, a * 0.88f))
+                c.drawPath(path, p)
+            }
+        }
+
+        // 2) folhas serrilhadas na base e hastes
+        for (pl in 0 until n) {
+            val stemH = DND_STEM[pl] * dd
+            val bx = w * DND_X[pl] + (hash01(seed, 1600 + pl) - 0.5f) * 8f * d
+            val phase = pl * 370f
+            for (j in 0 until 3) {
+                val base = when (j) { 0 -> -152f; 1 -> -82f; else -> -28f }
+                val ang = base + dndWind(t - phase - j * 90f) * 5f + (hash01(seed, 1620 + pl * 3 + j) - 0.5f) * 14f
+                val len = (62f + 40f * hash01(seed, 1650 + pl * 3 + j)) * dd * (if (j == 1) 0.8f else 1f)
+                dndLeaf(c, bx, baseY, ang, len, 11f * dd, rgba(0x2E7A3E, a * 0.92f), rgba(0x8AD479, a * 0.45f))
+            }
+            dndPlantTip(t, bx, baseY, stemH, DND_LEAN[pl], phase)
+            val dx = dndTipX - bx
+            path.reset()
+            path.moveTo(bx, baseY)
+            path.cubicTo(bx, baseY - stemH * 0.45f, bx + dx * 0.55f, baseY - stemH * 0.80f, dndTipX, dndTipY)
+            stroke(rgba(0x3E8E4D, a * 0.95f), 2.6f * dd)
+            c.drawPath(path, p)
+            stroke(rgba(0x93D67F, a * 0.55f), 1.0f * dd)
+            c.drawPath(path, p)
+        }
+
+        // 3) cabeças (bolas de sementes): fios com tufo na ponta; os que já se soltaram somem daqui
+        for (pl in 0 until n) {
+            val stemH = DND_STEM[pl] * dd
+            val bx = w * DND_X[pl] + (hash01(seed, 1600 + pl) - 0.5f) * 8f * d
+            val r = DND_R[pl] * dd
+            dndPlantTip(t, bx, baseY, stemH, DND_LEAN[pl], pl * 370f)
+            val sd = seed + pl * 131
+            c.save()
+            c.translate(dndTipX, dndTipY)
+            c.rotate(dndTilt)
+            var attached = 0
+            for (i in 0 until DND_SPOKES) {
+                val off = hash01(sd, i * 7 + 1) * 3500f
+                val u = (t + off) % DND_CYCLE_MS
+                val rel = 500f + hash01(sd, i * 7 + 2) * DND_RELEASE_SPREAD_MS
+                if (u >= rel) continue
+                attached++
+                val grow = smooth(u / 500f)
+                val th = i * 2.3999632f + (hash01(sd, i * 7 + 3) - 0.5f) * 0.4f
+                val z = hash01(sd, i * 7 + 4) * 2f - 1f
+                val ln = r * (sqrt(1f - z * z) * 0.96f + 0.04f) * 0.95f * grow
+                val ct = cos(th)
+                val st = sin(th)
+                val ex = ct * ln
+                val ey = st * ln
+                dndLines[0] = 0f; dndLines[1] = 0f; dndLines[2] = ex; dndLines[3] = ey
+                val tl = r * 0.26f
+                for (k in 0 until 6) {
+                    val dxk = ct * DND_TUFT_COS[k] - st * DND_TUFT_SIN[k]
+                    val dyk = st * DND_TUFT_COS[k] + ct * DND_TUFT_SIN[k]
+                    val o = 4 + k * 4
+                    dndLines[o] = ex
+                    dndLines[o + 1] = ey
+                    dndLines[o + 2] = ex + dxk * tl
+                    dndLines[o + 3] = ey + dyk * tl
+                }
+                stroke(rgba(0xEEF3FA, a * 0.60f), max(0.7f, 0.8f * dd))
+                c.drawLines(dndLines, 0, 28, p)
+            }
+            if (attached > 0) {
+                fill(rgba(0xFFFFFF, a * 0.06f * attached / DND_SPOKES))
+                c.drawCircle(0f, 0f, r * 1.1f, p)
+            }
+            // miolo do capítulo (aparece mesmo com poucas sementes)
+            fill(rgba(0xD8DEE8, a * 0.45f))
+            c.drawCircle(0f, 0f, r * 0.10f, p)
+            fill(rgba(0x6B5B3A, a * 0.85f))
+            c.drawCircle(0f, 0f, r * 0.05f, p)
+            c.restore()
+        }
+
+        // 4) sementes voando: sobem e abrem para os lados, empurradas pelas rajadas de vento
+        for (pl in 0 until n) {
+            val stemH = DND_STEM[pl] * dd
+            val bx = w * DND_X[pl] + (hash01(seed, 1600 + pl) - 0.5f) * 8f * d
+            val r = DND_R[pl] * dd
+            val sd = seed + pl * 131
+            for (i in 0 until DND_SPOKES) {
+                val off = hash01(sd, i * 7 + 1) * 3500f
+                val u = (t + off) % DND_CYCLE_MS
+                val rel = 500f + hash01(sd, i * 7 + 2) * DND_RELEASE_SPREAD_MS
+                val tauMs = u - rel
+                if (tauMs < 0f || tauMs > DND_FLIGHT_MS) continue
+                val tau = tauMs / 1000f
+                val tr = t - tauMs
+
+                // origem: ponta do fio no instante em que ele se soltou
+                dndPlantTip(tr, bx, baseY, stemH, DND_LEAN[pl], pl * 370f)
+                val th = i * 2.3999632f + (hash01(sd, i * 7 + 3) - 0.5f) * 0.4f
+                val z = hash01(sd, i * 7 + 4) * 2f - 1f
+                val ln = r * (sqrt(1f - z * z) * 0.96f + 0.04f) * 0.95f
+                val tilt = dndTilt * 0.017453292f
+                val lx = cos(th) * ln
+                val ly = sin(th) * ln
+                val ox = dndTipX + lx * cos(tilt) - ly * sin(tilt)
+                val oy = dndTipY + lx * sin(tilt) + ly * cos(tilt)
+
+                val rU = hash01(sd, i * 7 + 5)
+                val rV = hash01(sd, i * 7 + 6)
+                val rW = hash01(sd, i * 7 + 7)
+                val up = 52f + 70f * rU                    // dp/s para cima
+                val vx = (rV - 0.42f) * 100f               // dp/s para os lados (-42..+58)
+                val wob = 6f + 12f * rW
+                val x = ox + (
+                    vx * tau +
+                        sin(tau * (1.6f + rW * 1.4f) + rV * 6.2831855f) * wob * (0.4f + 0.3f * tau) +
+                        (dndWindDisp(t) - dndWindDisp(tr)) * 0.034f
+                    ) * dd
+                val y = oy - (up * tau * (1f - 0.02f * tau) + sin(tau * (2.1f + rU) + rW * 6.2831855f) * 4f) * dd
+
+                val fin = smooth(tauMs / 250f)
+                val fout = 1f - smooth((tauMs - 0.6f * DND_FLIGHT_MS) / (0.4f * DND_FLIGHT_MS))
+                val al = a * fin * fout
+                if (al <= 0.01f) continue
+                val sz = (1.1f + 0.6f * rW) * dd * (1f - 0.18f * tauMs / DND_FLIGHT_MS)
+                val rot = ((vx + dndWind(t) * 34f) * 0.35f).coerceIn(-38f, 38f) +
+                    14f * sin(tau * (1.3f + rV) + rU * 6.2831855f)
+                dndSeed(c, x, y, rot, sz, al)
             }
         }
     }
@@ -1383,4 +2000,35 @@ object LyricLeaveFx {
         out.lineTo(edge, bottom + padY)
         out.close()
     }
+}
+
+/**
+ * {sli} Deslizar: a palavra cai de fora do topo da tela até o seu lugar (acelerando, como na gravidade)
+ * e dá um pequeno quique ao pousar. Todos os renderizadores usam as mesmas fórmulas; cada um só informa
+ * a distância (px) do lugar da palavra até a borda de cima da tela/vídeo.
+ */
+object LyricSlideFx {
+    /** Tempo da queda até o lugar. */
+    const val FALL_MS = 460f
+    /** Quique ao pousar. */
+    const val BOUNCE_MS = 240f
+    /** ms em que o efeito deixa de mudar visualmente. */
+    const val SETTLE_MS = 740L
+
+    /** 1 = totalmente fora do topo, 0 = no lugar. */
+    fun remaining(elapsedMs: Float): Float {
+        val k = (elapsedMs / FALL_MS).coerceIn(0f, 1f)
+        return 1f - k * k
+    }
+
+    /** Deslocamento vertical (px, negativo = sobe) do quique depois de pousar. */
+    fun bounceDy(elapsedMs: Float, sizePx: Float): Float {
+        val u = (elapsedMs - FALL_MS) / BOUNCE_MS
+        if (u <= 0f || u >= 1f) return 0f
+        return -sizePx * 0.18f * sin(u * 3.1415927f) * (1f - u)
+    }
+
+    /** Deslocamento vertical total: [distanceToTopPx] = do topo da palavra até a borda superior (+ altura dela). */
+    fun dy(elapsedMs: Float, distanceToTopPx: Float, sizePx: Float): Float =
+        -remaining(elapsedMs) * distanceToTopPx + bounceDy(elapsedMs, sizePx)
 }

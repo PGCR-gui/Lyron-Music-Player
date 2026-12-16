@@ -206,6 +206,8 @@ object LyricsEmbedder {
         LyricAnimation.FAL -> "{fal}"
         LyricAnimation.ASC -> "{asc}"
         LyricAnimation.CRC -> "{crc}"
+        LyricAnimation.BUG -> "{bug}"
+        LyricAnimation.WAT -> "{wat}"
         LyricAnimation.DIV -> "{div}"
         LyricAnimation.NONE -> ""
     }
@@ -222,6 +224,8 @@ object LyricsEmbedder {
         LyricStageEffect.CRACKED -> "{brk}"
         LyricStageEffect.CELESTIAL -> "{ceu}"
         LyricStageEffect.GLITCH -> "{glc}"
+        LyricStageEffect.BROKEN_GLITCH -> "{bkg}"
+        LyricStageEffect.DANDELION -> "{dnd}"
         LyricStageEffect.NONE -> ""
     }
 
@@ -375,11 +379,13 @@ object LyricsEmbedder {
         lines: List<LyricLine>,
         target: Target,
         /** Link de crédito da fonte (lrc.red); null apaga qualquer crédito anterior da faixa. */
-        credit: String? = null
+        credit: String? = null,
+        /** true = letra sincronizada no editor do Lyron: grava as tags [lyron:versão] e [length:mm:ss]. */
+        syncedInApp: Boolean = false
     ): Boolean {
         lyricsLock.writeLock().lock()
         try {
-            val ok = saveLocked(context, track, lines, target, credit)
+            val ok = saveLocked(context, track, lines, target, credit, syncedInApp)
             if (ok) {
                 if (credit != null) LyricsCredit.mark(context, track.id, credit)
                 else LyricsCredit.clear(context, track.id)
@@ -397,7 +403,8 @@ object LyricsEmbedder {
         track: Track,
         lines: List<LyricLine>,
         target: Target,
-        credit: String?
+        credit: String?,
+        syncedInApp: Boolean
     ): Boolean {
         lastError = null
         val body = linesToLrcText(lines)
@@ -406,7 +413,15 @@ object LyricsEmbedder {
             return false
         }
         // O crédito vai dentro da letra (cabeçalho [by:…]), tanto no .lrc quanto nas tags embutidas.
-        val text = credit?.let { LyricsCredit.headerLine(it) }?.let { "$it\n$body" } ?: body
+        val header = buildList {
+            credit?.let { LyricsCredit.headerLine(it) }?.let { add(it) }
+            // Versão do Lyron e duração: só quando a letra tem tempos e foi sincronizada aqui.
+            if (syncedInApp && syncTimes(lines).isNotEmpty()) {
+                LyronSyncTags.versionLine(UpdateManager.installedVersion(context))?.let { add(it) }
+                LyronSyncTags.lengthLine(track.duration)?.let { add(it) }
+            }
+        }
+        val text = if (header.isEmpty()) body else header.joinToString("\n") + "\n" + body
         lastWrittenLrc = null
         val wrote = when (target) {
             Target.LRC_FILE -> embedLrc(context, track, text)
