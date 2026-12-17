@@ -313,7 +313,7 @@ internal val changelogEntries = listOf(
             "Novo efeito de Glitch somente em palavra {bug}",
             "Novo efeito de água escorrendo em palavra {wat}",
             "Novas tags salvas e lidas em letras do Lyron; versão do app e duração da música",
-            "Efeito de deslizar {sli} alterado (ainda não tão funcional)",
+            "Efeito de deslizar {sli} alterado",
             "Cor de palavra inativa em vídeos escurecida"
         )
    ),

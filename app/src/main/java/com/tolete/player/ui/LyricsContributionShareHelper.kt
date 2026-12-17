@@ -7,6 +7,8 @@ import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.tolete.player.data.LyricLine
 import com.tolete.player.data.LyricsEmbedder
+import com.tolete.player.data.LyronSyncTags
+import com.tolete.player.data.UpdateManager
 import com.tolete.player.data.Track
 import org.json.JSONObject
 import java.io.File
@@ -32,7 +34,15 @@ object LyricsContributionShareHelper {
             val lrcName = "$baseName.lrc"
             val txtName = "$baseName.txt"
             val relativeLrcPath = "$INDEX_LYRICS_DIRECTORY/$lrcName"
-            val lrcText = LyricsEmbedder.linesToLrcText(lines)
+            // Mesmas tags do editor: versão do Lyron que sincronizou e duração da música (só se há tempos).
+            val tagHeader = if (lines.any { it.timeMs >= 0L || it.words.any { w -> w.timeMs >= 0L } }) {
+                listOfNotNull(
+                    LyronSyncTags.versionLine(UpdateManager.installedVersion(context)),
+                    LyronSyncTags.lengthLine(track.duration)
+                ).joinToString("\n")
+            } else ""
+            val lrcBody = LyricsEmbedder.linesToLrcText(lines)
+            val lrcText = if (tagHeader.isEmpty()) lrcBody else "$tagHeader\n$lrcBody"
             // Montado à mão: JSONObject.toString escapa "/" como "\\/", o que atrapalha na hora de colar no index.json.
             val indexEntry = buildString {
                 appendLine("{")

@@ -5385,7 +5385,7 @@ internal fun KaraokeWord(
     val leaveAlpha = if (isLeaveV) LyricLeaveFx.leaveAlpha(animation, elF) else 1f
     val wordLayer = Modifier.graphicsLayer {
         // {sli}: a palavra fica invisível até começar a cair do topo.
-        alpha = if (animation == LyricAnimation.SLI && !effectStarted) 0f else dedAlpha * leaveAlpha
+        alpha = if (animation == LyricAnimation.SLI && (!effectStarted || wordPos[1] <= 0f)) 0f else dedAlpha * leaveAlpha
         scaleX = scaleXEff
         scaleY = scaleYEff
         var ty = 0f
@@ -5483,7 +5483,7 @@ internal fun KaraokeWord(
     Box(
         modifier = Modifier
             .then(
-                if (isSli) Modifier.onGloballyPositioned {
+                if (animation == LyricAnimation.SLI) Modifier.onGloballyPositioned {
                     wordPos[0] = it.positionInWindow().y
                     wordPos[1] = it.size.height.toFloat()
                 } else Modifier
