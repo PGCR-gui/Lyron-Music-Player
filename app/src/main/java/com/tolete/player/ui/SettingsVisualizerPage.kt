@@ -67,14 +67,14 @@ internal fun VisualizerPage(
             "Na tela de reprodução, toque na capa para ligar o visualizador e toque nele para desligar. " +
                 "A animação aparece só dentro da área da capa.",
             fontSize = 14.sp,
-            color = Color.White.copy(0.6f),
+            color = settingsTextColor(0.6f),
             modifier = Modifier.padding(bottom = 16.dp)
         )
         Row(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color.White.copy(0.08f))
+                .background(settingsSurfaceColor(0.08f))
                 .clickable(onClick = onPickFiles)
                 .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -84,7 +84,7 @@ internal fun VisualizerPage(
                 Text(
                     if (presetCount > 0) "$presetCount presets disponíveis (embutidos + importados)" else "Carregando presets embutidos…",
                     fontSize = 12.sp,
-                    color = Color.White.copy(0.5f)
+                    color = settingsTextColor(0.5f)
                 )
             }
         }
@@ -92,7 +92,7 @@ internal fun VisualizerPage(
             "Presets .milk já vêm embutidos no app. Você ainda pode importar extras: arquivos .milk, " +
                 "texturas (.jpg, .png, .tga) ou um .zip. Vários de uma vez são aceitos.",
             fontSize = 12.sp,
-            color = Color.White.copy(0.4f),
+            color = settingsTextColor(0.4f),
             modifier = Modifier.padding(top = 8.dp, bottom = 8.dp)
         )
         if (presetCount > 0) {
@@ -111,7 +111,7 @@ internal fun VisualizerPage(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color.White.copy(0.08f))
+                .background(settingsSurfaceColor(0.08f))
                 .clickable(onClick = onManagePresets)
                 .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -121,13 +121,13 @@ internal fun VisualizerPage(
                 Text(
                     "Buscar, favoritar ou excluir presets individuais",
                     fontSize = 12.sp,
-                    color = Color.White.copy(0.5f)
+                    color = settingsTextColor(0.5f)
                 )
             }
             Icon(
                 Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = Color.White.copy(0.45f)
+                tint = settingsTextColor(0.45f)
             )
         }
 
@@ -136,7 +136,7 @@ internal fun VisualizerPage(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color.White.copy(0.08f))
+                .background(settingsSurfaceColor(0.08f))
                 .clickable(onClick = onOpenRecommendedPresets)
                 .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -146,13 +146,13 @@ internal fun VisualizerPage(
                 Text(
                     "Cream of the Crop no GitHub — coleção completa de presets",
                     fontSize = 12.sp,
-                    color = Color.White.copy(0.5f)
+                    color = settingsTextColor(0.5f)
                 )
             }
             Icon(
                 Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = Color.White.copy(0.45f)
+                tint = settingsTextColor(0.45f)
             )
         }
 
@@ -169,11 +169,11 @@ internal fun VisualizerPage(
                 RadioButton(
                     selected = switchMode == mode,
                     onClick = { onSwitchModeChange(mode) },
-                    colors = RadioButtonDefaults.colors(selectedColor = Color(0xFF69F0AE))
+                    colors = RadioButtonDefaults.colors(selectedColor = settingsAccentColor(Color(0xFF69F0AE)))
                 )
                 Column(Modifier.weight(1f)) {
                     Text(copy.first, fontSize = 14.sp)
-                    Text(copy.second, fontSize = 12.sp, color = Color.White.copy(0.45f))
+                    Text(copy.second, fontSize = 12.sp, color = settingsTextColor(0.45f))
                 }
             }
         }
@@ -204,7 +204,7 @@ internal fun VisualizerPage(
                 RadioButton(
                     selected = presetOrder == order,
                     onClick = { onPresetOrderChange(order) },
-                    colors = RadioButtonDefaults.colors(selectedColor = Color(0xFF69F0AE))
+                    colors = RadioButtonDefaults.colors(selectedColor = settingsAccentColor(Color(0xFF69F0AE)))
                 )
                 Text(title, fontSize = 14.sp)
             }
@@ -217,7 +217,7 @@ internal fun VisualizerPage(
                 Text(
                     "Limita as trocas automáticas aos presets marcados como favoritos.",
                     fontSize = 12.sp,
-                    color = Color.White.copy(0.45f)
+                    color = settingsTextColor(0.45f)
                 )
             }
             Switch(
@@ -225,7 +225,7 @@ internal fun VisualizerPage(
                 onCheckedChange = onFavoritesOnlyChange,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = Color.White,
-                    checkedTrackColor = Color(0xFF69F0AE)
+                    checkedTrackColor = settingsAccentColor(Color(0xFF69F0AE))
                 )
             )
         }

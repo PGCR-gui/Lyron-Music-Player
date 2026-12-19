@@ -23,7 +23,8 @@ import java.security.MessageDigest
 
 /** Central registry so additional secret features can be added without coupling unlock storage to UI. */
 internal enum class SecretFeature(val id: String, val menuLabel: String) {
-    ANIMATED_COVER("animated_cover", "Capa animada");
+    ANIMATED_COVER("animated_cover", "Capa animada"),
+    LRC_TO_ASS("lrc_to_ass", "Exportar letra como legenda de vídeo");
 
     val preferenceKey: String get() = "secret_feature_${id}_unlocked"
 }

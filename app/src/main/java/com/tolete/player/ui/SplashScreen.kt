@@ -45,7 +45,7 @@ import kotlinx.coroutines.delay
 
 private val SplashTextColors = listOf(
     Color(0xFFFFFFFF),
-    Color(0xFFBB86FC),
+    Color(0xFF009889),
     Color(0xFF00D2FF),
     Color(0xFFFF6B4A),
     Color(0xFF4ADE80),

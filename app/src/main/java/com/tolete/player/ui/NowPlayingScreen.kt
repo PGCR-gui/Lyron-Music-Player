@@ -13,6 +13,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.media.AudioManager
 import android.os.Build
+import android.util.Log
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -221,6 +222,8 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.platform.LocalConfiguration
 import com.tolete.player.data.LyricStageEffect
 import com.tolete.player.data.LyricsEmbedder
+import com.tolete.player.data.LyricsSubtitleExporter
+import com.tolete.player.data.LyricsSubtitleStyle
 import com.tolete.player.data.LyricsExtractor
 import com.tolete.player.data.Track
 import com.tolete.player.video.LyricsVideoGenerator
@@ -743,7 +746,7 @@ fun NowPlayingScreen(
     onOpenAlbum: () -> Unit,
     loadLyrics: suspend () -> List<LyricLine>,
     searchLyrics: suspend (String, String) -> List<LyricsSearchResult> = { _, _ -> emptyList() },
-    embedLyricsResult: suspend (LyricsSearchResult, com.tolete.player.data.LyricsEmbedder.Target) -> List<LyricLine> = { _, _ -> emptyList() },
+    embedLyricsResult: suspend (LyricsSearchResult, com.tolete.player.data.LyricsEmbedder.Target, Boolean) -> List<LyricLine> = { _, _, _ -> emptyList() },
     appColors: AppColors = DefaultAppColors,
     milkPresets: List<String> = emptyList(),
     onDeletePreset: (String) -> Unit = {},
@@ -781,7 +784,13 @@ fun NowPlayingScreen(
     lastFmUsername: String? = null,
     libraryTracks: List<Track> = emptyList(),
     openLastFmTrackInfo: Boolean = false,
-    onLastFmTrackInfoConsumed: () -> Unit = {}
+    onLastFmTrackInfoConsumed: () -> Unit = {},
+    openLyricsSearchRequested: Boolean = false,
+    onLyricsSearchRequestConsumed: () -> Unit = {},
+    openNewtonLyricsRequested: Boolean = false,
+    onNewtonLyricsRequestConsumed: () -> Unit = {},
+    openNewtonQueueRequested: Boolean = false,
+    onNewtonQueueRequestConsumed: () -> Unit = {}
 ) {
     // Mantém a tela acesa enquanto o Now Playing estiver aberto
     KeepScreenOn()
@@ -850,11 +859,30 @@ fun NowPlayingScreen(
             onLastFmTrackInfoConsumed()
         }
     }
-
+    LaunchedEffect(openLyricsSearchRequested) {
+        if (openLyricsSearchRequested) {
+            showLyricsSearch = true
+            onLyricsSearchRequestConsumed()
+        }
+    }
     var showEqualizer by remember { mutableStateOf(false) }
     var showSleepTimer by remember { mutableStateOf(false) }
     val sleepState by com.tolete.player.SleepTimer.state.collectAsState()
     var lyrics by remember { mutableStateOf<List<LyricLine>>(emptyList()) }
+    LaunchedEffect(openNewtonLyricsRequested, track.id) {
+        if (openNewtonLyricsRequested) {
+            val loaded = try { loadLyrics() } catch (_: Exception) { emptyList() }
+            lyrics = loaded
+            if (loaded.isEmpty()) showLyricsSearch = true else showFullLyrics = true
+            onNewtonLyricsRequestConsumed()
+        }
+    }
+    LaunchedEffect(openNewtonQueueRequested, track.id) {
+        if (openNewtonQueueRequested) {
+            showQueue = true
+            onNewtonQueueRequestConsumed()
+        }
+    }
     // Animação de coração grande sobre a capa (favoritar / desfavoritar)
     var heartBurst by remember { mutableStateOf<Boolean?>(null) } // true = fav, false = unfav, null = idle
     var prevFavorite by remember(track.id) { mutableStateOf(isFavorite) }
@@ -864,6 +892,88 @@ fun NowPlayingScreen(
     val context = LocalContext.current
     val secretPrefs = remember(context) {
         context.getSharedPreferences("tolete", Context.MODE_PRIVATE)
+    }
+    var pendingSubtitleContent by remember { mutableStateOf<String?>(null) }
+    var pendingSubtitleExtension by remember { mutableStateOf("ass") }
+    var showSubtitleFormatDialog by remember { mutableStateOf(false) }
+    val subtitleDocumentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        val content = pendingSubtitleContent
+        val extension = pendingSubtitleExtension
+        pendingSubtitleContent = null
+        if (uri != null && !content.isNullOrBlank()) {
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        val output = context.contentResolver.openOutputStream(uri)
+                            ?: throw IllegalStateException("Não foi possível abrir o destino escolhido")
+                        output.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+                    }
+                    Toast.makeText(context, "Arquivo .$extension salvo", Toast.LENGTH_SHORT).show()
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.e("SubtitleExport", "Falha ao gravar legenda .$extension", error)
+                    Toast.makeText(context, "Falha ao salvar o arquivo .$extension", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+    fun startSubtitleExport(asAss: Boolean) {
+        showSubtitleFormatDialog = false
+        scope.launch {
+            val extension = if (asAss) "ass" else "srt"
+            try {
+                val sourceLines = try {
+                    if (lyrics.isNotEmpty()) lyrics
+                    else withContext(Dispatchers.IO) {
+                        val external = LyricsEmbedder.loadExternalLrc(track)
+                        if (external.isNotEmpty()) external else LyricsExtractor.loadEmbedded(context, track)
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                if (sourceLines.isEmpty()) {
+                    Toast.makeText(context, "Nenhuma letra sincronizada encontrada", Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                val style = LyricsSubtitleStyle(
+                    fontName = lyricsFontPath?.substringAfterLast('/')?.substringBeforeLast('.')
+                        ?.takeIf { it.isNotBlank() } ?: "Arial",
+                    fontSizeSp = lyricsFontSize,
+                    primaryArgb = lyricsPrimaryColor,
+                    secondaryArgb = lyricsSecondaryColor,
+                    outlineArgb = lyricsBorderColor,
+                    outlineWidthDp = lyricsBorderWidth
+                )
+                val content = withContext(Dispatchers.Default) {
+                    if (asAss) LyricsSubtitleExporter.toAss(sourceLines, style)
+                    else LyricsSubtitleExporter.toSrt(sourceLines, style)
+                }
+                if (content.isBlank()) {
+                    Toast.makeText(context, "A letra não tem timestamps para exportar", Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                pendingSubtitleContent = content
+                pendingSubtitleExtension = extension
+                val safeName = "${track.artist} - ${track.title}"
+                    .replace(Regex("""[\\/:*?"<>|]"""), "_")
+                    .replace(Regex("[\\p{Cntrl}]"), "_")
+                    .take(120)
+                    .trim()
+                    .ifBlank { "letra" }
+                subtitleDocumentLauncher.launch("$safeName.$extension")
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                pendingSubtitleContent = null
+                Log.e("SubtitleExport", "Falha ao preparar ou iniciar exportação .$extension", error)
+                Toast.makeText(context, "Não foi possível exportar .$extension", Toast.LENGTH_LONG).show()
+            }
+        }
     }
     val animatedCoverPrefKey = remember(track.albumKey, track.album, track.albumArtist, track.artist, track.id) {
         animatedCoverPreferenceKey(track)
@@ -1329,6 +1439,13 @@ fun NowPlayingScreen(
                                         showMenu = false
                                         pendingAnimatedCoverPrefKey = animatedCoverPrefKey
                                         animatedCoverPicker.launch(arrayOf("video/*", "image/gif"))
+                                    }
+                                )
+                                SecretFeature.LRC_TO_ASS -> LensMenuItem(
+                                    text = { Text(feature.menuLabel, color = MaterialTheme.colorScheme.onSurface) },
+                                    onClick = {
+                                        showMenu = false
+                                        showSubtitleFormatDialog = true
                                     }
                                 )
                             }
@@ -2611,6 +2728,28 @@ fun NowPlayingScreen(
             )
         }
 
+        if (showSubtitleFormatDialog) {
+            AppAlertDialog(
+                onDismissRequest = { showSubtitleFormatDialog = false },
+                title = { Text("Exportar letra como legenda de vídeo") },
+                text = {
+                    Text(
+                        "SRT: legenda simples por linha, com a cor principal configurada quando o player aceitar marcação de cor.\n\n" +
+                            "ASS: mantém o karaoke por palavra e aplica tamanho, cores e contorno da letra do app."
+                    )
+                },
+                confirmButton = {
+                    Column {
+                        TextButton(onClick = { startSubtitleExport(asAss = false) }) { Text("Exportar SRT") }
+                        TextButton(onClick = { startSubtitleExport(asAss = true) }) { Text("Exportar ASS com karaoke") }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showSubtitleFormatDialog = false }) { Text("Cancelar") }
+                }
+            )
+        }
+
         if (showLyricsSearch) {
             var pendingLyricResult by remember { mutableStateOf<LyricsSearchResult?>(null) }
             LyricsSearchDialog(
@@ -2627,26 +2766,50 @@ fun NowPlayingScreen(
                 trackDurationMs = track.duration
             )
             pendingLyricResult?.let { result ->
+                val hasLyronTranslation = result.source == LyricsSource.LYRON_REPOSITORY &&
+                    result.lines.any { it.isTranslation }
+                var includeTranslations by remember(result.id) { mutableStateOf(true) }
                 AppAlertDialog(
                     onDismissRequest = { pendingLyricResult = null },
                     title = { Text(result.variant?.let { "Salvar letra · ${it.label}" } ?: "Salvar letra") },
                     text = {
-                        Text(
-                            "Como deseja salvar a letra encontrada?\n\n" +
-                                "• Arquivo .lrc — ao lado do áudio (precisa de Acesso a todos os arquivos)\n" +
-                                "• Embutir no arquivo — grava nas tags do áudio"
-                        )
+                        Column {
+                            Text(
+                                "Como deseja salvar a letra encontrada?\n\n" +
+                                    "• Arquivo .lrc — ao lado do áudio (precisa de Acesso a todos os arquivos)\n" +
+                                    "• Embutir no arquivo — grava nas tags do áudio"
+                            )
+                            if (hasLyronTranslation) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { includeTranslations = !includeTranslations },
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    androidx.compose.material3.Checkbox(
+                                        checked = includeTranslations,
+                                        onCheckedChange = { includeTranslations = it }
+                                    )
+                                    Text(
+                                        "Incluir tradução",
+                                        modifier = Modifier.align(androidx.compose.ui.Alignment.CenterVertically)
+                                    )
+                                }
+                            }
+                        }
                     },
                     confirmButton = {
                         Column {
                             TextButton(
                                 onClick = {
                                     val r = result
+                                    val includeTranslationChoice = includeTranslations
                                     pendingLyricResult = null
                                     scope.launch {
                                         val lines = embedLyricsResult(
                                             r,
-                                            com.tolete.player.data.LyricsEmbedder.Target.LRC_FILE
+                                            com.tolete.player.data.LyricsEmbedder.Target.LRC_FILE,
+                                            includeTranslationChoice
                                         )
                                         if (lines.isNotEmpty()) lyrics = lines
                                         showLyricsSearch = false
@@ -2662,11 +2825,13 @@ fun NowPlayingScreen(
                             TextButton(
                                 onClick = {
                                     val r = result
+                                    val includeTranslationChoice = includeTranslations
                                     pendingLyricResult = null
                                     scope.launch {
                                         val lines = embedLyricsResult(
                                             r,
-                                            com.tolete.player.data.LyricsEmbedder.Target.EMBEDDED
+                                            com.tolete.player.data.LyricsEmbedder.Target.EMBEDDED,
+                                            includeTranslationChoice
                                         )
                                         if (lines.isNotEmpty()) lyrics = lines
                                         showLyricsSearch = false
@@ -3139,7 +3304,7 @@ private val LIVE_SPECTRUM_HANN = FloatArray(LIVE_SPECTRUM_WINDOW_SIZE) { n ->
     )
 }
 
-private fun pcmToLiveSpectrumAmpsSmoothed(
+internal fun pcmToLiveSpectrumAmpsSmoothed(
     pcm: FloatArray,
     frames: Int,
     sampleRate: Int,

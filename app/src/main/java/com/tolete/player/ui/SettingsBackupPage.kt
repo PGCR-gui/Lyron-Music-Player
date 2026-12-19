@@ -49,10 +49,10 @@ internal fun BackupPage(
         Text(
             "Escolha o que incluir na exportação ou aplicar na importação.",
             fontSize = 14.sp,
-            color = Color.White.copy(0.6f),
+            color = settingsTextColor(0.6f),
             modifier = Modifier.padding(bottom = 12.dp)
         )
-        Text("Dados", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Color.White.copy(0.5f))
+        Text("Dados", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = settingsTextColor(0.5f))
         BackupCheck("Preferências gerais do player", preferences) { preferences = it }
         BackupCheck("Playlists e favoritos", playlistsFavorites) { playlistsFavorites = it }
         BackupCheck("Histórico de reprodução (CSV / ordem)", playHistory) { playHistory = it }

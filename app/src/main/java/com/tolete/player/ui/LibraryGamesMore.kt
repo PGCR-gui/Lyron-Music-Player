@@ -1,6 +1,8 @@
 package com.tolete.player.ui
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -39,6 +41,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,17 +49,22 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tolete.player.data.Track
@@ -72,6 +80,7 @@ import kotlin.math.sin
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 // ======================================================================================
@@ -132,7 +141,7 @@ internal fun GameCoverImage(path: String?, modifier: Modifier = Modifier) {
     }
 }
 
-private fun decodeGameCover(path: String, target: Int): ImageBitmap? = try {
+internal fun decodeGameCover(path: String, target: Int): ImageBitmap? = try {
     val file = File(path)
     if (!file.isFile) {
         null
@@ -151,7 +160,7 @@ private fun decodeGameCover(path: String, target: Int): ImageBitmap? = try {
 }
 
 @Composable
-private fun GameResultLine(score: Int, best: Int, newBest: Boolean, unit: String) {
+internal fun GameResultLine(score: Int, best: Int, newBest: Boolean, unit: String) {
     Text(
         text = if (newBest) "🏆 Novo recorde: $score $unit!" else "Resultado: $score $unit · Recorde: $best",
         style = MaterialTheme.typography.titleMedium,
@@ -167,11 +176,11 @@ private fun GameResultLine(score: Int, best: Int, newBest: Boolean, unit: String
 private const val COVER_QUIZ_ROUNDS = 10
 private const val COVER_QUIZ_POINTS = 10
 
-private data class CoverAlbum(val key: String, val title: String, val artist: String, val artPath: String)
+internal data class CoverAlbum(val key: String, val title: String, val artist: String, val artPath: String)
 
 private class CoverQuestion(val answer: CoverAlbum, val options: List<CoverAlbum>)
 
-private fun buildCoverAlbums(tracks: List<Track>): List<CoverAlbum> =
+internal fun buildCoverAlbums(tracks: List<Track>): List<CoverAlbum> =
     tracks.filter { it.album.isNotBlank() }
         .groupBy { gameAlbumKey(it) }
         .mapNotNull { (key, group) ->
@@ -1217,6 +1226,325 @@ internal fun RecordsPanel(version: Int, onReset: () -> Unit) {
                 }) { Text("Zerar") }
             },
             dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancelar") } }
+        )
+    }
+}
+
+
+// ======================================================================================
+// JOGO DA MEMÓRIA — pares de capas com animação de virar
+// ======================================================================================
+
+private data class MemoryGameCardData(val id: Int, val album: CoverAlbum)
+
+@Composable
+internal fun MemoryGame(
+    tracks: List<Track>,
+    best: Int,
+    onResult: (Int, Boolean) -> Boolean
+) {
+    val albums = remember(tracks) { buildCoverAlbums(tracks) }
+    if (albums.size < 2) {
+        EmptyGameCard(
+            "Poucas capas diferentes",
+            "Para jogar, adicione pelo menos dois álbuns com capas diferentes à biblioteca."
+        )
+        return
+    }
+
+    var round by remember { mutableStateOf(0) }
+    val cards = remember(albums, round) {
+        albums.shuffled().take(6)
+            .flatMap { album -> listOf(album, album) }
+            .shuffled()
+            .mapIndexed { index, album -> MemoryGameCardData(index, album) }
+    }
+    val totalPairs = cards.size / 2
+    var opened by remember(round) { mutableStateOf(emptyList<Int>()) }
+    var matched by remember(round) { mutableStateOf(emptySet<Int>()) }
+    var moves by remember(round) { mutableStateOf(0) }
+    var complete by remember(round) { mutableStateOf(false) }
+    var newBest by remember(round) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    fun reveal(cardId: Int) {
+        if (complete || cardId in matched || cardId in opened || opened.size >= 2) return
+        val next = opened + cardId
+        if (next.size == 1) {
+            opened = next
+            return
+        }
+        moves++
+        val isMatch = cards[next[0]].album.key == cards[next[1]].album.key
+        if (isMatch) {
+            matched = matched + next
+            opened = emptyList()
+            if (matched.size == cards.size) {
+                val score = (totalPairs * 1_000 - moves * 30).coerceAtLeast(0)
+                complete = true
+                newBest = onResult(score, true)
+            }
+        } else {
+            opened = next
+            scope.launch {
+                delay(850)
+                opened = emptyList()
+            }
+        }
+    }
+
+    GameCardColumn {
+        Text("Encontre todos os pares de capas", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text("Jogadas: $moves · Pares: ${matched.size / 2}/$totalPairs · Recorde: $best", style = MaterialTheme.typography.labelLarge)
+        cards.chunked(4).forEach { rowCards ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                rowCards.forEach { card ->
+                    val isFaceUp = card.id in opened || card.id in matched
+                    MemoryGameCard(
+                        album = card.album,
+                        faceUp = isFaceUp,
+                        matched = card.id in matched,
+                        onClick = { reveal(card.id) },
+                        modifier = Modifier.weight(1f).aspectRatio(1f)
+                    )
+                }
+                repeat(4 - rowCards.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+        if (complete) {
+            val score = (totalPairs * 1_000 - moves * 30).coerceAtLeast(0)
+            Text("Todos os pares encontrados!", fontWeight = FontWeight.Bold)
+            GameResultLine(score, maxOf(best, score), newBest, "pontos")
+            Button(onClick = { round++ }, modifier = Modifier.fillMaxWidth()) { Text("Jogar de novo") }
+        }
+    }
+}
+
+@Composable
+private fun MemoryGameCard(
+    album: CoverAlbum,
+    faceUp: Boolean,
+    matched: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val rotation by animateFloatAsState(
+        targetValue = if (faceUp) 180f else 0f,
+        animationSpec = tween(durationMillis = 360),
+        label = "memory-card-flip"
+    )
+    val density = LocalDensity.current
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                rotationY = rotation
+                cameraDistance = 12f * density.density
+            }
+            .clip(RoundedCornerShape(12.dp))
+            .border(
+                width = if (matched) 3.dp else 1.dp,
+                color = if (matched) Color(0xFF2E7D32) else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(12.dp)
+            )
+            .clickable(enabled = !faceUp, onClick = onClick)
+    ) {
+        if (rotation < 90f) {
+            MemoryCardBack(Modifier.fillMaxSize())
+        } else {
+            GameCoverImage(
+                path = album.artPath,
+                modifier = Modifier.fillMaxSize().graphicsLayer { rotationY = 180f }
+            )
+        }
+    }
+}
+
+/**
+ * O usuário pode adicionar a imagem manualmente como res/drawable/memory_card.png.
+ * A resolução dinâmica mantém o app compilável mesmo antes desse recurso ser adicionado.
+ */
+@Composable
+private fun MemoryCardBack(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val backResourceId = remember(context) {
+        context.resources.getIdentifier("memory_card", "drawable", context.packageName)
+    }
+    if (backResourceId != 0) {
+        Image(
+            painter = painterResource(backResourceId),
+            contentDescription = "Verso da carta",
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+        )
+    } else {
+        Box(
+            modifier = modifier.background(Color(0xFF24305E)),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("♫", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+                Text("LYRON", color = Color.White.copy(alpha = 0.85f), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+// ======================================================================================
+// QUEBRA-CABEÇA — reorganize os recortes da capa (4×4, 6×6 ou 7×7)
+// ======================================================================================
+
+@Composable
+private fun LegacyCoverPuzzleGame(
+    tracks: List<Track>,
+    best: Int,
+    onResult: (Int, Boolean) -> Boolean
+) {
+    val albums = remember(tracks) { buildCoverAlbums(tracks) }
+    if (albums.isEmpty()) {
+        EmptyGameCard(
+            "Nenhuma capa encontrada",
+            "Adicione à biblioteca pelo menos uma faixa com uma capa de álbum local."
+        )
+        return
+    }
+
+    var gridSize by remember { mutableStateOf(0) }
+    var round by remember { mutableStateOf(0) }
+    if (gridSize == 0) {
+        GameCardColumn {
+            Text("Escolha a dificuldade", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text("Monte a capa trocando duas peças por vez.", textAlign = TextAlign.Center)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(4 to "Fácil\n16 peças", 6 to "Médio\n36 peças", 7 to "Difícil\n49 peças").forEach { (size, label) ->
+                    Button(onClick = { gridSize = size }, modifier = Modifier.weight(1f)) {
+                        Text(label, textAlign = TextAlign.Center)
+                    }
+                }
+            }
+            Text("Recorde: $best pontos", style = MaterialTheme.typography.labelLarge)
+        }
+        return
+    }
+
+    val album = remember(albums, round, gridSize) { albums.random() }
+    val image by produceState<ImageBitmap?>(null, album.artPath) {
+        value = withContext(Dispatchers.IO) { decodeGameCover(album.artPath, 1_400) }
+    }
+    val tileCount = gridSize * gridSize
+    var tiles by remember(round, gridSize, album.key) { mutableStateOf(shuffledPuzzleTiles(tileCount)) }
+    var selected by remember(round, gridSize, album.key) { mutableStateOf<Int?>(null) }
+    var moves by remember(round, gridSize, album.key) { mutableStateOf(0) }
+    var complete by remember(round, gridSize, album.key) { mutableStateOf(false) }
+    var newBest by remember(round, gridSize, album.key) { mutableStateOf(false) }
+
+    fun selectTile(index: Int) {
+        if (complete) return
+        val first = selected
+        if (first == null) {
+            selected = index
+        } else if (first == index) {
+            selected = null
+        } else {
+            val rearranged = tiles.toMutableList()
+            val temp = rearranged[first]
+            rearranged[first] = rearranged[index]
+            rearranged[index] = temp
+            tiles = rearranged
+            selected = null
+            moves++
+            if (rearranged.indices.all { rearranged[it] == it }) {
+                complete = true
+                val score = (1_000 - moves * 12 - (gridSize - 4) * 60).coerceAtLeast(100)
+                newBest = onResult(score, true)
+            }
+        }
+    }
+
+    GameCardColumn {
+        Text("${album.title} · ${gridSize * gridSize} peças", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Text("Toque em duas peças para trocar · Movimentos: $moves · Recorde: $best", style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+        if (image == null) {
+            Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
+                Text("Carregando capa…")
+            }
+        } else {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                for (row in 0 until gridSize) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                        for (column in 0 until gridSize) {
+                            val position = row * gridSize + column
+                            val tile = tiles[position]
+                            PuzzleTile(
+                                image = image!!,
+                                sourceTile = tile,
+                                gridSize = gridSize,
+                                highlighted = selected == position,
+                                correctlyPlaced = tile == position,
+                                onClick = { selectTile(position) },
+                                modifier = Modifier.weight(1f).aspectRatio(1f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (complete) {
+            val score = (1_000 - moves * 12 - (gridSize - 4) * 60).coerceAtLeast(100)
+            Text("Capa montada!", fontWeight = FontWeight.Bold)
+            GameResultLine(score, maxOf(best, score), newBest, "pontos")
+            Button(onClick = { round++ }, modifier = Modifier.fillMaxWidth()) { Text("Nova capa") }
+        }
+        OutlinedButton(onClick = { gridSize = 0 }, modifier = Modifier.fillMaxWidth()) { Text("Trocar dificuldade") }
+    }
+}
+
+private fun shuffledPuzzleTiles(count: Int): List<Int> {
+    var shuffled: List<Int>
+    do {
+        shuffled = (0 until count).shuffled()
+    } while (shuffled.indices.all { shuffled[it] == it })
+    return shuffled
+}
+
+@Composable
+private fun PuzzleTile(
+    image: ImageBitmap,
+    sourceTile: Int,
+    gridSize: Int,
+    highlighted: Boolean,
+    correctlyPlaced: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Canvas(
+        modifier = modifier
+            .background(Color.Black)
+            .clickable(onClick = onClick)
+            .border(
+                1.dp,
+                when {
+                    highlighted -> MaterialTheme.colorScheme.primary
+                    correctlyPlaced -> Color(0x884CAF50)
+                    else -> Color(0xAAFFFFFF)
+                }
+            )
+    ) {
+        val cropSize = minOf(image.width, image.height)
+        val cropLeft = (image.width - cropSize) / 2
+        val cropTop = (image.height - cropSize) / 2
+        val sourceColumn = sourceTile % gridSize
+        val sourceRow = sourceTile / gridSize
+        val left = cropSize * sourceColumn / gridSize
+        val top = cropSize * sourceRow / gridSize
+        val right = cropSize * (sourceColumn + 1) / gridSize
+        val bottom = cropSize * (sourceRow + 1) / gridSize
+        drawImage(
+            image = image,
+            srcOffset = IntOffset(cropLeft + left, cropTop + top),
+            srcSize = IntSize(right - left, bottom - top),
+            dstOffset = IntOffset.Zero,
+            dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
+            filterQuality = FilterQuality.Medium
         )
     }
 }

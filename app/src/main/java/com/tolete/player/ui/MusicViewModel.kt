@@ -33,6 +33,7 @@ import com.tolete.player.data.LyricsEmbedder
 import com.tolete.player.data.LibrarySettings
 import com.tolete.player.data.LrcLibClient
 import com.tolete.player.data.LyricsSearch
+import com.tolete.player.data.LyricsFormat
 import com.tolete.player.data.LyricsSearchResult
 import com.tolete.player.data.LyricsCredit
 import com.tolete.player.data.LyricsSource
@@ -1319,7 +1320,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         _filter.value = Filter(Tab.ARTISTS, "composer::$name")
     }
 
-    private fun albumIdentity(track: Track): String {
+    internal fun albumIdentity(track: Track): String {
         val name = track.album.trim().lowercase()
         val albumArtist = track.albumArtist.trim().lowercase()
         if (track.albumKey.startsWith("media:")) return "${track.albumKey}|$name"
@@ -2408,11 +2409,20 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun embedLyricsResult(
         track: Track,
         result: LyricsSearchResult,
-        target: LyricsEmbedder.Target
+        target: LyricsEmbedder.Target,
+        includeTranslations: Boolean = true
     ): List<LyricLine> =
         withContext(Dispatchers.IO) {
-            val lines = result.lines
-            if (lines.isNotEmpty() && LyricsEmbedder.save(getApplication(), track, lines, target, credit = result.creditValue())) lines else emptyList()
+            val lines = if (includeTranslations) result.lines else result.lines.filterNot { it.isTranslation }
+            if (lines.isEmpty()) return@withContext emptyList()
+            val rawLrcText = if (result.source == LyricsSource.LYRON_REPOSITORY) {
+                if (includeTranslations) result.lrcText
+                else LyricsFormat.withoutTranslationLines(result.lrcText)
+            } else null
+            if (LyricsEmbedder.save(
+                    getApplication(), track, lines, target,
+                    credit = result.creditValue(), rawLrcText = rawLrcText
+                )) lines else emptyList()
         }
 
     // ---------- Aparência ----------
@@ -2434,6 +2444,44 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         _themeId.value = id
         prefs.edit().putString(KEY_THEME, id.name).apply()
     }
+
+    // ---------- Skins ----------
+    /** Skin visual selecionável sem alterar os dados e fluxos centrais da biblioteca. */
+    enum class AppSkin { CLASSIC, PLAY_MUSIC, NEWTON_APPLE, NYXT }
+
+    private val _appSkin = MutableStateFlow(
+        try { AppSkin.valueOf(prefs.getString(KEY_APP_SKIN, AppSkin.CLASSIC.name)!!) }
+        catch (_: Exception) { AppSkin.CLASSIC }
+    )
+    val appSkin: StateFlow<AppSkin> = _appSkin.asStateFlow()
+
+    fun setAppSkin(skin: AppSkin) {
+        _appSkin.value = skin
+        prefs.edit().putString(KEY_APP_SKIN, skin.name).apply()
+    }
+
+    /** Tema da skin Play Música: true = claro (como o app original), false = escuro. */
+    private val _playMusicLight = MutableStateFlow(prefs.getBoolean(KEY_PLAY_MUSIC_LIGHT, true))
+    val playMusicLight: StateFlow<Boolean> = _playMusicLight.asStateFlow()
+
+    fun setPlayMusicLight(light: Boolean) {
+        _playMusicLight.value = light
+        prefs.edit().putBoolean(KEY_PLAY_MUSIC_LIGHT, light).apply()
+    }
+
+    /** Tema da skin NyxT: true = claro, false = escuro. */
+    private val _nyxTLight = MutableStateFlow(prefs.getBoolean(KEY_NYXT_LIGHT, true))
+    val nyxTLight: StateFlow<Boolean> = _nyxTLight.asStateFlow()
+
+    fun setNyxTLight(light: Boolean) {
+        _nyxTLight.value = light
+        prefs.edit().putBoolean(KEY_NYXT_LIGHT, light).apply()
+    }
+
+    /** Faixas de um álbum (chave de [Album.key]) na ordem do disco. */
+    fun tracksOfAlbum(albumKey: String): List<Track> =
+        tracks.value.filter { albumIdentity(it) == albumKey }
+            .sortedWith(compareBy<Track>({ it.discNumber ?: 1 }, { it.trackNumber ?: Int.MAX_VALUE }, { it.title.lowercase() }))
 
     /** Caminho da foto de fundo do tema PHOTO (arquivo local). */
     private val _photoThemePath = MutableStateFlow(prefs.getString(KEY_PHOTO_THEME_PATH, null))
@@ -2501,7 +2549,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Cor padrão do tema dinâmico quando nenhuma música está tocando (ARGB). */
     private val _dynamicDefaultColor = MutableStateFlow(
-        prefs.getInt(KEY_DYNAMIC_DEFAULT_COLOR, 0xFFBB86FC.toInt())
+        prefs.getInt(KEY_DYNAMIC_DEFAULT_COLOR, 0xFF009889.toInt())
     )
     val dynamicDefaultColor: StateFlow<Int> = _dynamicDefaultColor.asStateFlow()
 
@@ -2519,7 +2567,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             ?.split(',')
             ?.mapNotNull { it.toIntOrNull() }
             ?.take(5)
-            ?: emptyList()
+            ?: listOf(0xFF009889.toInt(), 0xFF4C1876.toInt())
     )
     val dynamicFloatColors: StateFlow<List<Int>> = _dynamicFloatColors.asStateFlow()
 
@@ -4909,6 +4957,9 @@ private val _firstPlayedAt = MutableStateFlow(
         const val KEY_TREE_URIS = "tree_uris"
         const val KEY_LEGACY_TREE_URI = "tree_uri"
         const val KEY_THEME = "app_theme"
+        const val KEY_APP_SKIN = "app_skin"
+        const val KEY_PLAY_MUSIC_LIGHT = "play_music_light"
+        const val KEY_NYXT_LIGHT = "nyxt_light"
         const val KEY_DYNAMIC_DEFAULT_COLOR = "dynamic_default_color"
         const val KEY_DYNAMIC_FLOAT_COLORS = "dynamic_float_colors"
         const val KEY_PHOTO_THEME_PATH = "photo_theme_path"

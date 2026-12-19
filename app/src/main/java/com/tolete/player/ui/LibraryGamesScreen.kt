@@ -90,7 +90,7 @@ private data class LyricsGameRound(
 
 /** MENU = lista de jogos; ALBUM / LYRICS = minigames ativos. */
 private enum class LibraryGameTab {
-    MENU, ALBUM, LYRICS, WORDSEARCH, HANGMAN, MOST_PLAYED, TIMELINE, RIGHT_COVER, RECORDS
+    MENU, ALBUM, LYRICS, WORDSEARCH, HANGMAN, MOST_PLAYED, TIMELINE, RIGHT_COVER, MEMORY, PUZZLE, RECORDS
 }
 
 /** Quantidade de etapas de pixelização (0 = mais pixelado → último = quase nítido). */
@@ -180,6 +180,8 @@ internal fun LibraryGamesScreen(
                 "mostplayed", "maisouvida" -> LibraryGameTab.MOST_PLAYED
                 "timeline", "linhadotempo" -> LibraryGameTab.TIMELINE
                 "rightcover", "capacerta" -> LibraryGameTab.RIGHT_COVER
+                "memory", "memoria" -> LibraryGameTab.MEMORY
+                "puzzle", "quebracabeca" -> LibraryGameTab.PUZZLE
                 "records", "recordes" -> LibraryGameTab.RECORDS
                 else -> LibraryGameTab.MENU
             }
@@ -390,6 +392,8 @@ internal fun LibraryGamesScreen(
                         LibraryGameTab.MOST_PLAYED -> "Qual a mais ouvida?"
                         LibraryGameTab.TIMELINE -> "Linha do tempo"
                         LibraryGameTab.RIGHT_COVER -> "Capa certa"
+                        LibraryGameTab.MEMORY -> "Jogo da memória"
+                        LibraryGameTab.PUZZLE -> "Quebra-cabeça"
                         LibraryGameTab.RECORDS -> "Pontuação e recordes"
                     },
                     style = MaterialTheme.typography.titleLarge,
@@ -456,6 +460,16 @@ internal fun LibraryGamesScreen(
                             onClick = { selectedTab = LibraryGameTab.RIGHT_COVER }
                         )
                         GameMenuCard(
+                            title = "Jogo da memória",
+                            subtitle = "Encontre os pares iguais virando cartas com capas da sua biblioteca." + recordLine(GameId.MEMORY),
+                            onClick = { selectedTab = LibraryGameTab.MEMORY }
+                        )
+                        GameMenuCard(
+                            title = "Quebra-cabeça",
+                            subtitle = "Arraste as peças para completar a capa. Escolha 16, 36 ou 49 peças." + recordLine(GameId.PUZZLE),
+                            onClick = { selectedTab = LibraryGameTab.PUZZLE }
+                        )
+                        GameMenuCard(
                             title = "Pontuação e recordes",
                             subtitle = "Seus melhores resultados em cada minigame.",
                             onClick = { selectedTab = LibraryGameTab.RECORDS }
@@ -486,6 +500,16 @@ internal fun LibraryGamesScreen(
                 LibraryGameTab.RIGHT_COVER -> GameScrollColumn(Modifier.weight(1f)) {
                     CoverQuizGame(tracks, bestOf(GameId.RIGHT_COVER)) { score, won ->
                         reportScore(GameId.RIGHT_COVER, score, won)
+                    }
+                }
+                LibraryGameTab.MEMORY -> GameScrollColumn(Modifier.weight(1f)) {
+                    MemoryGame(tracks, bestOf(GameId.MEMORY)) { score, won ->
+                        reportScore(GameId.MEMORY, score, won)
+                    }
+                }
+                LibraryGameTab.PUZZLE -> GameScrollColumn(Modifier.weight(1f)) {
+                    CoverPuzzleGame(tracks, bestOf(GameId.PUZZLE)) { score, won ->
+                        reportScore(GameId.PUZZLE, score, won)
                     }
                 }
                 LibraryGameTab.RECORDS -> GameScrollColumn(Modifier.weight(1f)) {

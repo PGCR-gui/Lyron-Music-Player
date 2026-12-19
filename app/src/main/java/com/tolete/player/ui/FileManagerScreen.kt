@@ -70,6 +70,8 @@ fun FileManagerScreen(
     onPlayFolderTracks: (List<Track>, Int) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
+    val pmEnabled = LocalSettingsPmEnabled.current
+    val pm = LocalPm.current
     val menuVisualStyle = LocalMenuVisualStyle.current
     val scope = rememberCoroutineScope()
     val root = remember {
@@ -222,16 +224,16 @@ fun FileManagerScreen(
     Box(
         Modifier
             .fillMaxSize()
-            .background(appColors.gradient) // tema adaptável
+            .then(if (pmEnabled) Modifier.background(pm.bg) else Modifier.background(appColors.gradient))
     ) {
-        if (floatingIconsEnabled) {
+        if (floatingIconsEnabled && !pmEnabled) {
             FloatingIconsBackground(kind = "files")
         }
         // camada do tema por cima dos ícones para legibilidade
         Box(
             Modifier
                 .fillMaxSize()
-                .background(appColors.surface.copy(alpha = 0.55f))
+                .background(if (pmEnabled) pm.bg else appColors.surface.copy(alpha = 0.55f))
         )
         Column(
             Modifier
@@ -243,7 +245,7 @@ fun FileManagerScreen(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(appColors.surface.copy(alpha = 0.95f))
+                    .background(if (pmEnabled) pm.bar else appColors.surface.copy(alpha = 0.95f))
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -252,7 +254,7 @@ fun FileManagerScreen(
                     else if (File(currentPath).absolutePath != File(root).absolutePath) navigateUp()
                     else onClose()
                 }) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = Color.White)
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = settingsTextColor())
                 }
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -260,13 +262,13 @@ fun FileManagerScreen(
                             FileManagerMode.PICK_FOLDER -> "Escolher pasta"
                             else -> if (selectionMode) "${selected.size} selecionado(s)" else "Arquivos"
                         },
-                        color = Color.White,
+                        color = settingsTextColor(),
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 18.sp
                     )
                     Text(
                         currentPath.removePrefix(root).ifBlank { "/" },
-                        color = Color.White.copy(0.55f),
+                        color = settingsTextColor(0.55f),
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -274,18 +276,22 @@ fun FileManagerScreen(
                 }
                 if (mode == FileManagerMode.BROWSE && !selectionMode) {
                     IconButton(onClick = { showMkdir = true }) {
-                        Icon(Icons.Rounded.CreateNewFolder, null, tint = Color.White)
+                        Icon(Icons.Rounded.CreateNewFolder, null, tint = settingsTextColor())
                     }
                 }
                 IconButton(onClick = { reload() }) {
-                    Icon(Icons.Rounded.Refresh, null, tint = Color.White)
+                    Icon(Icons.Rounded.Refresh, null, tint = settingsTextColor())
                 }
                 if (mode == FileManagerMode.PICK_FOLDER) {
                     TextButton(onClick = {
                         onFolderPicked?.invoke(currentPath)
                         onClose()
                     }) {
-                        Text("Usar esta pasta", color = appColors.accent, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Usar esta pasta",
+                            color = if (pmEnabled) pm.text else appColors.accent,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }
@@ -353,7 +359,7 @@ fun FileManagerScreen(
                         item {
                             Text(
                                 "Pasta vazia",
-                                color = Color.White.copy(0.5f),
+                                color = settingsTextColor(0.5f),
                                 modifier = Modifier.padding(24.dp)
                             )
                         }
@@ -734,8 +740,8 @@ fun FileManagerScreen(
 private fun ActionChip(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
     TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
-            Text(label, color = Color.White, fontSize = 11.sp)
+            Icon(icon, null, tint = settingsTextColor(), modifier = Modifier.size(22.dp))
+            Text(label, color = settingsTextColor(), fontSize = 11.sp)
         }
     }
 }
@@ -763,7 +769,7 @@ private fun FileRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .background(if (selected) Color.White.copy(0.12f) else Color.Transparent)
+            .background(if (selected) settingsSelectedSurfaceColor(0.12f) else Color.Transparent)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -773,7 +779,7 @@ private fun FileRow(
                 Modifier
                     .size(22.dp)
                     .clip(CircleShape)
-                    .background(if (selected) Color(0xFF82B1FF) else Color.White.copy(0.2f)),
+                    .background(if (selected) settingsAccentColor(Color(0xFF82B1FF)) else settingsSurfaceColor(0.2f)),
                 contentAlignment = Alignment.Center
             ) {
                 if (selected) Text("✓", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -787,13 +793,13 @@ private fun FileRow(
         )
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
+            Text(name, color = settingsTextColor(), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
             if (subtitle.isNotBlank()) {
-                Text(subtitle, color = Color.White.copy(0.5f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, color = settingsTextColor(0.5f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (isDir && !selectionMode) {
-            Icon(Icons.Rounded.ChevronRight, null, tint = Color.White.copy(0.35f))
+            Icon(Icons.Rounded.ChevronRight, null, tint = settingsTextColor(0.35f))
         }
     }
 }

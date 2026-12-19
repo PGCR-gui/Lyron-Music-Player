@@ -90,10 +90,10 @@ fun rememberFloatingGradient(colors: AppColors): Brush {
 }
 
 val DefaultAppColors = AppColors(
-    gradientTop = Color(0xFF241440),
-    gradientBottom = Color(0xFF0B0B14),
-    accent = Color(0xFFBB86FC),
-    surface = Color(0xFF1A1528)
+    gradientTop = Color(0xFF123B38),
+    gradientBottom = Color(0xFF071B1A),
+    accent = Color(0xFF009889),
+    surface = Color(0xFF102825)
 )
 
 val AquaColors = AppColors(
@@ -269,7 +269,7 @@ fun rememberAppColors(
     themeId: AppThemeId,
     artPath: String?,
     isPlaying: Boolean,
-    dynamicDefaultArgb: Int = 0xFFBB86FC.toInt(),
+    dynamicDefaultArgb: Int = 0xFF009889.toInt(),
     /** Cores manuais (ARGB) para flutuarem no dinâmico; vazio = auto da capa. */
     dynamicFloatArgb: List<Int> = emptyList()
 ): AppColors {

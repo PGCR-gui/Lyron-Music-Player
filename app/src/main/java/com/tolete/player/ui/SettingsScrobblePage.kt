@@ -105,7 +105,7 @@ internal fun ScrobblePage() {
             "Cadastre um app em last.fm/api/account/create e cole aqui o “Shared secret”. " +
                 "A API Key e o secret ficam salvos só neste aparelho.",
             fontSize = 13.sp,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 12.dp)
         )
         OutlinedTextField(
@@ -154,7 +154,7 @@ internal fun ScrobblePage() {
             Text(
                 "Use o usuário e a senha da sua conta. A senha é usada só para entrar e não fica salva no app.",
                 fontSize = 13.sp,
-                color = Color.White.copy(0.55f),
+                color = settingsTextColor(0.55f),
                 modifier = Modifier.padding(bottom = 12.dp)
             )
             OutlinedTextField(
@@ -198,7 +198,7 @@ internal fun ScrobblePage() {
                         "Envia “ouvindo agora” e, quando o play é contado, o scrobble. " +
                             "Faixas com menos de 30 s não são enviadas.",
                         fontSize = 13.sp,
-                        color = Color.White.copy(0.55f)
+                        color = settingsTextColor(0.55f)
                     )
                 }
                 Switch(checked = enabled, onCheckedChange = { LastFmScrobbler.setEnabled(it) })
@@ -207,7 +207,7 @@ internal fun ScrobblePage() {
             Text(
                 if (pending > 0) "Scrobbles aguardando envio: $pending" else "Nenhum scrobble pendente",
                 fontSize = 13.sp,
-                color = Color.White.copy(0.7f)
+                color = settingsTextColor(0.7f)
             )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -219,7 +219,7 @@ internal fun ScrobblePage() {
             Text(
                 "Ao sair, os scrobbles pendentes são descartados.",
                 fontSize = 12.sp,
-                color = Color.White.copy(0.45f),
+                color = settingsTextColor(0.45f),
                 modifier = Modifier.padding(top = 8.dp)
             )
 
@@ -231,7 +231,7 @@ internal fun ScrobblePage() {
                     "drásticas (como rebaixar tudo) o app guarda uma cópia ao lado, com o sufixo .bak. " +
                     "Importar do Last.fm exige conta Pro (veja o aviso acima).",
                 fontSize = 13.sp,
-                color = Color.White.copy(0.55f),
+                color = settingsTextColor(0.55f),
                 modifier = Modifier.padding(bottom = 10.dp)
             )
             val histProgress by com.tolete.player.data.LastFmHistoryStore.progress.collectAsState()
@@ -256,7 +256,7 @@ internal fun ScrobblePage() {
                     else -> "Nenhum scrobble no arquivo ainda"
                 },
                 fontSize = 13.sp,
-                color = Color.White.copy(0.7f)
+                color = settingsTextColor(0.7f)
             )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -322,7 +322,7 @@ internal fun ScrobblePage() {
                 Text(
                     "Backup disponível: scrobbles history.csv.bak (na pasta Lyron).",
                     fontSize = 12.sp,
-                    color = Color.White.copy(0.45f),
+                    color = settingsTextColor(0.45f),
                     modifier = Modifier.padding(top = 8.dp)
                 )
             }
@@ -332,7 +332,7 @@ internal fun ScrobblePage() {
             Text(
                 status!!,
                 fontSize = 13.sp,
-                color = Color.White.copy(0.75f),
+                color = settingsTextColor(0.75f),
                 modifier = Modifier.padding(top = 16.dp)
             )
         }
@@ -343,7 +343,7 @@ internal fun ScrobblePage() {
             "Aplicadas só no envio ao Last.fm. Não alteram as tags do arquivo e não gravam edição permanente. " +
                 "Faixas que já têm edição manual salva são ignoradas. Você ainda pode editar qualquer faixa pela notificação.",
             fontSize = 13.sp,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 12.dp)
         )
         val autoFirst by ScrobbleEdits.autoFirstArtistFlow.collectAsState()
@@ -358,7 +358,7 @@ internal fun ScrobblePage() {
                 Text(
                     "Em faixas com vários artistas, usa apenas o primeiro (separadores iguais aos da Biblioteca, ex.: ; / feat.).",
                     fontSize = 12.sp,
-                    color = Color.White.copy(0.5f)
+                    color = settingsTextColor(0.5f)
                 )
             }
             Switch(
@@ -377,7 +377,7 @@ internal fun ScrobblePage() {
                 Text(
                     "Tira trechos como (Ao Vivo), (Remastered) e [Bonus] do título, artista e álbum antes de scrobblar.",
                     fontSize = 12.sp,
-                    color = Color.White.copy(0.5f)
+                    color = settingsTextColor(0.5f)
                 )
             }
             Switch(
@@ -392,13 +392,13 @@ internal fun ScrobblePage() {
             "Salvas em ${remember { LyronStorage.root.name }}/${ScrobbleEdits.FILE_NAME}. Use “Editar tags” na notificação " +
                 "do scrobbler para criar uma. Também dá para importar um arquivo no mesmo formato.",
             fontSize = 13.sp,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Text(
             if (editsCount > 0) "$editsCount edição(ões) salva(s)" else "Nenhuma edição salva",
             fontSize = 13.sp,
-            color = Color.White.copy(0.7f)
+            color = settingsTextColor(0.7f)
         )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -413,7 +413,7 @@ internal fun ScrobblePage() {
             "No dashboard e na retrospectiva o nome volta ao original do arquivo, sempre só com o primeiro artista " +
                 "(separadores da Biblioteca).",
             fontSize = 12.sp,
-            color = Color.White.copy(0.45f),
+            color = settingsTextColor(0.45f),
             modifier = Modifier.padding(top = 8.dp)
         )
         if (showEditsManager) ScrobbleEditsManagerDialog(onDismiss = { showEditsManager = false })
@@ -423,7 +423,7 @@ internal fun ScrobblePage() {
             "O scrobble é enviado quando o play é contado (veja Player › Histórico / Mais tocadas), " +
                 "com a hora em que a faixa começou a tocar.",
             fontSize = 12.sp,
-            color = Color.White.copy(0.45f)
+            color = settingsTextColor(0.45f)
         )
     }
 }

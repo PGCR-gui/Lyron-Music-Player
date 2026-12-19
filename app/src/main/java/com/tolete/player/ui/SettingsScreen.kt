@@ -103,6 +103,7 @@ internal data class SettingsEntry(
     val onClick: () -> Unit
 )
 
+@androidx.annotation.Keep
 @Composable
 fun SettingsScreen(
     page: SettingsPage,
@@ -123,7 +124,7 @@ fun SettingsScreen(
     onRemoveFolder: (String) -> Unit,
     onRefresh: () -> Unit,
     onThemeSelected: (AppThemeId) -> Unit,
-    dynamicDefaultColor: Int = 0xFFBB86FC.toInt(),
+    dynamicDefaultColor: Int = 0xFF009889.toInt(),
     onDynamicDefaultColorChange: (Int) -> Unit = {},
     dynamicFloatColors: List<Int> = emptyList(),
     onDynamicFloatColorsChange: (List<Int>) -> Unit = {},
@@ -283,8 +284,14 @@ fun SettingsScreen(
     onDynamicAlbumBlurChange: (Boolean) -> Unit = {},
     alphabetScrollerStyle: MusicViewModel.AlphabetScrollerStyle = MusicViewModel.AlphabetScrollerStyle.GLASS,
     onAlphabetScrollerStyleChange: (MusicViewModel.AlphabetScrollerStyle) -> Unit = {},
+    appSkin: MusicViewModel.AppSkin = MusicViewModel.AppSkin.CLASSIC,
+    onAppSkinChange: (MusicViewModel.AppSkin) -> Unit = {},
+    playMusicLight: Boolean = true,
+    onPlayMusicLightChange: (Boolean) -> Unit = {},
     waveformTheme: WaveformTheme = WaveformTheme.BARS,
-    onWaveformThemeChange: (WaveformTheme) -> Unit = {}
+    onWaveformThemeChange: (WaveformTheme) -> Unit = {},
+    nyxTLight: Boolean = true,
+    onNyxTLightChange: (Boolean) -> Unit = {}
 ) {
     val title = when (page) {
         SettingsPage.LIBRARY -> "Biblioteca"
@@ -306,15 +313,23 @@ fun SettingsScreen(
         else -> "Configurações"
     }
 
-    Box(Modifier.fillMaxSize()) {
-        // Fundo com gradiente + ícones flutuantes (mesma lógica das abas principais)
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(rememberFloatingGradient(appColors))
-        ) {
-            if (floatingIconsEnabled) {
-                FloatingIconsBackground(kind = "settings")
+    val usesFlatSkinSettings = appSkin == MusicViewModel.AppSkin.PLAY_MUSIC ||
+        appSkin == MusicViewModel.AppSkin.NEWTON_APPLE ||
+        appSkin == MusicViewModel.AppSkin.NYXT
+    val pm = LocalPm.current
+    Box(Modifier.fillMaxSize().background(if (usesFlatSkinSettings) pm.bg else Color.Transparent)) {
+        // As skins Play Música, Maçã de Newton e NyxT usam superfícies planas com as próprias paletas.
+        if (usesFlatSkinSettings) {
+            Box(Modifier.fillMaxSize().background(pm.bg))
+        } else {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(rememberFloatingGradient(appColors))
+            ) {
+                if (floatingIconsEnabled) {
+                    FloatingIconsBackground(kind = "settings")
+                }
             }
         }
         Column(
@@ -475,6 +490,12 @@ fun SettingsScreen(
                 onDynamicAlbumBlurChange = onDynamicAlbumBlurChange,
                 alphabetScrollerStyle = alphabetScrollerStyle,
                 onAlphabetScrollerStyleChange = onAlphabetScrollerStyleChange,
+                appSkin = appSkin,
+                onAppSkinChange = onAppSkinChange,
+                playMusicLight = playMusicLight,
+                onPlayMusicLightChange = onPlayMusicLightChange,
+                nyxTLight = nyxTLight,
+                onNyxTLightChange = onNyxTLightChange,
                 waveformTheme = waveformTheme,
                 onWaveformThemeChange = onWaveformThemeChange
             )
@@ -636,6 +657,7 @@ fun SettingsScreen(
 
 @Composable
 internal fun EntryRow(e: SettingsEntry) {
+    val iconSurface = settingsSelectedSurfaceColor(0.10f)
     Row(
         Modifier
             .fillMaxWidth()
@@ -647,19 +669,19 @@ internal fun EntryRow(e: SettingsEntry) {
             Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(0.10f)),
+                .background(iconSurface),
             contentAlignment = Alignment.Center
         ) {
-            Icon(e.icon, contentDescription = null, tint = Color.White)
+            Icon(e.icon, contentDescription = null, tint = settingsTextColor())
         }
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Text(e.title, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text(e.subtitle, fontSize = 13.sp, color = Color.White.copy(0.55f))
+            Text(e.subtitle, fontSize = 13.sp, color = settingsMutedColor(0.55f))
         }
         Icon(
             Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,
-            tint = Color.White.copy(0.4f)
+            tint = settingsMutedColor(0.4f)
         )
     }
 }
@@ -692,13 +714,13 @@ private fun AdvancedPage(
             "Pasta de dados",
             fontSize = 18.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White,
+            color = settingsTextColor(),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Text(
             "Escolha onde o app salva playlists, favoritos, histórico, fotos de artistas e infos.",
             fontSize = 13.sp,
-            color = Color.White.copy(0.6f),
+            color = settingsTextColor(0.6f),
             modifier = Modifier.padding(bottom = 16.dp)
         )
 
@@ -727,7 +749,7 @@ private fun AdvancedPage(
         Text(
             "Ao mudar a pasta, dados existentes na pasta anterior não são movidos automaticamente. Use Backup se precisar transferir.",
             fontSize = 12.sp,
-            color = Color.White.copy(0.45f)
+            color = settingsTextColor(0.45f)
         )
 
         Spacer(Modifier.height(28.dp))
@@ -735,13 +757,13 @@ private fun AdvancedPage(
             "Contribuição de letras",
             fontSize = 18.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White,
+            color = settingsTextColor(),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Text(
             "Este nome será usado em sync_by no trecho de index.json. Se deixar vazio, o Lyron perguntará antes de gerar os arquivos para compartilhar.",
             fontSize = 13.sp,
-            color = Color.White.copy(0.6f),
+            color = settingsTextColor(0.6f),
             modifier = Modifier.padding(bottom = 12.dp)
         )
         val prefs = remember(context) {
@@ -769,13 +791,13 @@ private fun AdvancedPage(
             "Efeitos de vidro",
             fontSize = 18.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White,
+            color = settingsTextColor(),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Text(
             "As barras e o mini player usam vidro; os menus também usam esses efeitos quando o estilo Vidro está selecionado. Os efeitos mais pesados gastam GPU e bateria; reduza se o app travar ou esquentar.",
             fontSize = 13.sp,
-            color = Color.White.copy(0.6f),
+            color = settingsTextColor(0.6f),
             modifier = Modifier.padding(bottom = 16.dp)
         )
         DataFolderOption(
@@ -802,13 +824,13 @@ private fun AdvancedPage(
             "Armazenamento",
             fontSize = 18.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White,
+            color = settingsTextColor(),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Text(
             "Veja quanto espaço o app usa e limpe o cache, cada item separadamente ou todos os dados.",
             fontSize = 13.sp,
-            color = Color.White.copy(0.6f),
+            color = settingsTextColor(0.6f),
             modifier = Modifier.padding(bottom = 16.dp)
         )
         val usedBytes by produceState<Long?>(initialValue = null) {
@@ -820,27 +842,27 @@ private fun AdvancedPage(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color.White.copy(0.05f))
+                .background(settingsSurfaceColor(0.05f))
                 .clickable {
                     context.startActivity(Intent(context, com.tolete.player.ManageSpaceActivity::class.java))
                 }
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Rounded.Storage, contentDescription = null, tint = Color.White.copy(0.85f))
+            Icon(Icons.Rounded.Storage, contentDescription = null, tint = settingsTextColor(0.85f))
             Column(Modifier.padding(start = 14.dp).weight(1f)) {
-                Text("Gerenciar espaço", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color.White)
+                Text("Gerenciar espaço", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = settingsTextColor())
                 Text(
                     usedBytes?.let { "Dados do app: " + com.tolete.player.data.StorageManager.formatSize(context, it) }
                         ?: "Dados do app, cache e limpeza",
                     fontSize = 12.sp,
-                    color = Color.White.copy(0.55f)
+                    color = settingsTextColor(0.55f)
                 )
             }
             Icon(
                 Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = Color.White.copy(0.4f)
+                tint = settingsTextColor(0.4f)
             )
         }
 
@@ -892,28 +914,28 @@ private fun LyricsEditorSettingsPage(appColors: AppColors) {
             "Sincronização",
             fontSize = 18.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White,
+            color = settingsTextColor(),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Text(
             "Adiantamento do relógio",
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
-            color = Color.White,
+            color = settingsTextColor(),
             modifier = Modifier.padding(bottom = 4.dp)
         )
         Text(
             "Ao tocar no relógio para sincronizar, o app marca o tempo um pouco ANTES da posição do player, " +
                 "compensando o tempo de reação. Ex.: com 100 ms, sincronizar em 0:25.643 salva 0:25.543.",
             fontSize = 12.sp,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 6.dp)
         )
         Text(
             if (syncLeadMs == 0) "Desligado (0 ms)" else "$syncLeadMs ms",
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White
+            color = settingsTextColor()
         )
         GlassSlider(
             value = syncLeadMs.toFloat(),
@@ -933,7 +955,7 @@ private fun LyricsEditorSettingsPage(appColors: AppColors) {
             "Aba Simples (tags)",
             fontSize = 18.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White,
+            color = settingsTextColor(),
             modifier = Modifier.padding(bottom = 10.dp)
         )
         EditorToggleRow(
@@ -960,7 +982,7 @@ private fun LyricsEditorSettingsPage(appColors: AppColors) {
             "Tela de edição",
             fontSize = 18.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White,
+            color = settingsTextColor(),
             modifier = Modifier.padding(bottom = 10.dp)
         )
         EditorToggleRow(
@@ -1005,13 +1027,13 @@ private fun LyricsEditorSettingsPage(appColors: AppColors) {
             "Duração do preview de efeito (ms)",
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
-            color = Color.White,
+            color = settingsTextColor(),
             modifier = Modifier.padding(bottom = 4.dp)
         )
         Text(
             "Tempo do preview em tela cheia ao segurar um efeito (padrão 5000).",
             fontSize = 12.sp,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 10.dp)
         )
         Row(
@@ -1032,14 +1054,14 @@ private fun LyricsEditorSettingsPage(appColors: AppColors) {
                 modifier = Modifier
                     .width(100.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Color.White.copy(0.10f))
-                    .border(1.dp, Color.White.copy(0.22f), RoundedCornerShape(10.dp))
+                    .background(settingsSurfaceColor(0.10f))
+                    .border(1.dp, settingsDividerColor(0.22f), RoundedCornerShape(10.dp))
                     .padding(horizontal = 12.dp, vertical = 10.dp),
-                textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 15.sp),
+                textStyle = androidx.compose.ui.text.TextStyle(color = settingsTextColor(), fontSize = 15.sp),
                 singleLine = true,
-                cursorBrush = SolidColor(Color.White)
+                cursorBrush = SolidColor(settingsAccentColor())
             )
-            Text("ms", color = Color.White.copy(0.5f), fontSize = 13.sp)
+            Text("ms", color = settingsTextColor(0.5f), fontSize = 13.sp)
         }
 
         Spacer(Modifier.height(22.dp))
@@ -1047,7 +1069,7 @@ private fun LyricsEditorSettingsPage(appColors: AppColors) {
             "Marcadores úteis",
             fontSize = 18.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White,
+            color = settingsTextColor(),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Text(
@@ -1055,7 +1077,7 @@ private fun LyricsEditorSettingsPage(appColors: AppColors) {
                 "Linha (tela cheia): {fwk} fogos · {fir} fogo · {trl} rastros · {spk} faíscas · {rai} chuva · {sno} neve · {pet} pétalas · {brk} tela quebrada · {glc} glitch · {bkg} tela quebrada + glitch · {dnd} dentes-de-leão · {ceu} celestial · {mix} aleatório\n" +
                 "Tipo: {tr} tradução · {bg} backing",
             fontSize = 12.sp,
-            color = Color.White.copy(0.6f),
+            color = settingsTextColor(0.6f),
             modifier = Modifier.padding(bottom = 24.dp)
         )
         // appColors reserved for future accent-tinted rows
@@ -1075,14 +1097,14 @@ private fun EditorToggleRow(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(0.05f))
+            .background(settingsSurfaceColor(0.05f))
             .clickable { onChange(!checked) }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color.White)
-            Text(subtitle, fontSize = 12.sp, color = Color.White.copy(0.55f))
+            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = settingsTextColor())
+            Text(subtitle, fontSize = 12.sp, color = settingsTextColor(0.55f))
         }
         Switch(checked = checked, onCheckedChange = onChange)
     }
@@ -1100,7 +1122,7 @@ private fun DataFolderOption(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) Color.White.copy(0.12f) else Color.White.copy(0.05f))
+            .background(if (selected) settingsSelectedSurfaceColor(0.12f) else settingsSurfaceColor(0.05f))
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1109,7 +1131,7 @@ private fun DataFolderOption(
             Modifier
                 .size(22.dp)
                 .clip(CircleShape)
-                .background(if (selected) Color(0xFF7C5CFF) else Color.White.copy(0.2f)),
+                .background(if (selected) settingsAccentColor(Color(0xFF7C5CFF)) else settingsSurfaceColor(0.2f)),
             contentAlignment = Alignment.Center
         ) {
             if (selected) {
@@ -1117,13 +1139,13 @@ private fun DataFolderOption(
                     Modifier
                         .size(10.dp)
                         .clip(CircleShape)
-                        .background(Color.White)
+                        .background(settingsSurfaceColor(1f))
                 )
             }
         }
         Column(Modifier.padding(start = 14.dp).weight(1f)) {
-            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color.White)
-            Text(subtitle, fontSize = 12.sp, color = Color.White.copy(0.55f))
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = settingsTextColor())
+            Text(subtitle, fontSize = 12.sp, color = settingsTextColor(0.55f))
         }
     }
     Spacer(Modifier.height(8.dp))

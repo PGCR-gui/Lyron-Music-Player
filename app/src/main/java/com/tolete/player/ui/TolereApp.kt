@@ -134,6 +134,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -323,6 +324,38 @@ fun TolereApp(
     val searchGenres by vm.searchGenres.collectAsStateWithLifecycle()
     val searchStaggerMs by vm.searchStaggerMs.collectAsStateWithLifecycle()
     val themeId by vm.themeId.collectAsStateWithLifecycle()
+    val appSkin by vm.appSkin.collectAsStateWithLifecycle()
+    val pmLight by vm.playMusicLight.collectAsStateWithLifecycle()
+    val nyxTLight by vm.nyxTLight.collectAsStateWithLifecycle()
+    val isPm = appSkin == MusicViewModel.AppSkin.PLAY_MUSIC
+    val isNewtonApple = appSkin == MusicViewModel.AppSkin.NEWTON_APPLE
+    val isNyxT = appSkin == MusicViewModel.AppSkin.NYXT
+    val pmColors = if (pmLight) PmLightColors else PmDarkColors
+    val skinSettingsColors = when {
+        isPm -> pmColors
+        isNewtonApple -> PmColors(
+            bar = Color(0xFF09090B), status = Color(0xFF09090B), bg = Color(0xFF09090B),
+            card = Color(0xFF1C1C1E), text = Color(0xFFF5F5F7), subtext = Color(0xFFA1A1A6),
+            accent = Color(0xFFFA2D48), divider = Color(0xFF48484A), chip = Color(0xFF2C2C2E), isLight = false
+        )
+        isNyxT && nyxTLight -> PmColors(
+            bar = Color(0xFF4553F0), status = Color(0xFFFFFFFF), bg = Color(0xFFFFFFFF),
+            card = Color.White, text = Color(0xFF2A3158), subtext = Color(0xFF8D93B8),
+            accent = Color(0xFF4553F0), divider = Color(0xFFEEF0F8), chip = Color(0xFFEEF0FF), isLight = true
+        )
+        isNyxT -> PmColors(
+            bar = Color(0xFF4553F0), status = Color(0xFF0E1020), bg = Color(0xFF0E1020),
+            card = Color(0xFF171A30), text = Color(0xFFEEF0FF), subtext = Color(0xFF9AA1CC),
+            accent = Color(0xFF7C86FF), divider = Color(0xFF22264A), chip = Color(0xFF22264A), isLight = false
+        )
+        else -> PmLightColors
+    }
+    // Skin Play Música: true quando o usuário abriu a tela completa clássica (fila, letras, efeitos).
+    var pmClassicNowPlaying by remember { mutableStateOf(false) }
+    var appleClassicNowPlaying by remember { mutableStateOf(false) }
+    var nyxTClassicNowPlaying by remember { mutableStateOf(false) }
+    var openNewtonLyricsRequested by remember { mutableStateOf(false) }
+    var openNewtonQueueRequested by remember { mutableStateOf(false) }
     val themeRetainTrackColors by vm.themeRetainTrackColors.collectAsStateWithLifecycle()
     val repeatMode by vm.repeatMode.collectAsStateWithLifecycle()
     val lyricsFontPath by vm.lyricsFontPath.collectAsStateWithLifecycle()
@@ -483,6 +516,7 @@ fun TolereApp(
     var lyricsEditFromTtml by remember { mutableStateOf(false) }
     /** Track pendente do diálogo "abrir .lrc ou tags embutidas". */
     var lyricsSourcePickTrack by remember { mutableStateOf<Track?>(null) }
+    var openLyricsSearchRequested by remember { mutableStateOf(false) }
     var showManageMilkPresets by remember { mutableStateOf(false) }
     var tagEditTrack by remember { mutableStateOf<Track?>(null) }
     var showBatchTagEdit by remember { mutableStateOf(false) }
@@ -644,6 +678,8 @@ fun TolereApp(
     CompositionLocalProvider(
         LocalUiFontFamily provides uiFontFamily,
         LocalAppColors provides appColors,
+        LocalPm provides skinSettingsColors,
+        LocalSettingsPmEnabled provides (isPm || isNewtonApple || isNyxT),
         LocalMenuVisualStyle provides menuVisualStyle,
         LocalGlassBackdrop provides backdrop,
         LocalGlassBackdropOrigin provides backdropOrigin,
@@ -680,14 +716,80 @@ fun TolereApp(
             )
         } else Typography()
     }
+    val pmMaterialScheme = if (pmLight) {
+        lightColorScheme(
+            primary = pmColors.accent,
+            onPrimary = Color(0xFF2A160F),
+            secondary = pmColors.accent,
+            onSecondary = Color(0xFF2A160F),
+            background = pmColors.bg,
+            onBackground = pmColors.text,
+            surface = pmColors.card,
+            onSurface = pmColors.text,
+            surfaceVariant = pmColors.chip,
+            onSurfaceVariant = pmColors.subtext,
+            outline = pmColors.divider
+        )
+    } else {
+        darkColorScheme(
+            primary = pmColors.accent,
+            onPrimary = Color(0xFF2A160F),
+            secondary = pmColors.accent,
+            onSecondary = Color(0xFF2A160F),
+            background = pmColors.bg,
+            onBackground = pmColors.text,
+            surface = pmColors.card,
+            onSurface = pmColors.text,
+            surfaceVariant = pmColors.chip,
+            onSurfaceVariant = pmColors.subtext,
+            outline = pmColors.divider
+        )
+    }
+    val newtonMaterialScheme = darkColorScheme(
+        primary = Color(0xFFFA2D48),
+        onPrimary = Color.White,
+        secondary = Color(0xFFFF6B7D),
+        onSecondary = Color(0xFF1C0B0E),
+        background = Color(0xFF09090B),
+        onBackground = Color(0xFFF5F5F7),
+        surface = Color(0xFF1C1C1E),
+        onSurface = Color(0xFFF5F5F7),
+        surfaceVariant = Color(0xFF2C2C2E),
+        onSurfaceVariant = Color(0xFFA1A1A6),
+        outline = Color(0xFF48484A)
+    )
     MaterialTheme(
-        colorScheme = lightColorScheme(),
+        colorScheme = when {
+            isPm -> pmMaterialScheme
+            isNewtonApple -> newtonMaterialScheme
+            isNyxT && nyxTLight -> lightColorScheme(
+                primary = Color(0xFF4553F0), onPrimary = Color.White,
+                secondary = Color(0xFF4553F0), background = Color(0xFFFFFFFF),
+                onBackground = Color(0xFF2A3158), surface = Color.White, onSurface = Color(0xFF2A3158),
+                surfaceVariant = Color(0xFFEEF0FF), onSurfaceVariant = Color(0xFF8D93B8)
+            )
+            isNyxT -> darkColorScheme(
+                primary = Color(0xFF7C86FF), onPrimary = Color(0xFF0E1020),
+                secondary = Color(0xFF7C86FF), background = Color(0xFF0E1020),
+                onBackground = Color(0xFFEEF0FF), surface = Color(0xFF171A30), onSurface = Color(0xFFEEF0FF),
+                surfaceVariant = Color(0xFF22264A), onSurfaceVariant = Color(0xFF9AA1CC)
+            )
+            else -> lightColorScheme(
+                primary = Color(0xFF009889),
+                secondary = Color(0xFF009889),
+                tertiary = Color(0xFF009889)
+            )
+        },
         typography = uiTypography
     ) {
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = Color.Transparent,
-        contentColor = Color.White
+        contentColor = when {
+            isPm -> pmColors.text
+            isNyxT && nyxTLight -> Color(0xFF2A3158)
+            else -> Color.White
+        }
     ) {
         Box(Modifier.fillMaxSize()) {
             // Fundo global (tema PHOTO): cobre listas, filtros, settings e overlays
@@ -746,7 +848,7 @@ fun TolereApp(
                         )
                         .nestedScroll(navScrollConnection)
                 ) {
-                    if (floatingIconsEnabled && !showNowPlaying) {
+                    if (floatingIconsEnabled && !showNowPlaying && !isPm) {
                         if (isSearching) {
                             FloatingIconsBackground(kind = "search")
                         } else {
@@ -765,7 +867,7 @@ fun TolereApp(
                             }
                         }
                     }
-                    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                    if (appSkin == MusicViewModel.AppSkin.CLASSIC) Column(Modifier.fillMaxSize().statusBarsPadding()) {
                         if (isSearching) {
                             SearchHeader(
                                 query = searchQuery,
@@ -1361,14 +1463,71 @@ fun TolereApp(
                             }
                         }
                     }
+                    // ---------- Skin Play Música (substitui a interface clássica) ----------
+                    if (isPm) {
+                        PlayMusicShell(
+                            vm = vm,
+                            light = pmLight,
+                            actions = PmActions(
+                                onOpenNowPlaying = { showNowPlaying = true },
+                                onOpenSettings = { settingsPage = SettingsPage.MENU },
+                                onOpenFileManager = {
+                                    fileManagerMode = FileManagerMode.BROWSE
+                                    fileManagerInitialPath = null
+                                    fileManagerFolderCallback = null
+                                    showFileManager = true
+                                },
+                                onOpenHelp = { showHelp = true },
+                                onAddToPlaylist = { list -> openAddToPlaylist(list) },
+                                onEditTags = { t -> tagEditTrack = t }
+                            )
+                        )
+                    }
+                    if (isNewtonApple) {
+                        NewtonAppleShell(
+                            vm = vm,
+                            actions = PmActions(
+                                onOpenNowPlaying = { showNowPlaying = true },
+                                onOpenSettings = { settingsPage = SettingsPage.MENU },
+                                onOpenFileManager = {
+                                    fileManagerMode = FileManagerMode.BROWSE
+                                    fileManagerInitialPath = null
+                                    fileManagerFolderCallback = null
+                                    showFileManager = true
+                                },
+                                onOpenHelp = { showHelp = true },
+                                onAddToPlaylist = { list -> openAddToPlaylist(list) },
+                                onEditTags = { t -> tagEditTrack = t }
+                            )
+                        )
+                    }
+                    if (isNyxT) {
+                        NyxTShell(
+                            vm = vm,
+                            light = nyxTLight,
+                            actions = PmActions(
+                                onOpenNowPlaying = { showNowPlaying = true },
+                                onOpenSettings = { settingsPage = SettingsPage.MENU },
+                                onOpenFileManager = {
+                                    fileManagerMode = FileManagerMode.BROWSE
+                                    fileManagerInitialPath = null
+                                    fileManagerFolderCallback = null
+                                    showFileManager = true
+                                },
+                                onOpenHelp = { showHelp = true },
+                                onAddToPlaylist = { list -> openAddToPlaylist(list) },
+                                onEditTags = { t -> tagEditTrack = t }
+                            )
+                        )
+                    }
                 }
             }
 
             // ---------- Índice alfabético (fora do conteúdo, para o vidro real) ----------
             ScrollerOverlay(scrollerHost, backdrop)
 
-            // ---------- Barras de vidro flutuantes ----------
-            Column(
+            // ---------- Barras de vidro flutuantes (só na skin clássica) ----------
+            if (appSkin == MusicViewModel.AppSkin.CLASSIC) Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
@@ -1524,6 +1683,12 @@ fun TolereApp(
                     onDynamicAlbumBlurChange = vm::setDynamicAlbumBlur,
                     alphabetScrollerStyle = alphabetScrollerStyle,
                     onAlphabetScrollerStyleChange = vm::setAlphabetScrollerStyle,
+                    appSkin = appSkin,
+                    onAppSkinChange = vm::setAppSkin,
+                    playMusicLight = pmLight,
+                    onPlayMusicLightChange = vm::setPlayMusicLight,
+                    nyxTLight = nyxTLight,
+                    onNyxTLightChange = vm::setNyxTLight,
                     waveformTheme = waveformTheme,
                     onWaveformThemeChange = vm::setWaveformTheme,
                     onPickFont = { vm.beginFontPickForLyrics(); onPickFont() },
@@ -1947,11 +2112,99 @@ fun TolereApp(
                 )
             }
 
+            // ---------- Tocando agora da skin Play Música ----------
+            LaunchedEffect(showNowPlaying) {
+                if (!showNowPlaying) {
+                    pmClassicNowPlaying = false
+                    appleClassicNowPlaying = false
+                    nyxTClassicNowPlaying = false
+                }
+            }
+            AnimatedVisibility(
+                visible = isNewtonApple && showNowPlaying && nowPlaying != null && !appleClassicNowPlaying,
+                enter = slideInVertically(tween(300)) { it } + fadeIn(tween(200)),
+                exit = slideOutVertically(tween(260)) { it } + fadeOut(tween(160))
+            ) {
+                BackHandler(enabled = true) { showNowPlaying = false }
+                NewtonAppleNowPlaying(
+                    vm = vm,
+                    onClose = { showNowPlaying = false },
+                    onOpenLyrics = {
+                        openNewtonLyricsRequested = true
+                        appleClassicNowPlaying = true
+                    },
+                    onOpenQueue = {
+                        openNewtonQueueRequested = true
+                        appleClassicNowPlaying = true
+                    },
+                    onAddToPlaylist = { t -> openAddToPlaylist(listOf(t)) },
+                    onEditTags = { t ->
+                        showNowPlaying = false
+                        tagEditTrack = t
+                    },
+                    onOpenAlbum = { t ->
+                        showNowPlaying = false
+                        vm.openAlbum(t.album)
+                    }
+                )
+            }
+            AnimatedVisibility(
+                visible = isPm && showNowPlaying && nowPlaying != null && !pmClassicNowPlaying,
+                enter = slideInVertically(tween(300)) { it } + fadeIn(tween(200)),
+                exit = slideOutVertically(tween(260)) { it } + fadeOut(tween(160))
+            ) {
+                BackHandler(enabled = true) { showNowPlaying = false }
+                PlayMusicNowPlaying(
+                    vm = vm,
+                    light = pmLight,
+                    onClose = { showNowPlaying = false },
+                    onOpenFull = { pmClassicNowPlaying = true },
+                    onAddToPlaylist = { list -> openAddToPlaylist(list) },
+                    onEditTags = { t ->
+                        tagEditTrack = t
+                        showNowPlaying = false
+                    },
+                    onEditLyrics = { t ->
+                        vm.pausePlayback()
+                        lyricsSourcePickTrack = t
+                    },
+                    onSearchLyrics = {
+                        openLyricsSearchRequested = true
+                        pmClassicNowPlaying = true
+                    }
+                )
+            }
+            AnimatedVisibility(
+                visible = isNyxT && showNowPlaying && nowPlaying != null && !nyxTClassicNowPlaying,
+                enter = slideInVertically(tween(300)) { it } + fadeIn(tween(200)),
+                exit = slideOutVertically(tween(260)) { it } + fadeOut(tween(160))
+            ) {
+                NyxTNowPlaying(
+                    vm = vm,
+                    light = nyxTLight,
+                    onClose = { showNowPlaying = false },
+                    onOpenLyrics = {
+                        openNewtonLyricsRequested = true
+                        nyxTClassicNowPlaying = true
+                    },
+                    onOpenQueue = {
+                        openNewtonQueueRequested = true
+                        nyxTClassicNowPlaying = true
+                    },
+                    onAddToPlaylist = { t -> openAddToPlaylist(listOf(t)) },
+                    onEditTags = { t ->
+                        tagEditTrack = t
+                        showNowPlaying = false
+                    }
+                )
+            }
+
             val liftScreenHPx = with(LocalDensity.current) {
                 LocalConfiguration.current.screenHeightDp.dp.toPx()
             }
             AnimatedVisibility(
-                visible = showNowPlaying && nowPlaying != null,
+                visible = showNowPlaying && nowPlaying != null &&
+                    (appSkin == MusicViewModel.AppSkin.CLASSIC || (isPm && pmClassicNowPlaying) || (isNewtonApple && appleClassicNowPlaying) || (isNyxT && nyxTClassicNowPlaying)),
                 modifier = Modifier.graphicsLayer {
                     // Durante a animação das capas, o Now Playing é "levantado" por elas
                     translationY = if (showShuffleFlyAnim) (1f - shuffleLift.floatValue) * liftScreenHPx else 0f
@@ -2035,7 +2288,9 @@ fun TolereApp(
                         },
                         loadLyrics = { vm.loadLyrics(current) },
                         searchLyrics = { t, a -> vm.searchLyrics(t, a) },
-                        embedLyricsResult = { r, target -> vm.embedLyricsResult(current, r, target) },
+                        embedLyricsResult = { r, target, includeTranslations ->
+                            vm.embedLyricsResult(current, r, target, includeTranslations)
+                        },
                         appColors = appColors,
                         lastFmUsername = lastFmUsername,
                         libraryTracks = tracks,
@@ -2048,22 +2303,28 @@ fun TolereApp(
                         milkPresetOrder = milkPresetOrder,
                         milkFavoritesOnly = milkFavoritesOnly,
                         lyricsFontSize = lyricsFontSize,
-                        lyricsPrimaryColor = coverPal?.primary ?: lyricsPrimaryColor,
-                        lyricsSecondaryColor = coverPal?.let { (it.primary and 0xFFFFFF) or 0x66000000 } ?: lyricsSecondaryColor,
-                        lyricsBorderColor = coverPal?.border ?: lyricsBorderColor,
+                        lyricsPrimaryColor = if (coverPal != null) coverPal.primary else lyricsPrimaryColor,
+                        lyricsSecondaryColor = if (coverPal != null) ((coverPal.primary and 0xFFFFFF) or 0x66000000) else lyricsSecondaryColor,
+                        lyricsBorderColor = if (coverPal != null) coverPal.border else lyricsBorderColor,
                         lyricsBorderWidth = lyricsBorderWidth,
-                        lyricsBackingBorderColor = coverPal?.border ?: lyricsBackingBorderColor,
+                        lyricsBackingBorderColor = if (coverPal != null) coverPal.border else lyricsBackingBorderColor,
                         lyricsBackingBorderWidth = lyricsBackingBorderWidth,
-                        lyricsTranslationBorderColor = coverPal?.border ?: lyricsTranslationBorderColor,
+                        lyricsTranslationBorderColor = if (coverPal != null) coverPal.border else lyricsTranslationBorderColor,
                         lyricsTranslationBorderWidth = lyricsTranslationBorderWidth,
-                        lyricsTranslationColor = coverPal?.translation ?: lyricsTranslationColor,
-                        lyricsBackingColor = coverPal?.translation ?: lyricsBackingColor,
-                        lyricsBackingSecondaryColor = coverPal?.let { (it.translation and 0xFFFFFF) or 0x66000000 } ?: lyricsBackingSecondaryColor,
+                        lyricsTranslationColor = if (coverPal != null) coverPal.translation else lyricsTranslationColor,
+                        lyricsBackingColor = if (coverPal != null) coverPal.translation else lyricsBackingColor,
+                        lyricsBackingSecondaryColor = if (coverPal != null) ((coverPal.translation and 0xFFFFFF) or 0x66000000) else lyricsBackingSecondaryColor,
                         playCount = vm.playCountOf(current.id),
                         firstPlayedAt = vm.firstPlayedAtOf(current.id).takeIf { it > 0L },
                         lastPlayedAt = vm.lastPlayedAt(current.id),
                         lyricsPopupEnabled = lyricsPopupEnabled,
                         onLyricsPopupEnabledChange = vm::setLyricsPopupEnabled,
+                        openLyricsSearchRequested = openLyricsSearchRequested,
+                        onLyricsSearchRequestConsumed = { openLyricsSearchRequested = false },
+                        openNewtonLyricsRequested = openNewtonLyricsRequested,
+                        onNewtonLyricsRequestConsumed = { openNewtonLyricsRequested = false },
+                        openNewtonQueueRequested = openNewtonQueueRequested,
+                        onNewtonQueueRequestConsumed = { openNewtonQueueRequested = false },
                         seekBarStyle = seekBarStyle,
                         seekWaveformTheme = seekBarWaveformTheme,
                         liveWaveformEnabled = liveWaveformEnabled,

@@ -319,6 +319,12 @@ internal object LyricsFormat {
             line.words.any { it.isSyllable || it.animation != LyricAnimation.NONE }
         }
 
+    /** Remove apenas linhas marcadas como tradução, preservando o conteúdo LRC/ELRC restante. */
+    fun withoutTranslationLines(rawText: String): String = rawText.lineSequence()
+        .filter { rawLine -> LyricsExtractor.parseLyricsContent(rawLine).none { it.isTranslation } }
+        .joinToString("\n")
+        .trimEnd()
+
     private val creditRegex = Regex(
         """^\s*(作词|作詞|作曲|编曲|編曲|制作人|制作|監製|监制|混音|母带|录音|词|曲|歌手|歌名|专辑|OP|SP|""" +
             """Lyrics?\s*by|Music\s*by|Composed\s*by|Written\s*by|Arranged\s*by|Produced\s*by|""" +

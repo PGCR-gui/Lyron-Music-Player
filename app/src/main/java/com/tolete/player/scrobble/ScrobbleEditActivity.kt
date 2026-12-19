@@ -146,7 +146,7 @@ class ScrobbleEditActivity : ComponentActivity() {
             )
         }.getOrDefault(MusicViewModel.AppThemeId.DYNAMIC)
         return if (id == MusicViewModel.AppThemeId.DYNAMIC) {
-            colorsFromSeed(Color(prefs.getInt("dynamic_default_color", 0xFFBB86FC.toInt())))
+            colorsFromSeed(Color(prefs.getInt("dynamic_default_color", 0xFF009889.toInt())))
         } else staticTheme(id)
     }
 

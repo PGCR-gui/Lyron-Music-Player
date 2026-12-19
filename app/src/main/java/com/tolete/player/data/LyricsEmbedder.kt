@@ -381,11 +381,13 @@ object LyricsEmbedder {
         /** Link de crédito da fonte (lrc.red); null apaga qualquer crédito anterior da faixa. */
         credit: String? = null,
         /** true = letra sincronizada no editor do Lyron: grava as tags [lyron:versão] e [length:mm:ss]. */
-        syncedInApp: Boolean = false
+        syncedInApp: Boolean = false,
+        /** Texto original de uma fonte LRC, para preservar tags e metadados não representados no modelo. */
+        rawLrcText: String? = null
     ): Boolean {
         lyricsLock.writeLock().lock()
         try {
-            val ok = saveLocked(context, track, lines, target, credit, syncedInApp)
+            val ok = saveLocked(context, track, lines, target, credit, syncedInApp, rawLrcText)
             if (ok) {
                 if (credit != null) LyricsCredit.mark(context, track.id, credit)
                 else LyricsCredit.clear(context, track.id)
@@ -404,17 +406,22 @@ object LyricsEmbedder {
         lines: List<LyricLine>,
         target: Target,
         credit: String?,
-        syncedInApp: Boolean
+        syncedInApp: Boolean,
+        rawLrcText: String?
     ): Boolean {
         lastError = null
-        val body = linesToLrcText(lines)
+        val body = rawLrcText?.takeIf { it.isNotBlank() }?.let { raw ->
+            raw.trimEnd() + "\n"
+        } ?: linesToLrcText(lines)
         if (body.isBlank()) {
             lastError = "não há linhas com texto para gravar"
             return false
         }
         // O crédito vai dentro da letra (cabeçalho [by:…]), tanto no .lrc quanto nas tags embutidas.
         val header = buildList {
-            credit?.let { LyricsCredit.headerLine(it) }?.let { add(it) }
+            if (credit != null && LyricsCredit.fromContent(body) == null) {
+                credit?.let { LyricsCredit.headerLine(it) }?.let { add(it) }
+            }
             // Versão do Lyron e duração: só quando a letra tem tempos e foi sincronizada aqui.
             if (syncedInApp && syncTimes(lines).isNotEmpty()) {
                 LyronSyncTags.versionLine(UpdateManager.installedVersion(context))?.let { add(it) }

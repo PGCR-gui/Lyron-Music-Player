@@ -142,6 +142,16 @@
             android:label="Escolha a capa certa"
             android:theme="@style/AppTheme" />
         <activity
+            android:name=".GameMemoryActivity"
+            android:exported="true"
+            android:label="Jogo da memória"
+            android:theme="@style/AppTheme" />
+        <activity
+            android:name=".GamePuzzleActivity"
+            android:exported="true"
+            android:label="Quebra-cabeça de capas"
+            android:theme="@style/AppTheme" />
+        <activity
             android:name=".GameRecordsActivity"
             android:exported="true"
             android:label="Pontuação e Recordes"

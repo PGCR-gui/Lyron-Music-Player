@@ -60,7 +60,7 @@ internal fun GlassSlider(
     val fraction = if (end > start) ((value - start) / (end - start)).coerceIn(0f, 1f) else 0f
     var dragging by remember { mutableStateOf(false) }
     val thumbScale by animateFloatAsState(if (dragging) 1.12f else 1f, label = "glassThumbScale")
-    val accent = LocalAppColors.current.accent
+    val accent = if (LocalSettingsPmEnabled.current) LocalPm.current.accent else LocalAppColors.current.accent
     val activeColor = if (enabled) activeTrackColor ?: accent
     else disabledActiveTrackColor ?: activeTrackColor ?: accent
     val currentThumbColor = if (enabled) thumbColor ?: accent
@@ -140,7 +140,7 @@ internal fun GlassRangeSlider(
     var dragging by remember { mutableStateOf(false) }
     var activeEnd by remember { mutableStateOf(false) }
     val thumbScale by animateFloatAsState(if (dragging) 1.12f else 1f, label = "glassRangeThumbScale")
-    val accent = LocalAppColors.current.accent
+    val accent = if (LocalSettingsPmEnabled.current) LocalPm.current.accent else LocalAppColors.current.accent
     val activeColor = if (enabled) activeTrackColor ?: accent
     else disabledActiveTrackColor ?: activeTrackColor ?: accent
     val currentThumbColor = if (enabled) thumbColor ?: accent

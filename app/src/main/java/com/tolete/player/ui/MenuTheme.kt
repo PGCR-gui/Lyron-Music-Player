@@ -247,9 +247,22 @@ val LocalMenuPalette = compositionLocalOf { menuPalette(DefaultAppColors) }
 @Composable
 fun AppMenuTheme(colors: AppColors = LocalAppColors.current, content: @Composable () -> Unit) {
     val style = LocalMenuVisualStyle.current
+    val pmEnabled = LocalSettingsPmEnabled.current
+    val pm = LocalPm.current
+    val activeColors = if (pmEnabled) {
+        AppColors(
+            gradientTop = pm.bar,
+            gradientBottom = pm.bg,
+            accent = pm.accent,
+            surface = pm.card,
+            isLight = pm.isLight
+        )
+    } else colors
+    val paletteStyle = if (pmEnabled) MenuVisualStyle.COLORFUL else style
     val palette = remember(
-        colors.gradientTop, colors.gradientBottom, colors.accent, colors.surface, style
-    ) { menuPalette(colors, style) }
+        activeColors.gradientTop, activeColors.gradientBottom, activeColors.accent,
+        activeColors.surface, paletteStyle, pmEnabled
+    ) { menuPalette(activeColors, paletteStyle) }
     MaterialTheme(
         colorScheme = palette.scheme,
         typography = MaterialTheme.typography,

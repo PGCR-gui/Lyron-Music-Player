@@ -61,7 +61,7 @@ internal fun AboutPage(onOpenChangelog: () -> Unit = {}, onOpenLicenses: () -> U
         Text(
             "Versão ${com.tolete.player.data.UpdateManager.installedVersion(context)} (${com.tolete.player.data.UpdateManager.installedCode(context)})",
             fontSize = 13.sp,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 16.dp)
         )
 
@@ -84,7 +84,7 @@ internal fun AboutPage(onOpenChangelog: () -> Unit = {}, onOpenLicenses: () -> U
             }
         )
         Column(Modifier.padding(vertical = 8.dp)) {
-            Text("Beta testers", fontSize = 13.sp, color = Color.White.copy(0.55f))
+            Text("Beta testers", fontSize = 13.sp, color = settingsTextColor(0.55f))
             Row(Modifier.padding(top = 2.dp)) {
                 Text(
                     "Gean Carlos, ",
@@ -143,17 +143,17 @@ internal fun AboutPage(onOpenChangelog: () -> Unit = {}, onOpenLicenses: () -> U
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color.White.copy(0.08f))
+                .background(settingsSurfaceColor(0.08f))
                 .clickable { onOpenFontCredits() }
                 .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Rounded.FontDownload, contentDescription = null, tint = Color.White)
+            Icon(Icons.Rounded.FontDownload, contentDescription = null, tint = settingsTextColor())
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text("Créditos das fontes", fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text("Informações legais", fontSize = 13.sp, color = Color.White.copy(0.55f))
+                Text("Informações legais", fontSize = 13.sp, color = settingsTextColor(0.55f))
             }
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Color.White.copy(0.5f))
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = settingsTextColor(0.5f))
         }
 
         Spacer(Modifier.height(10.dp))
@@ -161,20 +161,20 @@ internal fun AboutPage(onOpenChangelog: () -> Unit = {}, onOpenLicenses: () -> U
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color.White.copy(0.08f))
+                .background(settingsSurfaceColor(0.08f))
                 .clickable { com.tolete.player.data.UpdateManager.check(context, manual = true) }
                 .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = Color.White)
+            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = settingsTextColor())
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text("Verificar atualizações", fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text("Checa novas versões no GitHub Releases", fontSize = 12.sp, color = Color.White.copy(0.5f))
+                Text("Checa novas versões no GitHub Releases", fontSize = 12.sp, color = settingsTextColor(0.5f))
             }
             Icon(
                 Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = Color.White.copy(0.4f)
+                tint = settingsTextColor(0.4f)
             )
         }
 
@@ -183,20 +183,20 @@ internal fun AboutPage(onOpenChangelog: () -> Unit = {}, onOpenLicenses: () -> U
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color.White.copy(0.08f))
+                .background(settingsSurfaceColor(0.08f))
                 .clickable(onClick = onOpenChangelog)
                 .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Rounded.Info, contentDescription = null, tint = Color.White)
+            Icon(Icons.Rounded.Info, contentDescription = null, tint = settingsTextColor())
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text("Logs de atualização", fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text("Mudanças por versão", fontSize = 12.sp, color = Color.White.copy(0.5f))
+                Text("Mudanças por versão", fontSize = 12.sp, color = settingsTextColor(0.5f))
             }
             Icon(
                 Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = Color.White.copy(0.4f)
+                tint = settingsTextColor(0.4f)
             )
         }
 
@@ -205,20 +205,20 @@ internal fun AboutPage(onOpenChangelog: () -> Unit = {}, onOpenLicenses: () -> U
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color.White.copy(0.08f))
+                .background(settingsSurfaceColor(0.08f))
                 .clickable(onClick = onOpenLicenses)
                 .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Rounded.Description, contentDescription = null, tint = Color.White)
+            Icon(Icons.Rounded.Description, contentDescription = null, tint = settingsTextColor())
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text("Licenças dos serviços", fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text("Bibliotecas e serviços usados", fontSize = 12.sp, color = Color.White.copy(0.5f))
+                Text("Bibliotecas e serviços usados", fontSize = 12.sp, color = settingsTextColor(0.5f))
             }
             Icon(
                 Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = Color.White.copy(0.4f)
+                tint = settingsTextColor(0.4f)
             )
         }
 
@@ -235,7 +235,7 @@ internal fun AboutPage(onOpenChangelog: () -> Unit = {}, onOpenLicenses: () -> U
 
         Spacer(Modifier.height(12.dp))
         Column(Modifier.padding(vertical = 8.dp)) {
-            Text("Splash Screen", fontSize = 13.sp, color = Color.White.copy(0.55f))
+            Text("Splash Screen", fontSize = 13.sp, color = settingsTextColor(0.55f))
             Text(
                 "Fotos tiradas por PGCR Gui e música extraída de Diamond Rush",
                 fontSize = 15.sp,
@@ -245,13 +245,13 @@ internal fun AboutPage(onOpenChangelog: () -> Unit = {}, onOpenLicenses: () -> U
         }
 
         Spacer(Modifier.height(20.dp))
-        Text("Outros Projetos", fontSize = 13.sp, color = Color.White.copy(0.55f))
+        Text("Outros Projetos", fontSize = 13.sp, color = settingsTextColor(0.55f))
         Spacer(Modifier.height(8.dp))
         Row(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color.White.copy(0.08f))
+                .background(settingsSurfaceColor(0.08f))
                 .clickable {
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/PGCR-gui/Lyron-Story-Teller"))
                     context.startActivity(intent)
@@ -259,19 +259,19 @@ internal fun AboutPage(onOpenChangelog: () -> Unit = {}, onOpenLicenses: () -> U
                 .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Rounded.Description, contentDescription = null, tint = Color.White)
+            Icon(Icons.Rounded.Description, contentDescription = null, tint = settingsTextColor())
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text("Lyron Story Teller", fontSize = 16.sp, fontWeight = FontWeight.Medium)
                 Text(
                     "Um app que fiz pra escrever e ler umas histórias duvidosas",
                     fontSize = 12.sp,
-                    color = Color.White.copy(0.5f)
+                    color = settingsTextColor(0.5f)
                 )
             }
             Icon(
                 Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = Color.White.copy(0.4f)
+                tint = settingsTextColor(0.4f)
             )
         }
 
@@ -280,7 +280,7 @@ internal fun AboutPage(onOpenChangelog: () -> Unit = {}, onOpenLicenses: () -> U
             Text(
                 "Feito com Grok, Claude, Manus e ",
                 fontSize = 14.sp,
-                color = Color.White.copy(0.7f)
+                color = settingsTextColor(0.7f)
             )
             Text(
                 "Code on the Go",
@@ -302,6 +302,15 @@ internal fun AboutPage(onOpenChangelog: () -> Unit = {}, onOpenLicenses: () -> U
 
 
 internal val changelogEntries = listOf(
+   ChangelogEntry(
+        code = "390",
+        version = "O RETORNO DAS SKINS",
+        changes = listOf(
+            "Skin inspirada no antigo Play Music do google",
+            "Correção no efeito Deslizar {sli}",
+            "Adição dos novos metadados na letra compartilhadas"
+        )
+   ),
    ChangelogEntry(
         code = "381",
         version = "1.6.1",
@@ -828,6 +837,9 @@ internal fun ChangelogPage() {
     var newGlassTapCount by remember(secretPrefs) {
         mutableIntStateOf(secretPrefs.getInt("secret_new_glass_157_taps", 0))
     }
+    var retornoSkinsTapCount by remember(secretPrefs) {
+        mutableIntStateOf(secretPrefs.getInt("secret_return_skins_390_taps", 0))
+    }
     LazyColumn(
         Modifier
             .fillMaxSize()
@@ -840,8 +852,8 @@ internal fun ChangelogPage() {
                     .fillMaxWidth()
                     .padding(vertical = 12.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color.White.copy(0.08f))
-                    .border(1.dp, Color.White.copy(0.12f), RoundedCornerShape(16.dp))
+                    .background(settingsSurfaceColor(0.08f))
+                    .border(1.dp, settingsDividerColor(0.12f), RoundedCornerShape(16.dp))
                     .then(
                         if (e.version == "New Glass!" && e.code == "157") {
                             Modifier.clickable(interactionSource = null, indication = null) {
@@ -855,6 +867,18 @@ internal fun ChangelogPage() {
                                     }
                                 }
                             }
+                        } else if (e.version == "O RETORNO DAS SKINS" && e.code == "390") {
+                            Modifier.clickable(interactionSource = null, indication = null) {
+                                if (!secretPrefs.getBoolean(SecretFeature.LRC_TO_ASS.preferenceKey, false)) {
+                                    retornoSkinsTapCount = (retornoSkinsTapCount + 1).coerceAtMost(12)
+                                    secretPrefs.edit()
+                                        .putInt("secret_return_skins_390_taps", retornoSkinsTapCount)
+                                        .apply()
+                                    if (retornoSkinsTapCount >= 12) {
+                                        SecretFeatureRegistry.unlock(context, SecretFeature.LRC_TO_ASS)
+                                    }
+                                }
+                            }
                         } else Modifier
                     )
                     .padding(16.dp)
@@ -863,13 +887,13 @@ internal fun ChangelogPage() {
                     "v${e.version}  ·  code ${e.code}",
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White
+                    color = settingsTextColor()
                 )
                 Spacer(Modifier.height(8.dp))
                 e.changes.forEach { change ->
                     Row(Modifier.padding(vertical = 3.dp)) {
-                        Text("•  ", color = Color.White.copy(0.5f), fontSize = 14.sp)
-                        Text(emphasizeCaps(change, MaterialTheme.colorScheme.primary), color = Color.White.copy(0.85f), fontSize = 14.sp)
+                        Text("•  ", color = settingsTextColor(0.5f), fontSize = 14.sp)
+                        Text(emphasizeCaps(change, MaterialTheme.colorScheme.primary), color = settingsTextColor(0.85f), fontSize = 14.sp)
                     }
                 }
             }
@@ -922,11 +946,11 @@ internal fun LicensesPage() {
                     .fillMaxWidth()
                     .padding(vertical = 8.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color.White.copy(0.08f))
+                    .background(settingsSurfaceColor(0.08f))
                     .padding(16.dp)
             ) {
                 Text(name, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Text(license, fontSize = 13.sp, color = Color.White.copy(0.55f), modifier = Modifier.padding(top = 4.dp))
+                Text(license, fontSize = 13.sp, color = settingsTextColor(0.55f), modifier = Modifier.padding(top = 4.dp))
             }
         }
     }
@@ -940,7 +964,7 @@ internal fun CreditLine(
     onLinkClick: (() -> Unit)? = null
 ) {
     Column(Modifier.padding(vertical = 8.dp)) {
-        Text(label, fontSize = 13.sp, color = Color.White.copy(0.55f))
+        Text(label, fontSize = 13.sp, color = settingsTextColor(0.55f))
         if (isLink && onLinkClick != null) {
             Text(
                 value,
@@ -1046,7 +1070,7 @@ internal fun FontCreditsPage() {
         Text(
             "Disponíveis em Aparência → Fontes. Respeite a licença de cada autor.",
             fontSize = 13.sp,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 16.dp)
         )
         fonts.forEach { f ->
@@ -1055,13 +1079,13 @@ internal fun FontCreditsPage() {
                     .fillMaxWidth()
                     .padding(bottom = 12.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color.White.copy(0.07f))
+                    .background(settingsSurfaceColor(0.07f))
                     .padding(14.dp)
             ) {
                 Text(f.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text("Autor: ${f.author}", fontSize = 13.sp, color = Color.White.copy(0.8f), modifier = Modifier.padding(top = 6.dp))
-                Text("Licença: ${f.license}", fontSize = 13.sp, color = Color.White.copy(0.75f), modifier = Modifier.padding(top = 4.dp))
-                Text(f.notes, fontSize = 12.sp, color = Color.White.copy(0.5f), modifier = Modifier.padding(top = 4.dp))
+                Text("Autor: ${f.author}", fontSize = 13.sp, color = settingsTextColor(0.8f), modifier = Modifier.padding(top = 6.dp))
+                Text("Licença: ${f.license}", fontSize = 13.sp, color = settingsTextColor(0.75f), modifier = Modifier.padding(top = 4.dp))
+                Text(f.notes, fontSize = 12.sp, color = settingsTextColor(0.5f), modifier = Modifier.padding(top = 4.dp))
             }
         }
         Spacer(Modifier.height(24.dp))

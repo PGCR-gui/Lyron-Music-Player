@@ -29,6 +29,12 @@
 # Preserva metadados de assinatura/anotações usados por APIs e bibliotecas durante reflexão.
 -keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
 
+# Workaround para o VerifyError do R8 no composable extenso da tela Configurações.
+# Impede que o método seja removido, renomeado ou otimizado.
+-keep class com.tolete.player.ui.SettingsScreenKt {
+    public static void SettingsScreen(...);
+}
+
 # Pontes JNI: nomes de classe e métodos nativos devem continuar idênticos aos símbolos nativos.
 -keep class com.tolete.player.visualizer.ProjectMNative { native <methods>; }
 -keep class androidx.media3.decoder.ffmpeg.FfmpegLibrary { native <methods>; }

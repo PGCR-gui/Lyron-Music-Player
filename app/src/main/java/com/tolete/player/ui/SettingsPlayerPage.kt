@@ -113,14 +113,14 @@ internal fun PlayerPage(
             "Aleatório",
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Text("Tipo de aleatório", fontSize = 16.sp, fontWeight = FontWeight.Medium)
         Text(
             "Define como o botão Aleatório da tela de reprodução funciona",
             fontSize = 13.sp,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 10.dp)
         )
         ShuffleTypeOption(
@@ -142,13 +142,13 @@ internal fun PlayerPage(
             "Saída de áudio",
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Text(
             "Escolha como o áudio é enviado ao DAC USB ou ao fone com fio. A troca vale na hora (a fila e a posição são mantidas).",
             fontSize = 13.sp,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 10.dp)
         )
         ShuffleTypeOption(
@@ -172,7 +172,7 @@ internal fun PlayerPage(
                     Text(
                         "Envia o áudio sem alteração ao DAC USB, usando o driver de áudio USB do próprio Android 14+ (não precisa de driver extra). Só engata quando o DAC publica bit-perfect no mesmo formato da faixa; o volume do Android, o fade e o crossfade deixam de agir (use o volume do DAC). Veja o resultado em \"Saída em uso\".",
                         fontSize = 13.sp,
-                        color = Color.White.copy(0.55f)
+                        color = settingsTextColor(0.55f)
                     )
                 }
                 Switch(checked = bitPerfect, onCheckedChange = onBitPerfectChange)
@@ -186,7 +186,7 @@ internal fun PlayerPage(
             "Áudio",
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Text("Fade play/pause", fontSize = 16.sp, fontWeight = FontWeight.Medium)
@@ -194,7 +194,7 @@ internal fun PlayerPage(
             if (fadeMs == 0) "Desligado (troca instantânea)"
             else "Duração: ${fadeMs} ms",
             fontSize = 13.sp,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         GlassSlider(
@@ -210,7 +210,7 @@ internal fun PlayerPage(
             if (crossfadeMs == 0) "Desligado"
             else "Duração: ${crossfadeMs} ms de sobreposição. Em saída exclusiva/bit-perfect, usa fade-in sem sobrepor para evitar conflito no DAC.",
             fontSize = 13.sp,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         GlassSlider(
@@ -225,7 +225,7 @@ internal fun PlayerPage(
             "Tela Tocando agora",
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -234,7 +234,7 @@ internal fun PlayerPage(
                 Text(
                     "Esconde a barra de status e a de navegação enquanto a tela Tocando agora estiver aberta. Deslize nas bordas para revelá-las temporariamente.",
                     fontSize = 13.sp,
-                    color = Color.White.copy(0.55f)
+                    color = settingsTextColor(0.55f)
                 )
             }
             Switch(checked = immersiveNowPlaying, onCheckedChange = onImmersiveNowPlayingChange)
@@ -247,7 +247,7 @@ internal fun PlayerPage(
                 Text(
                     "Mostra a linha atual da letra durante a reprodução. O Android pedirá permissão de sobreposição.",
                     fontSize = 13.sp,
-                    color = Color.White.copy(0.55f)
+                    color = settingsTextColor(0.55f)
                 )
             }
             Switch(
@@ -278,7 +278,7 @@ internal fun PlayerPage(
                         "Em vez da caixa com a linha atual, cada palavra surge solta em um lugar aleatório da tela, " +
                             "no tempo dela, com tamanho e rotação próprios e uma embaixo da outra dentro da mesma linha. ",
                         fontSize = 13.sp,
-                        color = Color.White.copy(0.55f)
+                        color = settingsTextColor(0.55f)
                     )
                 }
                 Switch(
@@ -304,7 +304,7 @@ internal fun PlayerPage(
                             "Mostra a linha {tr} um pouco acima da primeira palavra ou abaixo da última, " +
                                 "conforme a posição da linha principal na tela.",
                             fontSize = 12.sp,
-                            color = Color.White.copy(0.55f)
+                            color = settingsTextColor(0.55f)
                         )
                     }
                     Switch(
@@ -322,14 +322,14 @@ internal fun PlayerPage(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color.White.copy(0.06f))
+                    .background(settingsSurfaceColor(0.06f))
                     .padding(12.dp),
                 verticalAlignment = Alignment.Top
             ) {
                 Icon(
                     Icons.Rounded.Info,
                     contentDescription = null,
-                    tint = Color.White.copy(0.6f),
+                    tint = settingsTextColor(0.6f),
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(Modifier.width(10.dp))
@@ -338,7 +338,7 @@ internal fun PlayerPage(
                         "Nas demais, o popup simples continua sendo usado. Várias linhas comuns no mesmo tempo " +
                         "aparecem juntas; tradução {tr} é opcional (interruptor acima).",
                     fontSize = 12.sp,
-                    color = Color.White.copy(0.65f)
+                    color = settingsTextColor(0.65f)
                 )
             }
         }
@@ -350,7 +350,7 @@ internal fun PlayerPage(
                 Text(
                     "Quando não houver letra local, busca online e salva no destino escolhido abaixo. Usa a ordem de tipo e servidor configurada.",
                     fontSize = 13.sp,
-                    color = Color.White.copy(0.55f)
+                    color = settingsTextColor(0.55f)
                 )
             }
             Switch(checked = autoFetchLyrics, onCheckedChange = onAutoFetchLyricsChange)
@@ -377,7 +377,7 @@ internal fun PlayerPage(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(end = 12.dp)) {
                     Text("Priorizar romanização no NetEase", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text("Na escolha automática, prefere romalrc quando a fonte o disponibiliza. A busca manual continua mostrando as duas variantes.", fontSize = 12.sp, color = Color.White.copy(0.55f))
+                    Text("Na escolha automática, prefere romalrc quando a fonte o disponibiliza. A busca manual continua mostrando as duas variantes.", fontSize = 12.sp, color = settingsTextColor(0.55f))
                 }
                 Switch(
                     checked = preferNeteaseRomanization,
@@ -389,12 +389,12 @@ internal fun PlayerPage(
                 "Prioridade do tipo de letra",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(0.75f)
+                color = settingsTextColor(0.75f)
             )
             Text(
                 "O primeiro da lista tem preferência na escolha automática",
                 fontSize = 12.sp,
-                color = Color.White.copy(0.45f),
+                color = settingsTextColor(0.45f),
                 modifier = Modifier.padding(bottom = 6.dp)
             )
             PriorityOrderList(
@@ -414,12 +414,12 @@ internal fun PlayerPage(
                 "Prioridade de servidor",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(0.75f)
+                color = settingsTextColor(0.75f)
             )
             Text(
                 "Ordem de fallback entre fontes online",
                 fontSize = 12.sp,
-                color = Color.White.copy(0.45f),
+                color = settingsTextColor(0.45f),
                 modifier = Modifier.padding(bottom = 6.dp)
             )
             PriorityOrderList(
@@ -444,7 +444,7 @@ internal fun PlayerPage(
             "Pesquisa",
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Text(
@@ -455,7 +455,7 @@ internal fun PlayerPage(
         Text(
             "0 = todos juntos · valores maiores = cascata mais lenta",
             fontSize = 13.sp,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         GlassSlider(
@@ -470,13 +470,13 @@ internal fun PlayerPage(
             "Barra de progresso (Now Playing)",
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Text(
             "Estilo visual da seekbar na tela Tocando agora",
             fontSize = 13.sp,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 10.dp)
         )
         val seekStyles = listOf(
@@ -497,7 +497,7 @@ internal fun PlayerPage(
                     .fillMaxWidth()
                     .padding(bottom = 6.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(if (selected) Color.White.copy(0.14f) else Color.White.copy(0.06f))
+                    .background(if (selected) settingsSelectedSurfaceColor(0.14f) else settingsSurfaceColor(0.06f))
                     .clickable { onSeekBarStyleChange(style) }
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -516,7 +516,7 @@ internal fun PlayerPage(
                 "Desenho da waveform da barra",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(0.55f),
+                color = settingsTextColor(0.55f),
                 modifier = Modifier.padding(bottom = 4.dp)
             )
             Text(
@@ -527,7 +527,7 @@ internal fun PlayerPage(
                     "Usa a cor de destaque do tema (exceto Multicolor). A forma de onda de cada música é calculada " +
                         "uma vez, em segundo plano, e fica guardada para as próximas vezes.",
                 fontSize = 12.sp,
-                color = Color.White.copy(0.45f),
+                color = settingsTextColor(0.45f),
                 modifier = Modifier.padding(bottom = 8.dp)
             )
             val seekWaveAccent = LocalAppColors.current.accent
@@ -538,7 +538,7 @@ internal fun PlayerPage(
                         .fillMaxWidth()
                         .padding(bottom = 6.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (optionSelected) Color.White.copy(0.14f) else Color.White.copy(0.06f))
+                        .background(if (optionSelected) settingsSelectedSurfaceColor(0.14f) else settingsSurfaceColor(0.06f))
                         .clickable { onSeekBarWaveformThemeChange(option) }
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -570,7 +570,7 @@ internal fun PlayerPage(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color.White.copy(0.06f))
+                    .background(settingsSurfaceColor(0.06f))
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -583,7 +583,7 @@ internal fun PlayerPage(
                     Text(
                         "Barras fixas pulsam conforme o espectro do áudio em tempo real",
                         fontSize = 12.sp,
-                        color = Color.White.copy(0.5f)
+                        color = settingsTextColor(0.5f)
                     )
                 }
                 Switch(
@@ -598,14 +598,14 @@ internal fun PlayerPage(
                     "Taxa de atualização",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White.copy(0.55f),
+                    color = settingsTextColor(0.55f),
                     modifier = Modifier.padding(bottom = 4.dp)
                 )
                 Text(
                     "30 fps é o mais leve. 60 e 90 fps deixam a animação mais fluida, mas consomem mais " +
                         "CPU/bateria — em celulares fracos prefira 30 fps.",
                     fontSize = 12.sp,
-                    color = Color.White.copy(0.45f),
+                    color = settingsTextColor(0.45f),
                     modifier = Modifier.padding(bottom = 8.dp)
                 )
                 listOf(
@@ -619,7 +619,7 @@ internal fun PlayerPage(
                             .fillMaxWidth()
                             .padding(bottom = 6.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) Color.White.copy(0.14f) else Color.White.copy(0.06f))
+                            .background(if (selected) settingsSelectedSurfaceColor(0.14f) else settingsSurfaceColor(0.06f))
                             .clickable { onLiveWaveformFpsChange(fps) }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -639,18 +639,18 @@ internal fun PlayerPage(
             "Histórico / Mais tocadas",
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Text("Contar play a partir de", fontSize = 16.sp, fontWeight = FontWeight.Medium)
         Text(
             "A faixa só entra no histórico e em Mais Tocadas após tocar pelo menos ${playCountThreshold}% da duração",
             fontSize = 13.sp,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("70%", fontSize = 12.sp, color = Color.White.copy(0.5f))
+            Text("70%", fontSize = 12.sp, color = settingsTextColor(0.5f))
             GlassSlider(
                 value = playCountThreshold.toFloat(),
                 onValueChange = { onPlayCountThresholdChange(it.toInt()) },
@@ -658,12 +658,12 @@ internal fun PlayerPage(
                 steps = 5,
                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
             )
-            Text("100%", fontSize = 12.sp, color = Color.White.copy(0.5f))
+            Text("100%", fontSize = 12.sp, color = settingsTextColor(0.5f))
         }
         Text(
             "Atual: ${playCountThreshold}%",
             fontSize = 13.sp,
-            color = Color.White.copy(0.7f),
+            color = settingsTextColor(0.7f),
             modifier = Modifier.padding(bottom = 8.dp)
         )
 
@@ -677,7 +677,7 @@ internal fun PlayerPage(
                     else
                         "Desligado: conta só pela porcentagem",
                     fontSize = 13.sp,
-                    color = Color.White.copy(0.55f)
+                    color = settingsTextColor(0.55f)
                 )
             }
             Switch(
@@ -687,7 +687,7 @@ internal fun PlayerPage(
         }
         if (playCountMinutes > 0) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("1 min", fontSize = 12.sp, color = Color.White.copy(0.5f))
+                Text("1 min", fontSize = 12.sp, color = settingsTextColor(0.5f))
                 GlassSlider(
                     value = playCountMinutes.toFloat(),
                     onValueChange = { onPlayCountMinutesChange(it.toInt().coerceIn(1, 6)) },
@@ -695,12 +695,12 @@ internal fun PlayerPage(
                     steps = 4,
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
                 )
-                Text("6 min", fontSize = 12.sp, color = Color.White.copy(0.5f))
+                Text("6 min", fontSize = 12.sp, color = settingsTextColor(0.5f))
             }
             Text(
                 "Atual: $playCountMinutes min",
                 fontSize = 13.sp,
-                color = Color.White.copy(0.7f),
+                color = settingsTextColor(0.7f),
                 modifier = Modifier.padding(bottom = 8.dp)
             )
         }
@@ -720,14 +720,14 @@ internal fun ShuffleTypeOption(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) Color.White.copy(0.14f) else Color.White.copy(0.06f))
+            .background(if (selected) settingsSelectedSurfaceColor(0.14f) else settingsSurfaceColor(0.06f))
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, fontSize = 12.sp, color = Color.White.copy(0.55f))
+            Text(subtitle, fontSize = 12.sp, color = settingsTextColor(0.55f))
         }
         if (selected) {
             Text("✓", fontSize = 18.sp, color = MaterialTheme.colorScheme.primary)
@@ -777,14 +777,14 @@ internal fun AudioOutputInfoCard(mode: AudioOutputBackend) {
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(0.06f))
+            .background(settingsSurfaceColor(0.06f))
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 Icons.Rounded.Info,
                 contentDescription = null,
-                tint = Color.White.copy(0.7f),
+                tint = settingsTextColor(0.7f),
                 modifier = Modifier.size(18.dp)
             )
             Text(
@@ -799,7 +799,7 @@ internal fun AudioOutputInfoCard(mode: AudioOutputBackend) {
             Text(
                 "Lendo a saída de áudio…",
                 fontSize = 13.sp,
-                color = Color.White.copy(0.55f),
+                color = settingsTextColor(0.55f),
                 modifier = Modifier.padding(top = 8.dp)
             )
         } else {
@@ -812,7 +812,7 @@ internal fun AudioOutputInfoCard(mode: AudioOutputBackend) {
                 Text(
                     n,
                     fontSize = 12.sp,
-                    color = Color.White.copy(0.55f),
+                    color = settingsTextColor(0.55f),
                     modifier = Modifier.padding(top = 6.dp)
                 )
             }
@@ -823,8 +823,8 @@ internal fun AudioOutputInfoCard(mode: AudioOutputBackend) {
 @Composable
 private fun OutputInfoRow(label: String, value: String) {
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-        Text(label, fontSize = 13.sp, color = Color.White.copy(0.55f), modifier = Modifier.width(92.dp))
-        Text(value, fontSize = 13.sp, color = Color.White.copy(0.9f), modifier = Modifier.weight(1f))
+        Text(label, fontSize = 13.sp, color = settingsTextColor(0.55f), modifier = Modifier.width(92.dp))
+        Text(value, fontSize = 13.sp, color = settingsTextColor(0.9f), modifier = Modifier.weight(1f))
     }
 }
 
@@ -838,7 +838,7 @@ private fun PriorityOrderList(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(0.05f))
+            .background(settingsSurfaceColor(0.05f))
             .padding(vertical = 4.dp)
     ) {
         items.forEachIndexed { index, id ->
@@ -851,19 +851,19 @@ private fun PriorityOrderList(
                 Text(
                     "${index + 1}.",
                     fontSize = 13.sp,
-                    color = Color.White.copy(0.45f),
+                    color = settingsTextColor(0.45f),
                     modifier = Modifier.width(28.dp)
                 )
                 Text(
                     labelOf(id),
                     fontSize = 14.sp,
-                    color = Color.White.copy(0.92f),
+                    color = settingsTextColor(0.92f),
                     modifier = Modifier.weight(1f)
                 )
                 Text(
                     "▲",
                     fontSize = 14.sp,
-                    color = if (index > 0) Color.White.copy(0.85f) else Color.White.copy(0.25f),
+                    color = if (index > 0) settingsTextColor(0.85f) else settingsMutedColor(0.25f),
                     modifier = Modifier
                         .clickable(enabled = index > 0) { onMove(index, index - 1) }
                         .padding(horizontal = 8.dp, vertical = 4.dp)
@@ -871,7 +871,7 @@ private fun PriorityOrderList(
                 Text(
                     "▼",
                     fontSize = 14.sp,
-                    color = if (index < items.lastIndex) Color.White.copy(0.85f) else Color.White.copy(0.25f),
+                    color = if (index < items.lastIndex) settingsTextColor(0.85f) else settingsMutedColor(0.25f),
                     modifier = Modifier
                         .clickable(enabled = index < items.lastIndex) { onMove(index, index + 1) }
                         .padding(horizontal = 8.dp, vertical = 4.dp)

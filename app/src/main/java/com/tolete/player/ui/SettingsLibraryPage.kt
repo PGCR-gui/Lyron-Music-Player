@@ -86,7 +86,7 @@ internal fun LibraryPage(
             "Acesso à biblioteca",
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp)
         )
 
@@ -97,7 +97,7 @@ internal fun LibraryPage(
                     Text(
                         "Varre o armazenamento diretamente, inclusive arquivos que o índice não encontra. Requer a permissão especial \"Acesso a todos os arquivos\"; como alternativa, adicione pastas específicas.",
                         fontSize = 13.sp,
-                        color = Color.White.copy(0.55f)
+                        color = settingsTextColor(0.55f)
                     )
                 }
                 Switch(
@@ -120,7 +120,7 @@ internal fun LibraryPage(
                 Text(
                     "Ative o acesso amplo ou adicione pastas específicas em Organizar biblioteca para carregar a biblioteca.",
                     fontSize = 12.sp,
-                    color = Color.White.copy(0.55f),
+                    color = settingsTextColor(0.55f),
                     modifier = Modifier.padding(top = 6.dp)
                 )
             }
@@ -143,7 +143,7 @@ internal fun LibraryPage(
                     Text(
                         "Ignora símbolos no começo de músicas, artistas e álbuns (&, (, ', ♪…) e acentos: \"É\" conta como E. Também ignora kanji, kana e hangul no começo: \"東京 Tokyo\" fica na letra T. Nomes só em escrita asiática ficam no grupo #.",
                         fontSize = 13.sp,
-                        color = Color.White.copy(0.55f)
+                        color = settingsTextColor(0.55f)
                     )
                 }
                 Switch(
@@ -162,7 +162,7 @@ internal fun LibraryPage(
                     Text(
                         "Ao organizar músicas, álbuns e artistas, ignora o artigo no começo: \"The Beatles\" fica na letra B. Os nomes exibidos não mudam.",
                         fontSize = 13.sp,
-                        color = Color.White.copy(0.55f)
+                        color = settingsTextColor(0.55f)
                     )
                 }
                 Switch(
@@ -183,15 +183,15 @@ internal fun LibraryPage(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White.copy(0.9f),
-                        focusedBorderColor = Color(0xFFBB86FC),
-                        unfocusedBorderColor = Color.White.copy(0.35f),
-                        cursorColor = Color(0xFFBB86FC),
-                        focusedLabelColor = Color(0xFFBB86FC),
-                        unfocusedLabelColor = Color.White.copy(0.55f),
-                        focusedContainerColor = Color.White.copy(0.06f),
-                        unfocusedContainerColor = Color.White.copy(0.04f)
+                        focusedTextColor = settingsTextColor(),
+                        unfocusedTextColor = settingsTextColor().copy(0.9f),
+                        focusedBorderColor = Color(0xFF009889),
+                        unfocusedBorderColor = settingsDividerColor(0.35f),
+                        cursorColor = Color(0xFF009889),
+                        focusedLabelColor = Color(0xFF009889),
+                        unfocusedLabelColor = settingsMutedColor(0.55f),
+                        focusedContainerColor = settingsSurfaceColor(0.06f),
+                        unfocusedContainerColor = settingsSurfaceColor(0.04f)
                     )
                 )
                 TextButton(
@@ -209,10 +209,10 @@ internal fun LibraryPage(
             Text(
                 "Como álbuns e músicas aparecem ao abrir um artista. Você ainda pode mudar na própria página.",
                 fontSize = 13.sp,
-                color = Color.White.copy(0.55f),
+                color = settingsTextColor(0.55f),
                 modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)
             )
-            Text("Organização dos álbuns", fontSize = 13.sp, color = Color.White.copy(0.7f))
+            Text("Organização dos álbuns", fontSize = 13.sp, color = settingsTextColor(0.7f))
             Row(
                 Modifier.padding(top = 6.dp, bottom = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -225,7 +225,7 @@ internal fun LibraryPage(
                     )
                 }
             }
-            Text("Organização das músicas", fontSize = 13.sp, color = Color.White.copy(0.7f))
+            Text("Organização das músicas", fontSize = 13.sp, color = settingsTextColor(0.7f))
             Row(
                 Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -244,7 +244,7 @@ internal fun LibraryPage(
             "Tags",
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 4.dp)
         )
 
@@ -253,7 +253,7 @@ internal fun LibraryPage(
             Text(
                 "Controla a busca de biografias e fotos de artistas. Conteúdo já salvo continua disponível; buscas manuais permanecem acessíveis.",
                 fontSize = 13.sp,
-                color = Color.White.copy(0.55f),
+                color = settingsTextColor(0.55f),
                 modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -296,7 +296,7 @@ internal fun LibraryPage(
             "Filtros de biblioteca",
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 8.dp)
         )
 
@@ -305,7 +305,7 @@ internal fun LibraryPage(
             Text(
                 "Escolha pastas pelo seletor do sistema. Faixas cujo caminho contenha o nome da pasta serão excluídas da biblioteca.",
                 fontSize = 12.sp,
-                color = Color.White.copy(0.5f),
+                color = settingsTextColor(0.5f),
                 modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
             )
             val ignoredList = settings.ignoredFolders
@@ -318,11 +318,11 @@ internal fun LibraryPage(
                         .fillMaxWidth()
                         .padding(vertical = 4.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color.White.copy(0.08f))
+                        .background(settingsSurfaceColor(0.08f))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Folder, contentDescription = null, tint = Color.White.copy(0.7f), modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Folder, contentDescription = null, tint = settingsTextColor(0.7f), modifier = Modifier.size(20.dp))
                     Text(folder, Modifier.weight(1f).padding(horizontal = 10.dp), fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     IconButton(onClick = {
                         val next = ignoredList.filter { it != folder }.joinToString("\n")
@@ -345,7 +345,7 @@ internal fun LibraryPage(
         Text(
             "O histórico e as Mais tocadas usam o arquivo playback history.csv em Lyron/.",
             fontSize = 13.sp,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         OutlinedButton(
@@ -374,7 +374,7 @@ internal fun LibraryPage(
             Text(
                 "Arraste entre 0-50 segundos. Em 0 (extrema esquerda) o filtro fica desligado.",
                 fontSize = 12.sp,
-                color = Color.White.copy(0.5f),
+                color = settingsTextColor(0.5f),
                 modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
             )
             GlassSlider(
@@ -382,13 +382,13 @@ internal fun LibraryPage(
                 onValueChange = { onMinDurationSecChange(it.toInt()) },
                 valueRange = 0f..50f,
                 steps = 49,
-                thumbColor = Color.White,
-                activeTrackColor = Color.White.copy(0.85f)
+                thumbColor = settingsAccentColor(),
+                activeTrackColor = settingsAccentColor()
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("0 (off)", fontSize = 11.sp, color = Color.White.copy(0.45f))
-                Text("2 s", fontSize = 11.sp, color = Color.White.copy(0.45f))
-                Text("50 s", fontSize = 11.sp, color = Color.White.copy(0.45f))
+                Text("0 (off)", fontSize = 11.sp, color = settingsTextColor(0.45f))
+                Text("2 s", fontSize = 11.sp, color = settingsTextColor(0.45f))
+                Text("50 s", fontSize = 11.sp, color = settingsTextColor(0.45f))
             }
         }
 
@@ -398,11 +398,11 @@ internal fun LibraryPage(
             Text(
                 "Faixas escondidas uma a uma pelo menu do Tocando agora. Restaurar faz a faixa voltar para a biblioteca.",
                 fontSize = 12.sp,
-                color = Color.White.copy(0.5f),
+                color = settingsTextColor(0.5f),
                 modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
             )
             if (blacklistedTracks.isEmpty()) {
-                Text("Nenhuma faixa na lista negra.", fontSize = 13.sp, color = Color.White.copy(0.55f))
+                Text("Nenhuma faixa na lista negra.", fontSize = 13.sp, color = settingsTextColor(0.55f))
             } else {
                 blacklistedTracks.forEach { item ->
                     Row(
@@ -410,7 +410,7 @@ internal fun LibraryPage(
                             .fillMaxWidth()
                             .padding(vertical = 4.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(Color.White.copy(0.08f))
+                            .background(settingsSurfaceColor(0.08f))
                             .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -418,7 +418,7 @@ internal fun LibraryPage(
                             Text(item.title.ifBlank { "Sem título" }, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             val sub = listOf(item.artist, item.path).filter { it.isNotBlank() }.joinToString(" · ")
                             if (sub.isNotEmpty()) {
-                                Text(sub, fontSize = 11.sp, color = Color.White.copy(0.5f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(sub, fontSize = 11.sp, color = settingsTextColor(0.5f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         TextButton(onClick = { onRestoreBlacklistedTrack(item) }) { Text("Restaurar") }
@@ -451,7 +451,7 @@ internal fun LibraryPage(
                 "Last.fm",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(0.55f),
+                color = settingsTextColor(0.55f),
                 modifier = Modifier.padding(bottom = 8.dp)
             )
             Text(
@@ -462,7 +462,7 @@ internal fun LibraryPage(
             Text(
                 "Importa histórico recente e faixas amadas para a biblioteca local. Sem scrobbling por enquanto.",
                 fontSize = 13.sp,
-                color = Color.White.copy(0.55f),
+                color = settingsTextColor(0.55f),
                 modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)
             )
             var userText by remember(lastFmUsername) { mutableStateOf(lastFmUsername.orEmpty()) }
@@ -476,15 +476,15 @@ internal fun LibraryPage(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White.copy(0.9f),
-                    focusedBorderColor = Color(0xFFBB86FC),
-                    unfocusedBorderColor = Color.White.copy(0.35f),
-                    cursorColor = Color(0xFFBB86FC),
-                    focusedLabelColor = Color(0xFFBB86FC),
-                    unfocusedLabelColor = Color.White.copy(0.55f),
-                    focusedContainerColor = Color.White.copy(0.06f),
-                    unfocusedContainerColor = Color.White.copy(0.04f)
+                    focusedTextColor = settingsTextColor(),
+                    unfocusedTextColor = settingsTextColor().copy(0.9f),
+                    focusedBorderColor = Color(0xFF009889),
+                    unfocusedBorderColor = settingsDividerColor(0.35f),
+                    cursorColor = Color(0xFF009889),
+                    focusedLabelColor = Color(0xFF009889),
+                    unfocusedLabelColor = settingsMutedColor(0.55f),
+                    focusedContainerColor = settingsSurfaceColor(0.06f),
+                    unfocusedContainerColor = settingsSurfaceColor(0.04f)
                 )
             )
             Row(
@@ -511,7 +511,7 @@ internal fun LibraryPage(
                 Text(
                     lastFmSyncMessage!!,
                     fontSize = 12.sp,
-                    color = Color.White.copy(0.65f),
+                    color = settingsTextColor(0.65f),
                     modifier = Modifier.padding(top = 8.dp)
                 )
             }
@@ -537,7 +537,7 @@ internal fun ArtistExceptionsField(
         Text(
             "Um artista por linha. Assim nomes como \"Tyler, the Creator\" não são quebrados.",
             fontSize = 12.sp,
-            color = Color.White.copy(0.5f),
+            color = settingsTextColor(0.5f),
             modifier = Modifier.padding(top = 2.dp, bottom = 8.dp)
         )
         OutlinedTextField(
@@ -546,18 +546,18 @@ internal fun ArtistExceptionsField(
                 text = it
                 onValueChange(it)
             },
-            placeholder = { Text("AC/DC\nTyler, the Creator\nJoão Mineiro & Marciano", color = Color.White.copy(0.35f)) },
+            placeholder = { Text("AC/DC\nTyler, the Creator\nJoão Mineiro & Marciano", color = settingsTextColor(0.35f)) },
             modifier = Modifier.fillMaxWidth(),
             minLines = 2,
             maxLines = 5,
             colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White.copy(0.9f),
-                focusedBorderColor = Color(0xFFBB86FC),
-                unfocusedBorderColor = Color.White.copy(0.35f),
-                cursorColor = Color(0xFFBB86FC),
-                focusedContainerColor = Color.White.copy(0.06f),
-                unfocusedContainerColor = Color.White.copy(0.04f)
+                focusedTextColor = settingsTextColor(),
+                unfocusedTextColor = settingsTextColor().copy(0.9f),
+                focusedBorderColor = Color(0xFF009889),
+                unfocusedBorderColor = settingsDividerColor(0.35f),
+                cursorColor = Color(0xFF009889),
+                focusedContainerColor = settingsSurfaceColor(0.06f),
+                unfocusedContainerColor = settingsSurfaceColor(0.04f)
             )
         )
     }
@@ -579,7 +579,7 @@ internal fun SeparatorOption(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(title, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text(description, fontSize = 13.sp, color = Color.White.copy(0.55f))
+                Text(description, fontSize = 13.sp, color = settingsTextColor(0.55f))
             }
             Switch(checked = enabled, onCheckedChange = onEnabledChange)
         }
@@ -591,19 +591,19 @@ internal fun SeparatorOption(
                     onSeparatorsChange(it)
                 },
                 label = { Text("Separadores (separados por espaço)") },
-                placeholder = { Text("; / feat. & ft.", color = Color.White.copy(0.35f)) },
+                placeholder = { Text("; / feat. & ft.", color = settingsTextColor(0.35f)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White.copy(0.9f),
-                    focusedBorderColor = Color(0xFFBB86FC),
-                    unfocusedBorderColor = Color.White.copy(0.35f),
-                    cursorColor = Color(0xFFBB86FC),
-                    focusedLabelColor = Color(0xFFBB86FC),
-                    unfocusedLabelColor = Color.White.copy(0.55f),
-                    focusedContainerColor = Color.White.copy(0.06f),
-                    unfocusedContainerColor = Color.White.copy(0.04f)
+                    focusedTextColor = settingsTextColor(),
+                    unfocusedTextColor = settingsTextColor().copy(0.9f),
+                    focusedBorderColor = Color(0xFF009889),
+                    unfocusedBorderColor = settingsDividerColor(0.35f),
+                    cursorColor = Color(0xFF009889),
+                    focusedLabelColor = Color(0xFF009889),
+                    unfocusedLabelColor = settingsMutedColor(0.55f),
+                    focusedContainerColor = settingsSurfaceColor(0.06f),
+                    unfocusedContainerColor = settingsSurfaceColor(0.04f)
                 )
             )
         }
@@ -624,13 +624,13 @@ internal fun FoldersPage(
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         if (isScanning) {
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
-            Text("Lendo… $scanCount", fontSize = 13.sp, color = Color.White.copy(0.6f))
+            Text("Lendo… $scanCount", fontSize = 13.sp, color = settingsTextColor(0.6f))
         }
         if (folders.isEmpty()) {
             Text(
                 "Nenhuma pasta na biblioteca.",
                 modifier = Modifier.padding(vertical = 24.dp),
-                color = Color.White.copy(0.6f)
+                color = settingsTextColor(0.6f)
             )
         }
         LazyColumn(Modifier.weight(1f)) {
@@ -643,15 +643,15 @@ internal fun FoldersPage(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(f.name, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(f.path, fontSize = 12.sp, color = Color.White.copy(0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(f.path, fontSize = 12.sp, color = settingsTextColor(0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             if (f.trackCount == 1) "1 faixa" else "${f.trackCount} faixas",
                             fontSize = 12.sp,
-                            color = Color.White.copy(0.45f)
+                            color = settingsTextColor(0.45f)
                         )
                     }
                     IconButton(onClick = { onRemoveFolder(f.uri) }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Remover", tint = Color.White.copy(0.7f))
+                        Icon(Icons.Rounded.Close, contentDescription = "Remover", tint = settingsTextColor(0.7f))
                     }
                 }
             }
@@ -695,20 +695,20 @@ internal fun OrganizeLibraryPage(
             "Pasta principal",
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Text(
             "Usada como destino ao mover músicas na função mover para pasta principal.",
             fontSize = 13.sp,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 10.dp)
         )
         Text(
             libraryRootPath?.ifBlank { null } ?: "Nenhuma pasta definida",
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium,
-            color = if (libraryRootPath.isNullOrBlank()) Color.White.copy(0.45f) else Color.White
+            color = if (libraryRootPath.isNullOrBlank()) settingsMutedColor(0.45f) else settingsTextColor()
         )
         OutlinedButton(
             onClick = onPickLibraryRoot,
@@ -723,13 +723,13 @@ internal fun OrganizeLibraryPage(
             "Renomear em massa por tags",
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Text(
             "Escolha uma pasta: todas as músicas nela e nas subpastas serão renomeadas pelo padrão de tags.",
             fontSize = 13.sp,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 10.dp)
         )
         OutlinedButton(
@@ -745,13 +745,13 @@ internal fun OrganizeLibraryPage(
             "Mover para pasta principal",
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Text(
             "Escolha uma pasta de origem. As músicas dessa pasta (e das subpastas) vão para PastaPrincipal/Artista do Álbum/Álbum/. Se a tag de artista do álbum estiver vazia, usa o artista.",
             fontSize = 13.sp,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 10.dp)
         )
         OutlinedButton(
@@ -767,7 +767,7 @@ internal fun OrganizeLibraryPage(
             Text(
                 organizeStatus!!,
                 fontSize = 12.sp,
-                color = Color.White.copy(0.65f),
+                color = settingsTextColor(0.65f),
                 modifier = Modifier.padding(top = 12.dp)
             )
         }

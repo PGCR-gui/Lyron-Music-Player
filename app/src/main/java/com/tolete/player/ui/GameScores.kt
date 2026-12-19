@@ -10,7 +10,9 @@ internal enum class GameId(val key: String, val title: String, val unit: String)
     HANGMAN("hangman", "Forca", "pontos"),
     MOST_PLAYED("most_played", "Qual a mais ouvida?", "acertos seguidos"),
     TIMELINE("timeline", "Linha do tempo", "pontos"),
-    RIGHT_COVER("right_cover", "Capa certa", "pontos")
+    RIGHT_COVER("right_cover", "Capa certa", "pontos"),
+    MEMORY("memory", "Jogo da memória", "pontos"),
+    PUZZLE("puzzle", "Quebra-cabeça", "pontos")
 }
 
 internal data class GameRecord(val best: Int, val played: Int, val wins: Int)

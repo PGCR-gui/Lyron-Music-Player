@@ -112,7 +112,7 @@ fun LastFmNoticeBox(modifier: Modifier = Modifier) {
             Spacer(Modifier.height(8.dp))
             Text(
                 LastFmNotice.fullText(honest),
-                color = Color.White.copy(alpha = 0.85f),
+                color = settingsTextColor(alpha = 0.85f),
                 fontSize = 13.sp,
                 lineHeight = 18.sp
             )
@@ -149,7 +149,7 @@ fun LastFmNoticeDialog(onFinished: () -> Unit) {
             ) {
                 Text(
                     pages[page],
-                    color = Color.White.copy(alpha = 0.88f),
+                    color = settingsTextColor(alpha = 0.88f),
                     fontSize = 15.sp,
                     lineHeight = 21.sp
                 )

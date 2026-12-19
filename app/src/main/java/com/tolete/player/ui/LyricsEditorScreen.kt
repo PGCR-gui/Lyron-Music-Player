@@ -126,6 +126,8 @@ fun LyricsEditorScreen(
     sourceWasTtml: Boolean = false
 ) {
     val editorContext = LocalContext.current
+    val pmEnabled = LocalSettingsPmEnabled.current
+    val pm = LocalPm.current
 
     // Ao salvar, pergunta se quer a marca d'água extra no final da letra (como nas fontes online).
     var pendingSave by remember { mutableStateOf<List<LyricLine>?>(null) }
@@ -952,9 +954,13 @@ fun LyricsEditorScreen(
                     .blur(28.dp, BlurredEdgeTreatment.Unbounded)
             )
         } else {
-            Box(Modifier.fillMaxSize().background(appColors.gradient))
+            Box(
+                Modifier.fillMaxSize().then(
+                    if (pmEnabled) Modifier.background(pm.bg) else Modifier.background(appColors.gradient)
+                )
+            )
         }
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)))
+        Box(Modifier.fillMaxSize().background(if (pmEnabled) pm.bg.copy(alpha = 0.98f) else Color.Black.copy(alpha = 0.55f)))
 
         Column(
             Modifier
@@ -974,17 +980,17 @@ fun LyricsEditorScreen(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(0.14f))
-                        .border(1.dp, Color.White.copy(0.25f), CircleShape)
+                        .background(settingsSurfaceColor(0.14f))
+                        .border(1.dp, settingsDividerColor(0.25f), CircleShape)
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Fechar", tint = Color.White)
+                    Icon(Icons.Rounded.Close, contentDescription = "Fechar", tint = settingsTextColor())
                 }
                 Spacer(Modifier.width(12.dp))
                 Row(
                     Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color.White.copy(0.12f))
+                        .background(settingsSurfaceColor(0.12f))
                         .border(
                             1.dp,
                             Brush.verticalGradient(
@@ -998,28 +1004,28 @@ fun LyricsEditorScreen(
                         selected = editorMode == EditorMode.SIMPLE,
                         onClick = { switchToMode(EditorMode.SIMPLE) },
                         modifier = Modifier.weight(1f),
-                        accent = appColors.accent
+                        accent = settingsAccentColor(appColors.accent)
                     )
                     ModeTab(
                         label = "Linhas",
                         selected = editorMode == EditorMode.LINE,
                         onClick = { switchToMode(EditorMode.LINE) },
                         modifier = Modifier.weight(1f),
-                        accent = appColors.accent
+                        accent = settingsAccentColor(appColors.accent)
                     )
                     ModeTab(
                         label = "Palavras",
                         selected = editorMode == EditorMode.WORD,
                         onClick = { switchToMode(EditorMode.WORD) },
                         modifier = Modifier.weight(1f),
-                        accent = appColors.accent
+                        accent = settingsAccentColor(appColors.accent)
                     )
                     ModeTab(
                         label = "Tradução",
                         selected = editorMode == EditorMode.TRANSLATION,
                         onClick = { switchToMode(EditorMode.TRANSLATION) },
                         modifier = Modifier.weight(1f),
-                        accent = appColors.accent
+                        accent = settingsAccentColor(appColors.accent)
                     )
                 }
                 Spacer(Modifier.width(12.dp))
@@ -1127,7 +1133,7 @@ fun LyricsEditorScreen(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(appColors.accent)
+                        .background(settingsAccentColor(appColors.accent))
                 ) {
                     Icon(Icons.Rounded.Check, contentDescription = "Salvar", tint = Color.Black)
                 }
@@ -1140,7 +1146,7 @@ fun LyricsEditorScreen(
                 Column(Modifier.weight(1f)) {
                     Text(
                         track.title,
-                        color = Color.White.copy(0.9f),
+                        color = settingsTextColor(0.9f),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -1148,7 +1154,7 @@ fun LyricsEditorScreen(
                     )
                     Text(
                         track.artist,
-                        color = Color.White.copy(0.55f),
+                        color = settingsTextColor(0.55f),
                         fontSize = 12.sp,
                         maxLines = 1,
                         modifier = Modifier.padding(start = 20.dp, end = 8.dp, bottom = 4.dp)
@@ -1162,13 +1168,13 @@ fun LyricsEditorScreen(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(if (canUndo) 0.14f else 0.06f))
-                        .border(1.dp, Color.White.copy(if (canUndo) 0.25f else 0.10f), CircleShape)
+                        .background(settingsSurfaceColor(1f).copy(if (canUndo) 0.14f else 0.06f))
+                        .border(1.dp, settingsDividerColor(1f).copy(if (canUndo) 0.25f else 0.10f), CircleShape)
                 ) {
                     Icon(
                         Icons.AutoMirrored.Rounded.Undo,
                         contentDescription = "Desfazer",
-                        tint = Color.White.copy(if (canUndo) 1f else 0.3f),
+                        tint = settingsTextColor().copy(if (canUndo) 1f else 0.3f),
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -1179,13 +1185,13 @@ fun LyricsEditorScreen(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(if (canRedo) 0.14f else 0.06f))
-                        .border(1.dp, Color.White.copy(if (canRedo) 0.25f else 0.10f), CircleShape)
+                        .background(settingsSurfaceColor(1f).copy(if (canRedo) 0.14f else 0.06f))
+                        .border(1.dp, settingsDividerColor(1f).copy(if (canRedo) 0.25f else 0.10f), CircleShape)
                 ) {
                     Icon(
                         Icons.AutoMirrored.Rounded.Redo,
                         contentDescription = "Refazer",
-                        tint = Color.White.copy(if (canRedo) 1f else 0.3f),
+                        tint = settingsTextColor().copy(if (canRedo) 1f else 0.3f),
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -1194,7 +1200,7 @@ fun LyricsEditorScreen(
             if (sourceWasTtml) {
                 Text(
                     "Fonte TTML aberta para conversão. O original não será alterado; somente Salvar grava um .lrc.",
-                    color = appColors.accent,
+                    color = settingsAccentColor(appColors.accent),
                     fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 5.dp)
                 )
@@ -1210,7 +1216,7 @@ fun LyricsEditorScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Offset (ms)", color = Color.White.copy(0.7f), fontSize = 13.sp)
+                    Text("Offset (ms)", color = settingsTextColor(0.7f), fontSize = 13.sp)
                     BasicTextField(
                         value = offsetMs,
                         onValueChange = { v ->
@@ -1219,12 +1225,12 @@ fun LyricsEditorScreen(
                         modifier = Modifier
                             .width(72.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White.copy(0.12f))
-                            .border(1.dp, Color.White.copy(0.25f), RoundedCornerShape(8.dp))
+                            .background(settingsSurfaceColor(0.12f))
+                            .border(1.dp, settingsDividerColor(0.25f), RoundedCornerShape(8.dp))
                             .padding(horizontal = 10.dp, vertical = 8.dp),
-                        textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                        textStyle = TextStyle(color = settingsTextColor(), fontSize = 14.sp),
                         singleLine = true,
-                        cursorBrush = SolidColor(appColors.accent)
+                        cursorBrush = SolidColor(settingsAccentColor(appColors.accent))
                     )
                     IconButton(
                         onClick = {
@@ -1243,7 +1249,7 @@ fun LyricsEditorScreen(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(appColors.accent.copy(alpha = 0.85f))
+                            .background(settingsAccentColor(appColors.accent).copy(alpha = 0.85f))
                     ) {
                         Icon(Icons.Rounded.Check, contentDescription = "Aplicar offset", tint = Color.Black, modifier = Modifier.size(18.dp))
                     }
@@ -1252,7 +1258,7 @@ fun LyricsEditorScreen(
                             "Aplica a linhas e palavras"
                         else
                             "Aplica a todas as linhas sincronizadas",
-                        color = Color.White.copy(0.4f),
+                        color = settingsTextColor(0.4f),
                         fontSize = 11.sp,
                         modifier = Modifier.weight(1f)
                     )
@@ -1296,14 +1302,14 @@ fun LyricsEditorScreen(
                             onValueChange = { simpleText = it },
                             modifier = Modifier.fillMaxWidth(),
                             onTextLayout = { simpleTextLayoutForGesture = it },
-                            textStyle = TextStyle(color = Color.White, fontSize = 16.sp, lineHeight = 24.sp),
-                            cursorBrush = SolidColor(appColors.accent),
+                            textStyle = TextStyle(color = settingsTextColor(), fontSize = 16.sp, lineHeight = 24.sp),
+                            cursorBrush = SolidColor(settingsAccentColor(appColors.accent)),
                             decorationBox = { inner ->
                                 Box(Modifier.fillMaxWidth()) {
                                     if (simpleText.isEmpty()) {
                                         Text(
                                             "Cole ou escreva a letra aqui…\nCada linha (Enter) vira uma caixa nas abas Linhas/Palavras.\nTimestamps são preservados ao trocar de aba.",
-                                            color = Color.White.copy(0.35f),
+                                            color = settingsTextColor(0.35f),
                                             fontSize = 15.sp,
                                             lineHeight = 22.sp
                                         )
@@ -1418,7 +1424,7 @@ fun LyricsEditorScreen(
                                     translationWords = emptyList()
                                 )
                             },
-                            accent = appColors.accent
+                            accent = settingsAccentColor(appColors.accent)
                         )
                     }
                     item {
@@ -1445,9 +1451,9 @@ fun LyricsEditorScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White.copy(0.75f))
+                            Icon(Icons.Rounded.Add, contentDescription = null, tint = settingsTextColor(0.75f))
                             Spacer(Modifier.width(8.dp))
-                            Text("Adicionar linha", color = Color.White.copy(0.75f), fontSize = 14.sp)
+                            Text("Adicionar linha", color = settingsTextColor(0.75f), fontSize = 14.sp)
                         }
                     }
                 }
@@ -1597,7 +1603,7 @@ fun LyricsEditorScreen(
                                 if (lines.size > 1) lines.removeAt(index)
                                 else lines[index] = EditableLine(timeMs = -1L, text = "")
                             },
-                            accent = appColors.accent
+                            accent = settingsAccentColor(appColors.accent)
                         )
                     }
                     item {
@@ -1624,9 +1630,9 @@ fun LyricsEditorScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White.copy(0.75f))
+                            Icon(Icons.Rounded.Add, contentDescription = null, tint = settingsTextColor(0.75f))
                             Spacer(Modifier.width(8.dp))
-                            Text("Adicionar linha", color = Color.White.copy(0.75f), fontSize = 14.sp)
+                            Text("Adicionar linha", color = settingsTextColor(0.75f), fontSize = 14.sp)
                         }
                     }
                 }
@@ -1664,7 +1670,7 @@ fun LyricsEditorScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         line.text.ifBlank { "(linha vazia)" },
-                                        color = Color.White.copy(0.9f),
+                                        color = settingsTextColor(0.9f),
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.Medium,
                                         modifier = Modifier.weight(1f)
@@ -1683,7 +1689,7 @@ fun LyricsEditorScreen(
                                         Icon(
                                             Icons.Rounded.PlayArrow,
                                             contentDescription = "Reproduzir a partir desta linha",
-                                            tint = if (line.timeMs >= 0) appColors.accent else Color.White.copy(0.25f),
+                                            tint = if (line.timeMs >= 0) settingsAccentColor(appColors.accent) else settingsTextColor(0.25f),
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
@@ -1695,7 +1701,7 @@ fun LyricsEditorScreen(
                                 ) {
                                     Text(
                                         "Tradução",
-                                        color = appColors.accent.copy(0.85f),
+                                        color = settingsAccentColor(appColors.accent).copy(0.85f),
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier.weight(1f)
@@ -1703,13 +1709,13 @@ fun LyricsEditorScreen(
                                     val hasTrFx = line.translationWords.any { it.animation != LyricAnimation.NONE }
                                     Text(
                                         if (hasTrFx) "FX·" else "FX",
-                                        color = if (hasTrFx) Color.Black else appColors.accent,
+                                        color = if (hasTrFx) Color.Black else settingsAccentColor(appColors.accent),
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(
-                                                if (hasTrFx) appColors.accent else appColors.accent.copy(0.18f)
+                                                if (hasTrFx) settingsAccentColor(appColors.accent) else settingsAccentColor(appColors.accent).copy(0.18f)
                                             )
                                             .clickable {
                                                 val baseWords = line.translationWords.ifEmpty {
@@ -1746,17 +1752,17 @@ fun LyricsEditorScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(Color.White.copy(0.08f))
-                                        .border(1.dp, Color.White.copy(0.15f), RoundedCornerShape(12.dp))
+                                        .background(settingsSurfaceColor(0.08f))
+                                        .border(1.dp, settingsDividerColor(0.15f), RoundedCornerShape(12.dp))
                                         .padding(10.dp),
                                     onTextLayout = { translationLayout = it },
-                                    textStyle = TextStyle(color = Color.White.copy(0.92f), fontSize = 14.sp),
-                                    cursorBrush = SolidColor(appColors.accent),
+                                    textStyle = TextStyle(color = settingsTextColor(0.92f), fontSize = 14.sp),
+                                    cursorBrush = SolidColor(settingsAccentColor(appColors.accent)),
                                     decorationBox = { inner ->
                                         if (line.translationText.isEmpty()) {
                                             Text(
                                                 "Escreva a tradução… (use FX para efeitos)",
-                                                color = Color.White.copy(0.35f),
+                                                color = settingsTextColor(0.35f),
                                                 fontSize = 14.sp
                                             )
                                         }
@@ -1777,7 +1783,7 @@ fun LyricsEditorScreen(
                         Column {
                             Text(
                                 "${(speedDraft * 100f).toInt()}%",
-                                color = appColors.accent,
+                                color = settingsAccentColor(appColors.accent),
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1786,8 +1792,8 @@ fun LyricsEditorScreen(
                                 onValueChange = { speedDraft = it.coerceIn(0.25f, 1f) },
                                 valueRange = 0.25f..1f,
                                 steps = 14,
-                                thumbColor = appColors.accent,
-                                activeTrackColor = appColors.accent
+                                thumbColor = settingsAccentColor(appColors.accent),
+                                activeTrackColor = settingsAccentColor(appColors.accent)
                             )
                         }
                     },
@@ -1942,7 +1948,7 @@ fun LyricsEditorScreen(
                 EditorSeekSlider(
                     positionProvider = { position },
                     duration = duration,
-                    accent = appColors.accent,
+                    accent = settingsAccentColor(appColors.accent),
                     onSeek = { target ->
                         editorPlayer.seekTo(target)
                         reanchorEditorPosition(target)
@@ -1953,7 +1959,7 @@ fun LyricsEditorScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     LiveEditorClock(editorPlayer, previewIsPlaying) { position }
-                    Text(formatTime(duration), fontSize = 11.sp, color = Color.White.copy(0.6f))
+                    Text(formatTime(duration), fontSize = 11.sp, color = settingsTextColor(0.6f))
                 }
                 Row(
                     Modifier
@@ -1970,12 +1976,12 @@ fun LyricsEditorScreen(
                             },
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(if (playbackSpeed != 1f) appColors.accent.copy(0.18f) else Color.White.copy(0.10f))
-                                .border(1.dp, Color.White.copy(0.22f), RoundedCornerShape(50))
+                                .background(if (playbackSpeed != 1f) settingsAccentColor(appColors.accent).copy(0.18f) else settingsSurfaceColor(0.10f))
+                                .border(1.dp, settingsDividerColor(0.22f), RoundedCornerShape(50))
                         ) {
                             Text(
                                 "${(playbackSpeed * 100f).toInt()}%",
-                                color = if (playbackSpeed != 1f) appColors.accent else Color.White,
+                                color = if (playbackSpeed != 1f) settingsAccentColor(appColors.accent) else settingsTextColor(),
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -1985,7 +1991,7 @@ fun LyricsEditorScreen(
                         Icon(
                             Icons.Rounded.Replay10,
                             contentDescription = "-10 segundos",
-                            tint = Color.White,
+                            tint = settingsTextColor(),
                             modifier = Modifier.size(32.dp)
                         )
                     }
@@ -2003,7 +2009,7 @@ fun LyricsEditorScreen(
                         modifier = Modifier
                             .size(52.dp)
                             .clip(CircleShape)
-                            .background(appColors.accent)
+                            .background(settingsAccentColor(appColors.accent))
                     ) {
                         Icon(
                             if (previewIsPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -2017,7 +2023,7 @@ fun LyricsEditorScreen(
                         Icon(
                             Icons.Rounded.Forward10,
                             contentDescription = "+10 segundos",
-                            tint = Color.White,
+                            tint = settingsTextColor(),
                             modifier = Modifier.size(32.dp)
                         )
                     }
@@ -2027,12 +2033,12 @@ fun LyricsEditorScreen(
                             onClick = { applySpeed(1f) },
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(Color.White.copy(0.10f))
-                                .border(1.dp, Color.White.copy(0.22f), RoundedCornerShape(50))
+                                .background(settingsSurfaceColor(0.10f))
+                                .border(1.dp, settingsDividerColor(0.22f), RoundedCornerShape(50))
                         ) {
                             Text(
                                 "1x",
-                                color = if (playbackSpeed != 1f) appColors.accent else Color.White.copy(0.6f),
+                                color = if (playbackSpeed != 1f) settingsAccentColor(appColors.accent) else settingsTextColor(0.6f),
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -2082,18 +2088,18 @@ fun LyricsEditorScreen(
                             .width(40.dp)
                             .height(4.dp)
                             .clip(RoundedCornerShape(2.dp))
-                            .background(Color.White.copy(0.28f))
+                            .background(settingsSurfaceColor(0.28f))
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
                         if (picker.isTranslation) "Palavra da tradução" else "Palavra da linha",
-                        color = Color.White,
+                        color = settingsTextColor(),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
                         "Escolha em qual palavra aplicar o efeito",
-                        color = Color.White.copy(0.45f),
+                        color = settingsTextColor(0.45f),
                         fontSize = 12.sp,
                         modifier = Modifier.padding(top = 2.dp, bottom = 12.dp)
                     )
@@ -2105,15 +2111,15 @@ fun LyricsEditorScreen(
                             row.forEach { (wordIndex, wordText) ->
                                 Text(
                                     wordText,
-                                    color = Color.White,
+                                    color = settingsTextColor(),
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(appColors.accent.copy(0.16f))
-                                        .border(1.dp, appColors.accent.copy(0.4f), RoundedCornerShape(12.dp))
+                                        .background(settingsAccentColor(appColors.accent).copy(0.16f))
+                                        .border(1.dp, settingsAccentColor(appColors.accent).copy(0.4f), RoundedCornerShape(12.dp))
                                         .clickable {
                                             animationTarget = AnimationTarget(
                                                 lineIndex = picker.lineIndex,
@@ -2135,7 +2141,7 @@ fun LyricsEditorScreen(
                         onClick = { fxWordPicker = null },
                         modifier = Modifier.align(Alignment.End)
                     ) {
-                        Text("Cancelar", color = Color.White.copy(0.65f))
+                        Text("Cancelar", color = settingsTextColor(0.65f))
                     }
                 }
             }
@@ -2183,18 +2189,18 @@ fun LyricsEditorScreen(
                             .width(40.dp)
                             .height(4.dp)
                             .clip(RoundedCornerShape(2.dp))
-                            .background(Color.White.copy(0.28f))
+                            .background(settingsSurfaceColor(0.28f))
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
                         "Sincronizar com a letra",
-                        color = Color.White,
+                        color = settingsTextColor(),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
                         "A animação da tradução dispara no mesmo tempo da palavra escolhida",
-                        color = Color.White.copy(0.45f),
+                        color = settingsTextColor(0.45f),
                         fontSize = 12.sp,
                         modifier = Modifier.padding(top = 2.dp, bottom = 12.dp)
                     )
@@ -2209,8 +2215,8 @@ fun LyricsEditorScreen(
                                 Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(appColors.accent.copy(0.14f))
-                                    .border(1.dp, appColors.accent.copy(0.4f), RoundedCornerShape(12.dp))
+                                    .background(settingsAccentColor(appColors.accent).copy(0.14f))
+                                    .border(1.dp, settingsAccentColor(appColors.accent).copy(0.4f), RoundedCornerShape(12.dp))
                                     .clickable {
                                         applyAnimation(sync.target, sync.animation, syncTimeMs = anchor.timeMs)
                                         fxSyncPicker = null
@@ -2220,25 +2226,25 @@ fun LyricsEditorScreen(
                             ) {
                                 Text(
                                     anchor.label,
-                                    color = appColors.accent,
+                                    color = settingsAccentColor(appColors.accent),
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(appColors.accent.copy(0.2f))
+                                        .background(settingsAccentColor(appColors.accent).copy(0.2f))
                                         .padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Text(
                                     anchor.wordText,
-                                    color = Color.White,
+                                    color = settingsTextColor(),
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Medium,
                                     modifier = Modifier.weight(1f)
                                 )
                                 Text(
                                     if (anchor.timeMs >= 0L) formatTime(anchor.timeMs) else "—",
-                                    color = Color.White.copy(0.45f),
+                                    color = settingsTextColor(0.45f),
                                     fontSize = 12.sp
                                 )
                             }
@@ -2247,12 +2253,12 @@ fun LyricsEditorScreen(
                         // Opção sem sync
                         Text(
                             "Sem sincronizar",
-                            color = Color.White.copy(0.7f),
+                            color = settingsTextColor(0.7f),
                             fontSize = 13.sp,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(Color.White.copy(0.06f))
+                                .background(settingsSurfaceColor(0.06f))
                                 .clickable {
                                     applyAnimation(sync.target, sync.animation)
                                     fxSyncPicker = null
@@ -2264,7 +2270,7 @@ fun LyricsEditorScreen(
                         onClick = { fxSyncPicker = null },
                         modifier = Modifier.align(Alignment.End)
                     ) {
-                        Text("Cancelar", color = Color.White.copy(0.65f))
+                        Text("Cancelar", color = settingsTextColor(0.65f))
                     }
                 }
             }
@@ -2313,18 +2319,18 @@ fun LyricsEditorScreen(
                             .width(40.dp)
                             .height(4.dp)
                             .clip(RoundedCornerShape(2.dp))
-                            .background(Color.White.copy(0.28f))
+                            .background(settingsSurfaceColor(0.28f))
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
                         "Efeito da palavra",
-                        color = Color.White,
+                        color = settingsTextColor(),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
                         "O marcador é colocado sempre após a palavra/sílaba. Segure um efeito para pré-visualizar.",
-                        color = Color.White.copy(0.45f),
+                        color = settingsTextColor(0.45f),
                         fontSize = 12.sp,
                         modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
                     )
@@ -2391,13 +2397,13 @@ fun LyricsEditorScreen(
                                             .weight(1f)
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(
-                                                if (anim == LyricAnimation.NONE) Color.White.copy(0.06f)
-                                                else appColors.accent.copy(0.16f)
+                                                if (anim == LyricAnimation.NONE) settingsSurfaceColor(0.06f)
+                                                else settingsAccentColor(appColors.accent).copy(0.16f)
                                             )
                                             .border(
                                                 1.dp,
-                                                if (anim == LyricAnimation.NONE) Color.White.copy(0.12f)
-                                                else appColors.accent.copy(0.45f),
+                                                if (anim == LyricAnimation.NONE) settingsDividerColor(0.12f)
+                                                else settingsAccentColor(appColors.accent).copy(0.45f),
                                                 RoundedCornerShape(14.dp)
                                             )
                                             .combinedClickable(
@@ -2432,14 +2438,14 @@ fun LyricsEditorScreen(
                                         Column(Modifier.weight(1f)) {
                                             Text(
                                                 title,
-                                                color = Color.White,
+                                                color = settingsTextColor(),
                                                 fontSize = 14.sp,
                                                 fontWeight = FontWeight.SemiBold
                                             )
                                             Text(
                                                 tag,
-                                                color = if (anim == LyricAnimation.NONE) Color.White.copy(0.35f)
-                                                else appColors.accent,
+                                                color = if (anim == LyricAnimation.NONE) settingsTextColor(0.35f)
+                                                else settingsAccentColor(appColors.accent),
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Medium,
                                                 modifier = Modifier.padding(top = 2.dp)
@@ -2456,7 +2462,7 @@ fun LyricsEditorScreen(
                         onClick = { animationTarget = null },
                         modifier = Modifier.align(Alignment.End)
                     ) {
-                        Text("Cancelar", color = Color.White.copy(0.65f))
+                        Text("Cancelar", color = settingsTextColor(0.65f))
                     }
                 }
             }
@@ -2491,13 +2497,13 @@ fun LyricsEditorScreen(
                 ) {
                     Text(
                         "Efeito de linha (tela cheia)",
-                        color = Color.White,
+                        color = settingsTextColor(),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
                         "Substitui o texto da linha no Now Playing / letras expressivas.",
-                        color = Color.White.copy(0.45f),
+                        color = settingsTextColor(0.45f),
                         fontSize = 12.sp,
                         modifier = Modifier.padding(top = 2.dp, bottom = 12.dp)
                     )
@@ -2528,13 +2534,13 @@ fun LyricsEditorScreen(
                                         .weight(1f)
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(
-                                            if (fx == LyricStageEffect.NONE) Color.White.copy(0.06f)
-                                            else appColors.accent.copy(0.16f)
+                                            if (fx == LyricStageEffect.NONE) settingsSurfaceColor(0.06f)
+                                            else settingsAccentColor(appColors.accent).copy(0.16f)
                                         )
                                         .border(
                                             1.dp,
-                                            if (fx == LyricStageEffect.NONE) Color.White.copy(0.12f)
-                                            else appColors.accent.copy(0.45f),
+                                            if (fx == LyricStageEffect.NONE) settingsDividerColor(0.12f)
+                                            else settingsAccentColor(appColors.accent).copy(0.45f),
                                             RoundedCornerShape(14.dp)
                                         )
                                         .clickable {
@@ -2545,10 +2551,10 @@ fun LyricsEditorScreen(
                                         }
                                         .padding(12.dp)
                                 ) {
-                                    Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                    Text(title, color = settingsTextColor(), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                                     Text(
                                         tag,
-                                        color = if (fx == LyricStageEffect.NONE) Color.White.copy(0.35f) else appColors.accent,
+                                        color = if (fx == LyricStageEffect.NONE) settingsTextColor(0.35f) else settingsAccentColor(appColors.accent),
                                         fontSize = 12.sp,
                                         modifier = Modifier.padding(top = 2.dp)
                                     )
@@ -2562,7 +2568,7 @@ fun LyricsEditorScreen(
                         onClick = { stageEffectLineIndex = null },
                         modifier = Modifier.align(Alignment.End)
                     ) {
-                        Text("Cancelar", color = Color.White.copy(0.65f))
+                        Text("Cancelar", color = settingsTextColor(0.65f))
                     }
                 }
             }
@@ -2593,8 +2599,8 @@ fun LyricsEditorScreen(
                 LyricFxPreview(
                     animation = holdAnim,
                     sampleText = holdText,
-                    primary = Color.White,
-                    secondary = Color.White.copy(alpha = 0.55f),
+                    primary = settingsTextColor(),
+                    secondary = settingsTextColor(alpha = 0.55f),
                     fontSize = 36.sp
                 )
             }
@@ -2658,8 +2664,8 @@ fun LyricsEditorScreen(
                 position = position,
                 lyricsFont = null,
                 fontSizeSp = 22f,
-                primaryColor = Color.White,
-                secondaryColor = Color.White.copy(alpha = 0.40f),
+                primaryColor = settingsTextColor(),
+                secondaryColor = settingsTextColor(alpha = 0.40f),
                 lineEndGraceMs = 0L,
                 onSeek = { target ->
                     editorPlayer.seekTo(target)
@@ -2696,7 +2702,7 @@ private fun ModeTab(
     ) {
         Text(
             label,
-            color = if (selected) accent else Color.White.copy(0.45f),
+            color = if (selected) accent else settingsTextColor(0.45f),
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             fontSize = 12.sp
         )
@@ -2745,21 +2751,21 @@ private fun LineBox(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color.White.copy(0.10f))
-                .border(1.dp, Color.White.copy(0.22f), RoundedCornerShape(12.dp))
+                .background(settingsSurfaceColor(0.10f))
+                .border(1.dp, settingsDividerColor(0.22f), RoundedCornerShape(12.dp))
                 .combinedClickable(onClick = onSync, onLongClick = onLongSync)
                 .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
             Icon(
                 Icons.Rounded.AccessTime,
                 contentDescription = "Sincronizar com o player",
-                tint = if (line.timeMs >= 0) accent else Color.White.copy(0.55f),
+                tint = if (line.timeMs >= 0) accent else settingsTextColor(0.55f),
                 modifier = Modifier.size(20.dp)
             )
             Text(
                 formatTime(line.timeMs),
                 fontSize = 11.sp,
-                color = if (line.timeMs >= 0) accent else Color.White.copy(0.45f),
+                color = if (line.timeMs >= 0) accent else settingsTextColor(0.45f),
                 fontWeight = FontWeight.Medium
             )
         }
@@ -2777,7 +2783,7 @@ private fun LineBox(
             Icon(
                 Icons.Rounded.PlayArrow,
                 contentDescription = "Tocar: clique; segure para pré-escutar esta linha",
-                tint = if (line.timeMs >= 0) accent else Color.White.copy(0.25f),
+                tint = if (line.timeMs >= 0) accent else settingsTextColor(0.25f),
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -2786,32 +2792,32 @@ private fun LineBox(
                 .padding(horizontal = 8.dp)
                 .width(1.dp)
                 .height(28.dp)
-                .background(Color.White.copy(0.2f))
+                .background(settingsSurfaceColor(0.2f))
         )
         BasicTextField(
             value = line.text,
             onValueChange = onTextChange,
             modifier = Modifier.weight(1f),
             onTextLayout = { textLayout = it },
-            textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
+            textStyle = TextStyle(color = settingsTextColor(), fontSize = 15.sp),
             cursorBrush = SolidColor(accent),
             singleLine = false,
             decorationBox = { inner ->
                 if (line.text.isEmpty()) {
-                    Text("Linha de letra…", color = Color.White.copy(0.35f), fontSize = 15.sp)
+                    Text("Linha de letra…", color = settingsTextColor(0.35f), fontSize = 15.sp)
                 }
                 inner()
             }
         )
         Text(
             text = "BG",
-            color = if (line.isBackground) Color.Black else Color.White.copy(0.65f),
+            color = if (line.isBackground) Color.Black else settingsTextColor(0.65f),
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier
                 .padding(horizontal = 4.dp)
                 .clip(RoundedCornerShape(7.dp))
-                .background(if (line.isBackground) accent else Color.White.copy(0.10f))
+                .background(if (line.isBackground) accent else settingsSurfaceColor(0.10f))
                 .clickable(onClick = onToggleBackground)
                 .padding(horizontal = 7.dp, vertical = 6.dp)
         )
@@ -2845,7 +2851,7 @@ private fun LineBox(
                 LyricStageEffect.DANDELION -> "dnd"
                 LyricStageEffect.NONE -> "FX*"
             },
-            color = if (line.stageEffect != LyricStageEffect.NONE) Color.Black else Color.White.copy(0.65f),
+            color = if (line.stageEffect != LyricStageEffect.NONE) Color.Black else settingsTextColor(0.65f),
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier
@@ -2853,7 +2859,7 @@ private fun LineBox(
                 .clip(RoundedCornerShape(8.dp))
                 .background(
                     if (line.stageEffect != LyricStageEffect.NONE) accent
-                    else Color.White.copy(0.10f)
+                    else settingsSurfaceColor(0.10f)
                 )
                 .clickable(onClick = onOpenStageEffect)
                 .padding(horizontal = 8.dp, vertical = 6.dp)
@@ -2862,7 +2868,7 @@ private fun LineBox(
             Icon(
                 Icons.Rounded.Delete,
                 contentDescription = "Remover linha",
-                tint = Color.White.copy(0.45f),
+                tint = settingsTextColor(0.45f),
                 modifier = Modifier.size(18.dp)
             )
         }
@@ -2923,8 +2929,8 @@ private fun WordLineBox(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color.White.copy(0.10f))
-                    .border(1.dp, Color.White.copy(0.22f), RoundedCornerShape(12.dp))
+                    .background(settingsSurfaceColor(0.10f))
+                    .border(1.dp, settingsDividerColor(0.22f), RoundedCornerShape(12.dp))
                     .combinedClickable(
                         onClick = { onLineSync(headerCoords[0]) },
                         onLongClick = onLongLineSync
@@ -2934,13 +2940,13 @@ private fun WordLineBox(
                 Icon(
                     Icons.Rounded.AccessTime,
                     contentDescription = "Sincronizar linha",
-                    tint = if (line.timeMs >= 0) accent else Color.White.copy(0.55f),
+                    tint = if (line.timeMs >= 0) accent else settingsTextColor(0.55f),
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
                     formatTime(line.timeMs),
                     fontSize = 10.sp,
-                    color = if (line.timeMs >= 0) accent else Color.White.copy(0.45f),
+                    color = if (line.timeMs >= 0) accent else settingsTextColor(0.45f),
                     fontWeight = FontWeight.Medium
                 )
             }
@@ -2958,14 +2964,14 @@ private fun WordLineBox(
                 Icon(
                     Icons.Rounded.PlayArrow,
                     contentDescription = "Tocar: clique; segure para pré-escutar esta linha",
-                    tint = if (line.timeMs >= 0) accent else Color.White.copy(0.25f),
+                    tint = if (line.timeMs >= 0) accent else settingsTextColor(0.25f),
                     modifier = Modifier.size(19.dp)
                 )
             }
             Spacer(Modifier.width(10.dp))
             Text(
                 line.text.ifBlank { "Linha" },
-                color = Color.White.copy(0.75f),
+                color = settingsTextColor(0.75f),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 2,
@@ -2973,13 +2979,13 @@ private fun WordLineBox(
             )
             Text(
                 text = "BG",
-                color = if (line.isBackground) Color.Black else Color.White.copy(0.65f),
+                color = if (line.isBackground) Color.Black else settingsTextColor(0.65f),
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
                     .padding(horizontal = 2.dp)
                     .clip(RoundedCornerShape(7.dp))
-                    .background(if (line.isBackground) accent else Color.White.copy(0.10f))
+                    .background(if (line.isBackground) accent else settingsSurfaceColor(0.10f))
                     .clickable(onClick = onToggleBackground)
                     .padding(horizontal = 7.dp, vertical = 6.dp)
             )
@@ -3002,7 +3008,7 @@ private fun WordLineBox(
                 LyricStageEffect.DANDELION -> "dnd"
                     LyricStageEffect.NONE -> "FX*"
                 },
-                color = if (line.stageEffect != LyricStageEffect.NONE) Color.Black else Color.White.copy(0.65f),
+                color = if (line.stageEffect != LyricStageEffect.NONE) Color.Black else settingsTextColor(0.65f),
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
@@ -3010,7 +3016,7 @@ private fun WordLineBox(
                     .clip(RoundedCornerShape(7.dp))
                     .background(
                         if (line.stageEffect != LyricStageEffect.NONE) accent
-                        else Color.White.copy(0.10f)
+                        else settingsSurfaceColor(0.10f)
                     )
                     .clickable(onClick = onOpenStageEffect)
                     .padding(horizontal = 7.dp, vertical = 6.dp)
@@ -3019,7 +3025,7 @@ private fun WordLineBox(
                 Icon(
                     Icons.Rounded.Delete,
                     contentDescription = "Remover linha",
-                    tint = Color.White.copy(0.4f),
+                    tint = settingsTextColor(0.4f),
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -3034,8 +3040,8 @@ private fun WordLineBox(
                         .onGloballyPositioned { rowCoords[0] = it }
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color.White.copy(0.08f))
-                        .border(1.dp, Color.White.copy(0.15f), RoundedCornerShape(12.dp))
+                        .background(settingsSurfaceColor(0.08f))
+                        .border(1.dp, settingsDividerColor(0.15f), RoundedCornerShape(12.dp))
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -3043,7 +3049,7 @@ private fun WordLineBox(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .background(Color.White.copy(0.08f))
+                            .background(settingsSurfaceColor(0.08f))
                             .combinedClickable(
                                 onClick = { onWordSync(wi, rowCoords[0]) },
                                 onLongClick = { onLongWordSync(wi) }
@@ -3053,13 +3059,13 @@ private fun WordLineBox(
                         Icon(
                             Icons.Rounded.AccessTime,
                             contentDescription = "Sincronizar palavra",
-                            tint = if (word.timeMs >= 0) accent else Color.White.copy(0.45f),
+                            tint = if (word.timeMs >= 0) accent else settingsTextColor(0.45f),
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             formatTime(word.timeMs),
                             fontSize = 9.sp,
-                            color = if (word.timeMs >= 0) accent else Color.White.copy(0.4f)
+                            color = if (word.timeMs >= 0) accent else settingsTextColor(0.4f)
                         )
                     }
                     Spacer(Modifier.width(8.dp))
@@ -3072,7 +3078,7 @@ private fun WordLineBox(
                                 detectTapGestures(onLongPress = { onOpenAnimationMenu(wi) })
                             },
                         textStyle = TextStyle(
-                            color = if (word.isSyllable) accent.copy(alpha = 0.95f) else Color.White,
+                            color = if (word.isSyllable) accent.copy(alpha = 0.95f) else settingsTextColor(),
                             fontSize = 14.sp,
                             fontWeight = if (word.isSyllable) FontWeight.Bold else FontWeight.Normal
                         ),
@@ -3080,7 +3086,7 @@ private fun WordLineBox(
                         singleLine = true,
                         decorationBox = { inner ->
                             if (word.text.isEmpty()) {
-                                Text("palavra…", color = Color.White.copy(0.3f), fontSize = 14.sp)
+                                Text("palavra…", color = settingsTextColor(0.3f), fontSize = 14.sp)
                             }
                             inner()
                         }
@@ -3115,25 +3121,28 @@ private fun WordLineBox(
                             LyricAnimation.WAT -> "wat"
                             LyricAnimation.NONE -> "FX"
                         },
-                        color = if (word.animation == LyricAnimation.NONE) Color.White.copy(0.45f) else accent,
+                        color = if (word.animation == LyricAnimation.NONE) settingsTextColor(0.45f) else accent,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White.copy(if (word.animation == LyricAnimation.NONE) 0.08f else 0.16f))
+                            .background(
+                                if (LocalSettingsPmEnabled.current) settingsSurfaceColor()
+                                else Color.White.copy(if (word.animation == LyricAnimation.NONE) 0.08f else 0.16f)
+                            )
                             .clickable { onOpenAnimationMenu(wi) }
                             .padding(horizontal = 6.dp, vertical = 5.dp)
                     )
                     // Toggle sílaba ({sil})
                     Text(
                         if (word.isSyllable) "síl" else "pal",
-                        color = if (word.isSyllable) accent else Color.White.copy(0.45f),
+                        color = if (word.isSyllable) accent else settingsTextColor(0.45f),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .background(
-                                if (word.isSyllable) accent.copy(0.2f) else Color.White.copy(0.08f)
+                                if (word.isSyllable) accent.copy(0.2f) else settingsSurfaceColor(0.08f)
                             )
                             .clickable { onToggleSyllable(wi) }
                             .padding(horizontal = 6.dp, vertical = 4.dp)
@@ -3144,7 +3153,7 @@ private fun WordLineBox(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (hasWordEnd) accent.copy(alpha = 0.18f) else Color.White.copy(0.08f))
+                            .background(if (hasWordEnd) accent.copy(alpha = 0.18f) else settingsSurfaceColor(0.08f))
                             .combinedClickable(
                                 onClick = { onWordEndSync(wi) },
                                 onLongClick = { onLongWordEndSync(wi) }
@@ -3153,21 +3162,21 @@ private fun WordLineBox(
                     ) {
                         Text(
                             "fim",
-                            color = if (hasWordEnd) accent else Color.White.copy(0.55f),
+                            color = if (hasWordEnd) accent else settingsTextColor(0.55f),
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             formatTime(word.endMs),
                             fontSize = 9.sp,
-                            color = if (hasWordEnd) accent else Color.White.copy(0.4f)
+                            color = if (hasWordEnd) accent else settingsTextColor(0.4f)
                         )
                     }
                     IconButton(onClick = { onDeleteWord(wi) }, modifier = Modifier.size(28.dp)) {
                         Icon(
                             Icons.Rounded.Close,
                             contentDescription = "Remover palavra",
-                            tint = Color.White.copy(0.35f),
+                            tint = settingsTextColor(0.35f),
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -3519,7 +3528,7 @@ private fun LiveEditorClock(
     Text(
         "%d:%02d.%03d".format(t / 60_000, (t / 1000) % 60, t % 1000),
         fontSize = 11.sp,
-        color = Color.White.copy(0.85f)
+        color = settingsTextColor(0.85f)
     )
 }
 

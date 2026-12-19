@@ -71,7 +71,7 @@ internal fun AppearancePage(
     themeId: AppThemeId,
     uiFontPath: String?,
     onThemeSelected: (AppThemeId) -> Unit,
-    dynamicDefaultColor: Int = 0xFFBB86FC.toInt(),
+    dynamicDefaultColor: Int = 0xFF009889.toInt(),
     onDynamicDefaultColorChange: (Int) -> Unit = {},
     dynamicFloatColors: List<Int> = emptyList(),
     onDynamicFloatColorsChange: (List<Int>) -> Unit = {},
@@ -110,8 +110,14 @@ internal fun AppearancePage(
     onDynamicAlbumBlurChange: (Boolean) -> Unit = {},
     alphabetScrollerStyle: MusicViewModel.AlphabetScrollerStyle = MusicViewModel.AlphabetScrollerStyle.GLASS,
     onAlphabetScrollerStyleChange: (MusicViewModel.AlphabetScrollerStyle) -> Unit = {},
+    appSkin: MusicViewModel.AppSkin = MusicViewModel.AppSkin.CLASSIC,
+    onAppSkinChange: (MusicViewModel.AppSkin) -> Unit = {},
+    playMusicLight: Boolean = true,
+    onPlayMusicLightChange: (Boolean) -> Unit = {},
     waveformTheme: WaveformTheme = WaveformTheme.BARS,
-    onWaveformThemeChange: (WaveformTheme) -> Unit = {}
+    onWaveformThemeChange: (WaveformTheme) -> Unit = {},
+    nyxTLight: Boolean = true,
+    onNyxTLightChange: (Boolean) -> Unit = {}
 ) {
     val themes = listOf(
         AppThemeId.DYNAMIC to "Dinâmico",
@@ -129,10 +135,100 @@ internal fun AppearancePage(
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         item {
             Text(
+                "Skin do app",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = settingsTextColor(),
+                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+            )
+            Text(
+                "Muda o visual completo do app. Os temas coloridos abaixo valem só para a skin Clássica.",
+                fontSize = 13.sp,
+                color = settingsTextColor(0.55f),
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+            listOf(
+                MusicViewModel.AppSkin.CLASSIC to ("Ly's Place" to "Visual atual, com vidro e temas coloridos. O nome surgiu da minha cabeça depois de um surto então nem pergunta."),
+                MusicViewModel.AppSkin.PLAY_MUSIC to ("Play Música" to "Inspirada no antigo Google Play Música, com tema claro ou escuro."),
+                MusicViewModel.AppSkin.NEWTON_APPLE to ("Maçã de Newton" to "Inspirada no Apple Music para iOS, com navegação em que tudo cai antes de abrir."),
+                MusicViewModel.AppSkin.NYXT to ("Nyxt" to "Biblioteca e player em branco e anil, com letras em destaque.")
+            ).forEach { (skin, copy) ->
+                val selected = appSkin == skin
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (selected) settingsSelectedSurfaceColor(0.14f) else settingsSurfaceColor(0.04f))
+                        .clickable { onAppSkinChange(skin) }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(copy.first, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = settingsTextColor())
+                        Text(copy.second, fontSize = 12.sp, color = settingsTextColor(0.58f))
+                    }
+                    if (selected) Text("✓", color = settingsTextColor(), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            if (appSkin == MusicViewModel.AppSkin.PLAY_MUSIC) {
+                Text(
+                    "Tema da skin Play Música",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = settingsTextColor(0.55f),
+                    modifier = Modifier.padding(top = 12.dp, bottom = 6.dp)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(true to "Claro", false to "Escuro").forEach { (light, label) ->
+                        val selected = playMusicLight == light
+                        Text(
+                            label,
+                            color = if (selected) Color.Black else settingsTextColor(0.85f),
+                            fontSize = 14.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(if (selected) settingsAccentColor(Color(0xFFFF7043)) else settingsSurfaceColor(0.12f))
+                                .clickable { onPlayMusicLightChange(light) }
+                                .padding(horizontal = 18.dp, vertical = 9.dp)
+                        )
+                    }
+                }
+            }
+            if (appSkin == MusicViewModel.AppSkin.NYXT) {
+                Text(
+                    "Tema da skin Nyxt",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = settingsTextColor(0.55f),
+                    modifier = Modifier.padding(top = 12.dp, bottom = 6.dp)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(true to "Claro", false to "Escuro").forEach { (light, label) ->
+                        val selected = nyxTLight == light
+                        Text(
+                            label,
+                            color = if (selected) Color.Black else settingsTextColor(0.85f),
+                            fontSize = 14.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(if (selected) settingsAccentColor(Color(0xFFFF7043)) else settingsSurfaceColor(0.12f))
+                                .clickable { onNyxTLightChange(light) }
+                                .padding(horizontal = 18.dp, vertical = 9.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+        item {
+            Text(
                 "Tema",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(0.55f),
+                color = settingsTextColor(0.55f),
                 modifier = Modifier.padding(top = 12.dp, bottom = 8.dp)
             )
         }
@@ -143,7 +239,7 @@ internal fun AppearancePage(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(if (selected) Color.White.copy(0.14f) else Color.Transparent)
+                    .background(if (selected) settingsSelectedSurfaceColor(0.14f) else Color.Transparent)
                     .clickable { onThemeSelected(id) }
                     .padding(horizontal = 12.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -153,7 +249,7 @@ internal fun AppearancePage(
                         .size(40.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(preview.gradient)
-                        .border(1.dp, Color.White.copy(0.2f), RoundedCornerShape(10.dp))
+                        .border(1.dp, settingsDividerColor(0.2f), RoundedCornerShape(10.dp))
                 )
                 Column(Modifier.weight(1f).padding(start = 14.dp)) {
                     Text(label, fontSize = 16.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
@@ -161,12 +257,12 @@ internal fun AppearancePage(
                         AppThemeId.DYNAMIC -> Text(
                             "Cores da capa flutuam enquanto toca",
                             fontSize = 12.sp,
-                            color = Color.White.copy(0.5f)
+                            color = settingsTextColor(0.5f)
                         )
                         AppThemeId.PHOTO -> Text(
                             "Fundo borrado a partir de uma foto sua",
                             fontSize = 12.sp,
-                            color = Color.White.copy(0.5f)
+                            color = settingsTextColor(0.5f)
                         )
                         else -> {}
                     }
@@ -182,13 +278,13 @@ internal fun AppearancePage(
                 "Estilo dos menus",
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White,
+                color = settingsTextColor(),
                 modifier = Modifier.padding(bottom = 4.dp)
             )
             Text(
                 "Escolha a aparência dos diálogos, menus de ações e seletores do app.",
                 fontSize = 13.sp,
-                color = Color.White.copy(0.55f),
+                color = settingsTextColor(0.55f),
                 modifier = Modifier.padding(bottom = 8.dp)
             )
             listOf(
@@ -202,23 +298,23 @@ internal fun AppearancePage(
                         .fillMaxWidth()
                         .padding(vertical = 3.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(if (selected) Color.White.copy(0.14f) else Color.White.copy(0.04f))
+                        .background(if (selected) settingsSelectedSurfaceColor(0.14f) else settingsSurfaceColor(0.04f))
                         .clickable { onMenuVisualStyleChange(style) }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(copy.first, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = Color.White)
-                        Text(copy.second, fontSize = 12.sp, color = Color.White.copy(0.58f))
+                        Text(copy.first, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = settingsTextColor())
+                        Text(copy.second, fontSize = 12.sp, color = settingsTextColor(0.58f))
                     }
-                    if (selected) Text("✓", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    if (selected) Text("✓", color = settingsTextColor(), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
             }
             if (menuVisualStyle == MenuVisualStyle.GLASS) {
                 Text(
                     "Os menus em vidro acompanham o nível de efeitos escolhido em Configurações avançadas.",
                     fontSize = 12.sp,
-                    color = Color.White.copy(0.45f),
+                    color = settingsTextColor(0.45f),
                     modifier = Modifier.padding(top = 5.dp)
                 )
             }
@@ -230,13 +326,13 @@ internal fun AppearancePage(
                     "Tema por foto",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White.copy(0.55f),
+                    color = settingsTextColor(0.55f),
                     modifier = Modifier.padding(bottom = 6.dp)
                 )
                 Text(
                     "Escolha uma imagem para o fundo borrado. Enquanto toca, as cores da capa dominam o tema.",
                     fontSize = 12.sp,
-                    color = Color.White.copy(0.45f),
+                    color = settingsTextColor(0.45f),
                     modifier = Modifier.padding(bottom = 10.dp)
                 )
                 Row(
@@ -256,14 +352,14 @@ internal fun AppearancePage(
                     Text(
                         "Foto salva ✓",
                         fontSize = 12.sp,
-                        color = Color.White.copy(0.55f),
+                        color = settingsTextColor(0.55f),
                         modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
                     )
                 }
                 Text(
                     "Nível de blur: ${(photoThemeBlur * 100).toInt()}%",
                     fontSize = 12.sp,
-                    color = Color.White.copy(0.55f),
+                    color = settingsTextColor(0.55f),
                     modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
                 )
                 GlassSlider(
@@ -277,16 +373,16 @@ internal fun AppearancePage(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color.White.copy(0.05f))
+                        .background(settingsSurfaceColor(0.05f))
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("Usar capa enquanto toca", fontSize = 15.sp, color = Color.White)
+                        Text("Usar capa enquanto toca", fontSize = 15.sp, color = settingsTextColor())
                         Text(
                             "Substitui a foto escolhida pela capa do álbum durante a reprodução.",
                             fontSize = 12.sp,
-                            color = Color.White.copy(0.5f)
+                            color = settingsTextColor(0.5f)
                         )
                     }
                     Switch(
@@ -303,13 +399,13 @@ internal fun AppearancePage(
                     "Cor padrão do dinâmico (sem música tocando)",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White.copy(0.55f),
+                    color = settingsTextColor(0.55f),
                     modifier = Modifier.padding(bottom = 8.dp)
                 )
                 Text(
                     "Usada quando o tema dinâmico está ativo e nenhuma faixa está tocando.",
                     fontSize = 12.sp,
-                    color = Color.White.copy(0.45f),
+                    color = settingsTextColor(0.45f),
                     modifier = Modifier.padding(bottom = 10.dp)
                 )
                 ColorPickerButton(
@@ -324,13 +420,13 @@ internal fun AppearancePage(
                     "Cores flutuantes (até 5)",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White.copy(0.55f),
+                    color = settingsTextColor(0.55f),
                     modifier = Modifier.padding(bottom = 6.dp)
                 )
                 Text(
                     "Estas cores derivam lentamente no fundo do tema dinâmico quando não há música tocando. A partir de 3 cores podem ofuscar os ícones flutuantes.",
                     fontSize = 12.sp,
-                    color = Color.White.copy(0.45f),
+                    color = settingsTextColor(0.45f),
                     modifier = Modifier.padding(bottom = 10.dp)
                 )
                 Row(
@@ -344,7 +440,7 @@ internal fun AppearancePage(
                                 .size(40.dp)
                                 .clip(CircleShape)
                                 .background(Color(argb))
-                                .border(1.5.dp, Color.White.copy(0.35f), CircleShape)
+                                .border(1.5.dp, settingsDividerColor(0.35f), CircleShape)
                                 .clickable {
                                     // Remove ao tocar de novo
                                     onDynamicFloatColorsChange(
@@ -358,8 +454,8 @@ internal fun AppearancePage(
                             Modifier
                                 .size(40.dp)
                                 .clip(CircleShape)
-                                .background(Color.White.copy(0.08f))
-                                .border(1.dp, Color.White.copy(0.25f), CircleShape)
+                                .background(settingsSurfaceColor(0.08f))
+                                .border(1.dp, settingsDividerColor(0.25f), CircleShape)
                                 .clickable {
                                     // Adiciona a cor padrão atual como ponto de partida
                                     onDynamicFloatColorsChange(
@@ -371,7 +467,7 @@ internal fun AppearancePage(
                             Icon(
                                 Icons.Rounded.Add,
                                 contentDescription = "Adicionar cor",
-                                tint = Color.White.copy(0.7f),
+                                tint = settingsTextColor(0.7f),
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -397,7 +493,7 @@ internal fun AppearancePage(
                     Text(
                         "Toque no círculo para remover uma cor.",
                         fontSize = 11.sp,
-                        color = Color.White.copy(0.4f)
+                        color = settingsTextColor(0.4f)
                     )
                 }
             }
@@ -409,7 +505,7 @@ internal fun AppearancePage(
                 "Fontes",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(0.55f),
+                color = settingsTextColor(0.55f),
                 modifier = Modifier.padding(bottom = 8.dp)
             )
             val ctx = LocalContext.current
@@ -449,14 +545,14 @@ internal fun AppearancePage(
                 Icon(Icons.Rounded.FontDownload, contentDescription = null, tint = Color(0xFF8AB4F8))
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text("Baixar fontes no DaFont", fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                    Text("dafont.com — muitas fontes gratuitas para uso pessoal", fontSize = 12.sp, color = Color.White.copy(0.55f))
+                    Text("dafont.com — muitas fontes gratuitas para uso pessoal", fontSize = 12.sp, color = settingsTextColor(0.55f))
                 }
             }
             Text(
                 "Afeta títulos, listas e interface — não altera a fonte das letras.\n" +
                     "A rotação de fontes no splash usa as fontes que você carregar aqui.",
                 fontSize = 12.sp,
-                color = Color.White.copy(0.4f),
+                color = settingsTextColor(0.4f),
                 modifier = Modifier.padding(top = 8.dp, bottom = 8.dp)
             )
             Spacer(Modifier.height(20.dp))
@@ -464,14 +560,14 @@ internal fun AppearancePage(
                 "Ícones flutuantes",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(0.55f),
+                color = settingsTextColor(0.55f),
                 modifier = Modifier.padding(bottom = 8.dp)
             )
             Row(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color.White.copy(0.08f))
+                    .background(settingsSurfaceColor(0.08f))
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -480,7 +576,7 @@ internal fun AppearancePage(
                     Text(
                         "No fundo de Início, músicas, artistas, álbuns e gêneros",
                         fontSize = 12.sp,
-                        color = Color.White.copy(0.5f)
+                        color = settingsTextColor(0.5f)
                     )
                 }
                 Switch(
@@ -494,13 +590,13 @@ internal fun AppearancePage(
                 "Índice alfabético",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(0.55f),
+                color = settingsTextColor(0.55f),
                 modifier = Modifier.padding(bottom = 6.dp)
             )
             Text(
                 "Escolha entre o trilho de vidro, a faixa clássica de letras (A–Z) ou a barra fina Slim.",
                 fontSize = 12.sp,
-                color = Color.White.copy(0.45f),
+                color = settingsTextColor(0.45f),
                 modifier = Modifier.padding(bottom = 8.dp)
             )
             listOf(
@@ -514,16 +610,16 @@ internal fun AppearancePage(
                         .fillMaxWidth()
                         .padding(vertical = 3.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(if (selected) Color.White.copy(0.14f) else Color.White.copy(0.04f))
+                        .background(if (selected) settingsSelectedSurfaceColor(0.14f) else settingsSurfaceColor(0.04f))
                         .clickable { onAlphabetScrollerStyleChange(style) }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(copy.first, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = Color.White)
-                        Text(copy.second, fontSize = 12.sp, color = Color.White.copy(0.58f))
+                        Text(copy.first, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = settingsTextColor())
+                        Text(copy.second, fontSize = 12.sp, color = settingsTextColor(0.58f))
                     }
-                    if (selected) Text("✓", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    if (selected) Text("✓", color = settingsTextColor(), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -533,14 +629,14 @@ internal fun AppearancePage(
                 "Forma de onda dos cortadores de áudio",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(0.55f),
+                color = settingsTextColor(0.55f),
                 modifier = Modifier.padding(bottom = 6.dp)
             )
             Text(
                 "Estilo da waveform no editor de trecho dos vídeos (Retrospectiva e letra em vídeo). " +
                     "Todos os estilos, exceto Multicolor, usam a cor dominante do tema atual.",
                 fontSize = 12.sp,
-                color = Color.White.copy(0.45f),
+                color = settingsTextColor(0.45f),
                 modifier = Modifier.padding(bottom = 8.dp)
             )
             val waveAccent = LocalAppColors.current.accent
@@ -551,7 +647,7 @@ internal fun AppearancePage(
                         .fillMaxWidth()
                         .padding(vertical = 3.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(if (selected) Color.White.copy(0.14f) else Color.White.copy(0.04f))
+                        .background(if (selected) settingsSelectedSurfaceColor(0.14f) else settingsSurfaceColor(0.04f))
                         .clickable { onWaveformThemeChange(option) }
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -561,9 +657,9 @@ internal fun AppearancePage(
                             option.label,
                             fontSize = 15.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = Color.White
+                            color = settingsTextColor()
                         )
-                        Text(option.description, fontSize = 12.sp, color = Color.White.copy(0.58f))
+                        Text(option.description, fontSize = 12.sp, color = settingsTextColor(0.58f))
                     }
                     WaveformThemePreview(
                         theme = option,
@@ -576,7 +672,7 @@ internal fun AppearancePage(
                     if (selected) {
                         Text(
                             "✓",
-                            color = Color.White,
+                            color = settingsTextColor(),
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(start = 10.dp)
@@ -591,13 +687,13 @@ internal fun AppearancePage(
                 "Botões da tela Início",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(0.55f),
+                color = settingsTextColor(0.55f),
                 modifier = Modifier.padding(bottom = 8.dp)
             )
             Text(
                 "Fonte e cor dos textos (Mais Tocadas, Favoritas, Playlists, Histórico)",
                 fontSize = 12.sp,
-                color = Color.White.copy(0.5f),
+                color = settingsTextColor(0.5f),
                 modifier = Modifier.padding(bottom = 8.dp)
             )
             val homeFontsCtx = LocalContext.current
@@ -627,13 +723,13 @@ internal fun AppearancePage(
                 "Fotos geradas (letra e Mais Tocadas)",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(0.55f),
+                color = settingsTextColor(0.55f),
                 modifier = Modifier.padding(bottom = 8.dp)
             )
             Text(
                 "Fonte, cor do texto/logo e cor de fundo (Mais Tocadas) nas imagens exportadas",
                 fontSize = 12.sp,
-                color = Color.White.copy(0.5f),
+                color = settingsTextColor(0.5f),
                 modifier = Modifier.padding(bottom = 8.dp)
             )
             val shareFontsCtx = LocalContext.current
@@ -678,14 +774,14 @@ internal fun AppearancePage(
                 "Splash screen",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(0.55f),
+                color = settingsTextColor(0.55f),
                 modifier = Modifier.padding(bottom = 8.dp)
             )
             Row(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color.White.copy(0.08f))
+                    .background(settingsSurfaceColor(0.08f))
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -694,7 +790,7 @@ internal fun AppearancePage(
                     Text(
                         "Desative para abrir o app direto na biblioteca",
                         fontSize = 12.sp,
-                        color = Color.White.copy(0.5f)
+                        color = settingsTextColor(0.5f)
                     )
                 }
                 Switch(
@@ -707,7 +803,7 @@ internal fun AppearancePage(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color.White.copy(0.08f))
+                    .background(settingsSurfaceColor(0.08f))
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -716,7 +812,7 @@ internal fun AppearancePage(
                     Text(
                         "Reproduz o som ao abrir o app",
                         fontSize = 12.sp,
-                        color = Color.White.copy(0.5f)
+                        color = settingsTextColor(0.5f)
                     )
                 }
                 Switch(
@@ -731,14 +827,14 @@ internal fun AppearancePage(
                 "Legendas",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(0.55f),
+                color = settingsTextColor(0.55f),
                 modifier = Modifier.padding(bottom = 8.dp)
             )
             Row(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color.White.copy(0.08f))
+                    .background(settingsSurfaceColor(0.08f))
                     .clickable(onClick = onOpenLyricsViewer)
                     .padding(horizontal = 14.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -749,10 +845,10 @@ internal fun AppearancePage(
                     Text(
                         "Fonte, tamanho, cores e borda",
                         fontSize = 12.sp,
-                        color = Color.White.copy(0.5f)
+                        color = settingsTextColor(0.5f)
                     )
                 }
-                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Color.White.copy(0.5f))
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = settingsTextColor(0.5f))
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -781,18 +877,18 @@ private fun LyricsBorderGroup(
         "$title: ${"%.1f".format(width)} dp",
         fontSize = 13.sp,
         fontWeight = FontWeight.SemiBold,
-        color = Color.White.copy(0.55f),
+        color = settingsTextColor(0.55f),
         modifier = Modifier.padding(bottom = 8.dp)
     )
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("0", fontSize = 12.sp, color = Color.White.copy(0.5f))
+        Text("0", fontSize = 12.sp, color = settingsTextColor(0.5f))
         GlassSlider(
             value = width,
             onValueChange = onWidthChange,
             valueRange = 0f..8f,
             modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
         )
-        Text("8", fontSize = 12.sp, color = Color.White.copy(0.5f))
+        Text("8", fontSize = 12.sp, color = settingsTextColor(0.5f))
     }
 }
 
@@ -898,18 +994,18 @@ internal fun LyricsViewerPage(
             "Tamanho da fonte: ${lyricsFontSize.toInt()} sp",
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("12", fontSize = 12.sp, color = Color.White.copy(0.5f))
+            Text("12", fontSize = 12.sp, color = settingsTextColor(0.5f))
             GlassSlider(
                 value = lyricsFontSize,
                 onValueChange = onFontSizeChange,
                 valueRange = 12f..48f,
                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
             )
-            Text("48", fontSize = 12.sp, color = Color.White.copy(0.5f))
+            Text("48", fontSize = 12.sp, color = settingsTextColor(0.5f))
         }
 
         Spacer(Modifier.height(20.dp))
@@ -953,11 +1049,11 @@ internal fun LyricsViewerPage(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Cores dinâmicas (capa)", fontSize = 15.sp, color = Color.White)
+                Text("Cores dinâmicas (capa)", fontSize = 15.sp, color = settingsTextColor())
                 Text(
                     "Letra, tradução e borda usam as cores da capa da música (Tocando agora e vídeo)",
                     fontSize = 12.sp,
-                    color = Color.White.copy(0.5f)
+                    color = settingsTextColor(0.5f)
                 )
             }
             Switch(checked = lyricsCoverDynamic, onCheckedChange = onLyricsCoverDynamicChange)
@@ -1019,18 +1115,18 @@ internal fun LyricsViewerPage(
             "Grossura da borda: ${"%.1f".format(lyricsBorderWidth)} dp",
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(0.55f),
+            color = settingsTextColor(0.55f),
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("0", fontSize = 12.sp, color = Color.White.copy(0.5f))
+            Text("0", fontSize = 12.sp, color = settingsTextColor(0.5f))
             GlassSlider(
                 value = lyricsBorderWidth,
                 onValueChange = onBorderWidthChange,
                 valueRange = 0f..8f,
                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
             )
-            Text("8", fontSize = 12.sp, color = Color.White.copy(0.5f))
+            Text("8", fontSize = 12.sp, color = settingsTextColor(0.5f))
         }
         LyricsBorderGroup(
             title = "Contorno do backing vocal",
@@ -1049,7 +1145,7 @@ internal fun LyricsViewerPage(
         Text(
             "Suporte a sincronização silábica (eLRC e TTML).",
             fontSize = 12.sp,
-            color = Color.White.copy(0.4f),
+            color = settingsTextColor(0.4f),
             modifier = Modifier.padding(top = 16.dp, bottom = 24.dp)
         )
     }
@@ -1079,17 +1175,20 @@ private fun FontDropdownSelector(
             Modifier
                 .fillMaxWidth()
                 .clip(glassShape)
-                .background(Brush.horizontalGradient(listOf(Color.White.copy(0.13f), Color.White.copy(0.055f))))
-                .border(1.dp, Color.White.copy(0.18f), glassShape)
+                .then(
+                    if (LocalSettingsPmEnabled.current) Modifier.background(LocalPm.current.card)
+                    else Modifier.background(Brush.horizontalGradient(listOf(Color.White.copy(0.13f), Color.White.copy(0.055f))))
+                )
+                .border(1.dp, settingsDividerColor(0.18f), glassShape)
                 .clickable { expanded = true }
                 .padding(horizontal = 16.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
-                Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(0.72f))
-                Text(selectedLabel, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = settingsTextColor(0.72f))
+                Text(selectedLabel, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = settingsTextColor(), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Escolher fonte", tint = Color.White.copy(0.78f))
+            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Escolher fonte", tint = settingsTextColor(0.78f))
         }
         AppDropdownMenu(
             expanded = expanded,
@@ -1106,14 +1205,14 @@ private fun FontDropdownSelector(
                         expanded = false
                         onLoadFont()
                     }, action = true)
-                    HorizontalDivider(color = Color.White.copy(0.12f), modifier = Modifier.padding(vertical = 5.dp))
+                    HorizontalDivider(color = settingsDividerColor(0.12f), modifier = Modifier.padding(vertical = 5.dp))
                 }
                 FontMenuOption(
                     label = systemLabel,
                     selected = selectedPath.isNullOrBlank() || selectedPath == "system",
                     onClick = { onSelectSystem(); expanded = false }
                 )
-                Text("Embutidas", fontSize = 11.sp, color = Color.White.copy(0.48f), modifier = Modifier.padding(start = 12.dp, top = 9.dp, bottom = 3.dp))
+                Text("Embutidas", fontSize = 11.sp, color = settingsTextColor(0.48f), modifier = Modifier.padding(start = 12.dp, top = 9.dp, bottom = 3.dp))
                 BuiltInFonts.EMBEDDED.forEach { font ->
                     val key = BuiltInFonts.builtinKey(font.id)
                     FontMenuOption(font.label, selectedPath == key, onClick = {
@@ -1121,9 +1220,9 @@ private fun FontDropdownSelector(
                         expanded = false
                     })
                 }
-                Text("Personalizadas", fontSize = 11.sp, color = Color.White.copy(0.48f), modifier = Modifier.padding(start = 12.dp, top = 9.dp, bottom = 3.dp))
+                Text("Personalizadas", fontSize = 11.sp, color = settingsTextColor(0.48f), modifier = Modifier.padding(start = 12.dp, top = 9.dp, bottom = 3.dp))
                 if (userFonts.isEmpty()) {
-                    Text("Nenhuma fonte personalizada", fontSize = 12.sp, color = Color.White.copy(0.4f), modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                    Text("Nenhuma fonte personalizada", fontSize = 12.sp, color = settingsTextColor(0.4f), modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
                 } else {
                     userFonts.forEach { file ->
                         FontMenuOption(file.name, selectedPath == file.absolutePath, onClick = {
@@ -1141,14 +1240,14 @@ private fun FontDropdownSelector(
 private fun FontMenuOption(label: String, selected: Boolean, onClick: () -> Unit, action: Boolean = false) {
     LensMenuItem(
         text = {
-            Text(label, fontSize = 14.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label, fontSize = 14.sp, color = settingsTextColor(), maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
         onClick = onClick,
         leadingIcon = if (action) {
-            { Icon(Icons.Rounded.FontDownload, contentDescription = null, tint = Color(0xFFB8C7FF)) }
+            { Icon(Icons.Rounded.FontDownload, contentDescription = null, tint = settingsAccentColor(Color(0xFFB8C7FF))) }
         } else null,
         trailingIcon = if (selected) {
-            { Text("✓", color = Color(0xFFCFB7FF), fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+            { Text("✓", color = settingsAccentColor(Color(0xFFCFB7FF)), fontSize = 16.sp, fontWeight = FontWeight.Bold) }
         } else null
     )
 }
@@ -1159,7 +1258,7 @@ internal fun FontOptionRow(label: String, selected: Boolean, onClick: () -> Unit
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) Color.White.copy(0.14f) else Color.Transparent)
+            .background(if (selected) settingsSelectedSurfaceColor(0.14f) else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1171,7 +1270,7 @@ internal fun FontOptionRow(label: String, selected: Boolean, onClick: () -> Unit
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
         )
         if (selected) {
-            Text("✓", color = Color(0xFFBB86FC), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text("✓", color = settingsAccentColor(Color(0xFF009889)), fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
     }
 }

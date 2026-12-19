@@ -109,17 +109,17 @@ internal fun WallpaperSettingsSection() {
     }
 
     Spacer(Modifier.height(28.dp))
-    Text("Papel de parede animado", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+    Text("Papel de parede animado", color = settingsTextColor(), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
     Spacer(Modifier.height(4.dp))
     Text(
         "Com música tocando, o papel de parede mostra os presets do visualizador. Sem tocar nada, mostra a foto padrão. " +
             "A troca de presets aqui é independente da do Tocando agora e o tempo corre mesmo com o papel de parede escondido.",
-        color = Color.White.copy(alpha = 0.65f), fontSize = 13.sp, lineHeight = 18.sp
+        color = settingsTextColor(alpha = 0.65f), fontSize = 13.sp, lineHeight = 18.sp
     )
 
     // ---- foto padrão ----
     Spacer(Modifier.height(16.dp))
-    Text("Foto (quando nada está tocando)", color = Color.White, fontSize = 15.sp)
+    Text("Foto (quando nada está tocando)", color = settingsTextColor(), fontSize = 15.sp)
     Spacer(Modifier.height(8.dp))
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val bmp = preview
@@ -142,14 +142,14 @@ internal fun WallpaperSettingsSection() {
                     refresh()
                 }) { Text("Voltar à foto padrão") }
             } else {
-                Text("Usando a foto padrão do Lyron.", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
+                Text("Usando a foto padrão do Lyron.", color = settingsTextColor(alpha = 0.6f), fontSize = 12.sp)
             }
         }
     }
 
     // ---- modo de troca ----
     Spacer(Modifier.height(20.dp))
-    Text("Troca de presets", color = Color.White, fontSize = 15.sp)
+    Text("Troca de presets", color = settingsTextColor(), fontSize = 15.sp)
     listOf(
         WallpaperPrefs.Mode.RANDOM to "Aleatória",
         WallpaperPrefs.Mode.SEQUENTIAL to "Sequencial (ordem alfabética)",
@@ -166,7 +166,7 @@ internal fun WallpaperSettingsSection() {
                 WallpaperPrefs.setMode(context, mode)
                 refresh()
             })
-            Text(label, color = Color.White, fontSize = 14.sp)
+            Text(label, color = settingsTextColor(), fontSize = 14.sp)
         }
     }
 
@@ -179,7 +179,7 @@ internal fun WallpaperSettingsSection() {
     } else {
         Spacer(Modifier.height(8.dp))
         val label = if (cfg.intervalSec <= 0) "Não trocar sozinho" else "Trocar a cada ${cfg.intervalSec} s"
-        Text(label, color = Color.White, fontSize = 14.sp)
+        Text(label, color = settingsTextColor(), fontSize = 14.sp)
         GlassSlider(
             value = cfg.intervalSec.toFloat(),
             onValueChange = { WallpaperPrefs.setIntervalSec(context, (it / 5f).toInt() * 5); refresh() },
@@ -190,7 +190,7 @@ internal fun WallpaperSettingsSection() {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("Só presets favoritos", color = Color.White, fontSize = 14.sp)
+            Text("Só presets favoritos", color = settingsTextColor(), fontSize = 14.sp)
             Switch(checked = cfg.favoritesOnly, onCheckedChange = {
                 WallpaperPrefs.setFavoritesOnly(context, it)
                 refresh()
@@ -206,10 +206,10 @@ internal fun WallpaperSettingsSection() {
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text("Modo 60 fps", color = Color.White, fontSize = 14.sp)
+            Text("Modo 60 fps", color = settingsTextColor(), fontSize = 14.sp)
             Text(
                 "Animação mais fluida, porém usa mais bateria. O padrão é 30 fps.",
-                color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp
+                color = settingsTextColor(alpha = 0.55f), fontSize = 12.sp
             )
         }
         Switch(checked = cfg.fps60, onCheckedChange = { enable ->
