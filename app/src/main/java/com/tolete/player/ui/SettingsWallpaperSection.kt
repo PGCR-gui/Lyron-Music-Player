@@ -226,6 +226,14 @@ internal fun WallpaperSettingsSection() {
     Button(onClick = { openWallpaperChooser(context) }, modifier = Modifier.fillMaxWidth()) {
         Text("Definir como papel de parede")
     }
+    Spacer(Modifier.height(8.dp))
+    OutlinedButton(onClick = { openCoverWallpaperChooser(context) }, modifier = Modifier.fillMaxWidth()) {
+        Text("Escolher wallpaper com capa da música")
+    }
+    Text(
+        "O Android normalmente mantém um wallpaper animado ativo por vez. Usar esta variante pode substituir a outra; definir um wallpaper diferente na tela inicial e no bloqueio depende do suporte do aparelho/launcher.",
+        color = settingsTextColor(alpha = 0.58f), fontSize = 12.sp, lineHeight = 16.sp
+    )
     Spacer(Modifier.height(24.dp))
 
     if (showFpsWarning) {
@@ -305,6 +313,23 @@ private fun openWallpaperChooser(context: Context) {
             context.startActivity(
                 Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
+        } catch (_: Exception) {
+            Toast.makeText(context, "Este aparelho não oferece papel de parede animado.", Toast.LENGTH_LONG).show()
+        }
+    }
+}
+
+private fun openCoverWallpaperChooser(context: Context) {
+    val component = ComponentName(context, com.tolete.player.CoverWallpaperService::class.java)
+    try {
+        context.startActivity(
+            Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
+                .putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, component)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    } catch (_: Exception) {
+        try {
+            context.startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: Exception) {
             Toast.makeText(context, "Este aparelho não oferece papel de parede animado.", Toast.LENGTH_LONG).show()
         }

@@ -208,6 +208,7 @@ object LyricsEmbedder {
         LyricAnimation.CRC -> "{crc}"
         LyricAnimation.BUG -> "{bug}"
         LyricAnimation.WAT -> "{wat}"
+        LyricAnimation.LOV -> "{lov}"
         LyricAnimation.DIV -> "{div}"
         LyricAnimation.NONE -> ""
     }

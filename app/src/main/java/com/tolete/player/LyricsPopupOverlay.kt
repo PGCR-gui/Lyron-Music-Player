@@ -1540,6 +1540,10 @@ internal object LyricsPopupOverlay {
                         fx.drawBurn(canvas, left, baseline + fm.ascent, left + fullW, baseline + fm.descent, elapsed, fxSeed, fxD, fxA)
                     }
                 }
+                if (anim == LyricAnimation.LOV) {
+                    fx.drawFloatingHearts(canvas, left, baseline + fm.ascent, left + fullW, baseline + fm.descent,
+                        elapsed, w.text.hashCode() + w.startMs.toInt(), d * (size / refPx).coerceIn(1f, 2.2f), a.coerceIn(0f, 1f))
+                }
                 if (anim == LyricAnimation.DIV && leaveEl >= 0f) {
                     val fxD = d * (size / refPx).coerceIn(1f, 2.2f)
                     val fxSeed = w.text.hashCode() + w.startMs.toInt()
@@ -2005,6 +2009,12 @@ internal object LyricsPopupOverlay {
                         } else {
                             fx.drawBurn(canvas, drawX - halfW, drawY + fmx.ascent, drawX + halfW, drawY + fmx.descent, elapsed, fxSeed, dens, fxA)
                         }
+                    }
+                    if (started && word.animation == LyricAnimation.LOV) {
+                        val fmx = paint.fontMetrics
+                        val halfW = paint.measureText(drawStr) / 2f
+                        fx.drawFloatingHearts(canvas, drawX - halfW, drawY + fmx.ascent, drawX + halfW, drawY + fmx.descent,
+                            elapsed, word.text.hashCode() + word.timeMs.toInt(), resources.displayMetrics.density, alpha / 255f)
                     }
                     if (leaveEl >= 0f && word.animation == LyricAnimation.DIV) {
                         val fmx = paint.fontMetrics

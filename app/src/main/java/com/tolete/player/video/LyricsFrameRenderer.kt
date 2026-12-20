@@ -651,6 +651,19 @@ class LyricsFrameRenderer(
                     strokePaint.clearShadowLayer()
                     fillPaint.clearShadowLayer()
                 }
+                anim == LyricAnimation.LOV -> {
+                    val base = if (lin >= 1f) lit else ColorUtils.blendARGB(localDim, lit, lin * lin * (3f - 2f * lin))
+                    drawText(c, text, x, baseline, base, drawAlpha)
+                    val core = text.trim()
+                    if (core.isNotEmpty()) {
+                        val lead = text.length - text.trimStart().length
+                        val leadW = if (lead > 0) fillPaint.measureText(text.substring(0, lead)) else 0f
+                        val coreW = fillPaint.measureText(core)
+                        val fm = fillPaint.fontMetrics
+                        fx.drawFloatingHearts(c, x + leadW, baseline + fm.ascent, x + leadW + coreW, baseline + fm.descent,
+                            elapsed, w.text.hashCode() + w.timeMs.toInt(), fontSize / 21f, drawAlpha)
+                    }
+                }
                 anim == LyricAnimation.BUG || anim == LyricAnimation.WAT -> {
                     // {bug}: tremida + RGB/blocos por cima; {wat}: tom azul-água e fios escorrendo.
                     val base = if (lin >= 1f) lit

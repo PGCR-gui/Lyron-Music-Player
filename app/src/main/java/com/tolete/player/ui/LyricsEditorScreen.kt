@@ -2378,6 +2378,7 @@ fun LyricsEditorScreen(
                         Triple(LyricAnimation.DIV, "Ascensão divina", "{div}"),
                         Triple(LyricAnimation.BUG, "Glitch", "{bug}"),
                         Triple(LyricAnimation.WAT, "Água", "{wat}"),
+                        Triple(LyricAnimation.LOV, "Corações flutuantes", "{lov}"),
                         Triple(LyricAnimation.NONE, "Remover", "—")
                     )
                     Column(
@@ -3119,6 +3120,7 @@ private fun WordLineBox(
                             LyricAnimation.DIV -> "div"
                             LyricAnimation.BUG -> "bug"
                             LyricAnimation.WAT -> "wat"
+                            LyricAnimation.LOV -> "lov"
                             LyricAnimation.NONE -> "FX"
                         },
                         color = if (word.animation == LyricAnimation.NONE) settingsTextColor(0.45f) else accent,
@@ -3281,6 +3283,7 @@ private fun animationMarker(animation: LyricAnimation): String = when (animation
     LyricAnimation.DIV -> "{div}"
     LyricAnimation.BUG -> "{bug}"
     LyricAnimation.WAT -> "{wat}"
+    LyricAnimation.LOV -> "{lov}"
     LyricAnimation.NONE -> ""
 }
 

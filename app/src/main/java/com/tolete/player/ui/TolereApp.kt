@@ -581,7 +581,13 @@ fun TolereApp(
     val backdrop = rememberGraphicsLayer()
     val scrollerHost = remember { ScrollerOverlayHost() }
     var backdropOrigin by remember { mutableStateOf(Offset.Zero) }
-    val bottomPadding = if (nowPlaying != null) 190.dp else 110.dp
+    // Horizontal: mini player e navegação ficam lado a lado, então reservam bem menos altura.
+    val isLandscapeChrome = layoutScale.widthDp > layoutScale.heightDp
+    val bottomPadding = when {
+        isLandscapeChrome -> 92.dp
+        nowPlaying != null -> 190.dp
+        else -> 110.dp
+    }
     var navBarVisible by remember { mutableStateOf(true) }
     val navBarOffsetY by animateDpAsState(
         targetValue = if (navBarVisible) 0.dp else 140.dp,
@@ -1145,6 +1151,7 @@ fun TolereApp(
                                         },
                                         onPlayAll = { vm.playTracks(artistTracks, 0) },
                                         onShuffle = { playShuffledWithFlyAnim(artistTracks) },
+                                        onShareZip = { TrackShareHelper.shareAudioZip(rootContext, it) },
                                         onPlayTracks = { list, index ->
                                             if (selectionMode) {
                                                 val track = list.getOrNull(index)
@@ -1208,6 +1215,7 @@ fun TolereApp(
                                         selectionMode = selectionMode,
                                         onPlayAll = { vm.playTracks(albumTracks, 0) },
                                         onShuffle = { playShuffledWithFlyAnim(albumTracks) },
+                                        onShareZip = { TrackShareHelper.shareAudioZip(rootContext, it) },
                                         onOpenArtist = { name ->
                                             previousFilter = filter
                                             returnToNowPlaying = false
@@ -1527,36 +1535,62 @@ fun TolereApp(
             ScrollerOverlay(scrollerHost, backdrop)
 
             // ---------- Barras de vidro flutuantes (só na skin clássica) ----------
-            if (appSkin == MusicViewModel.AppSkin.CLASSIC) Column(
-                modifier = Modifier
+            if (appSkin == MusicViewModel.AppSkin.CLASSIC) {
+                val chromeModifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 10.dp)
-                    .offset(y = navBarOffsetY),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                nowPlaying?.let {
-                    MiniPlayer(
-                        track = it,
-                        isPlaying = isPlaying,
+                    .offset(y = navBarOffsetY)
+                val miniPlayerSlot: @Composable (Modifier) -> Unit = { m ->
+                    nowPlaying?.let {
+                        MiniPlayer(
+                            track = it,
+                            isPlaying = isPlaying,
+                            backdrop = backdrop,
+                            onClick = { showNowPlaying = true },
+                            onPrevious = vm::previous,
+                            onToggle = vm::togglePlayPause,
+                            onNext = vm::next,
+                            modifier = m
+                        )
+                    }
+                }
+                val navigationSlot: @Composable (Modifier) -> Unit = { m ->
+                    LiquidGlassNavigation(
+                        currentTab = tab,
+                        onTabSelected = { t ->
+                            previousFilter = null
+                            returnToNowPlaying = false
+                            vm.setTab(t)
+                        },
                         backdrop = backdrop,
-                        onClick = { showNowPlaying = true },
-                        onPrevious = vm::previous,
-                        onToggle = vm::togglePlayPause,
-                        onNext = vm::next
+                        modifier = m
                     )
                 }
-
-                LiquidGlassNavigation(
-                    currentTab = tab,
-                    onTabSelected = { t ->
-                        previousFilter = null
-                        returnToNowPlaying = false
-                        vm.setTab(t)
-                    },
-                    backdrop = backdrop
-                )
+                if (isLandscapeChrome) {
+                    // Horizontal: mini player + navegação na mesma linha (economiza altura)
+                    Row(
+                        modifier = chromeModifier,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (nowPlaying != null) {
+                            miniPlayerSlot(Modifier.weight(0.45f))
+                            navigationSlot(Modifier.weight(0.55f))
+                        } else {
+                            navigationSlot(Modifier.weight(1f))
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = chromeModifier,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        miniPlayerSlot(Modifier)
+                        navigationSlot(Modifier)
+                    }
+                }
             }
 
             // ---------- Escolha de retrospectiva (notificação semanal/mensal/anual) ----------
@@ -2381,10 +2415,10 @@ fun TolereApp(
             }
 
             if (showSelectionActions && selectionMode) {
-                // Inclui listas da Home (favoritas, histórico, mais tocadas) além da lista visível
+                // Inclui catálogo, resultados e listas auxiliares: a seleção pode ter vindo de
+                // consultas diferentes enquanto a busca permanece ativa.
                 val pool = remember(isSearching, searchResults, visible, favoriteTracks, history, mostPlayed, tracks) {
-                    if (isSearching) searchResults
-                    else (visible + favoriteTracks + history + mostPlayed + tracks).distinctBy { it.id }
+                    (searchResults + visible + favoriteTracks + history + mostPlayed + tracks).distinctBy { it.id }
                 }
                 // Na ordem em que foram selecionadas (selectedTrackIds preserva a ordem de inserção)
                 val selectedTracks = remember(selectedTrackIds, pool) {
@@ -2433,16 +2467,7 @@ fun TolereApp(
                         selectedTrackIds = emptySet()
                     },
                     onShare = {
-                        try {
-                            val uris = ArrayList<android.net.Uri>()
-                            selectedTracks.forEach { uris.add(it.uri) }
-                            val intent = android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE).apply {
-                                type = "audio/*"
-                                putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, uris)
-                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            shareCtx.startActivity(android.content.Intent.createChooser(intent, "Compartilhar"))
-                        } catch (_: Exception) {}
+                        TrackShareHelper.shareAudioZip(shareCtx, selectedTracks)
                         showSelectionActions = false
                     },
                     onShowInfo = if (selectedTracks.size == 1) {
@@ -5026,14 +5051,15 @@ private fun MiniPlayer(
     onClick: () -> Unit,
     onPrevious: () -> Unit,
     onToggle: () -> Unit,
-    onNext: () -> Unit
+    onNext: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     GlassSurface(
         backdrop = backdrop,
         shape = RoundedCornerShape(28.dp),
         style = GlassStyle.Bar,
         blurRadius = 4.dp,
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
     ) {
         Row(
             Modifier
@@ -5129,7 +5155,7 @@ private fun SelectionActionsMenu(
                         MenuRow("Reproduzir no final", onPlayLast)
                         MenuRow("Adicionar a uma Playlist", onAddToPlaylist)
                         MenuRow("Favoritar", onFavorite)
-                        MenuRow("Compartilhar", onShare)
+                        MenuRow("Compartilhar como ZIP", onShare)
                         if (count == 1 && onShowInfo != null) {
                             MenuRow("Informações", onShowInfo)
                         }
@@ -5480,7 +5506,8 @@ private fun ArtistDetailScreen(
     onTrackClick: (Int, Track) -> Unit = { _, _ -> },
     onTrackLongClick: (Track) -> Unit = {},
     onRefreshTags: (() -> Unit)? = null,
-    onPlayTracks: ((List<Track>, Int) -> Unit)? = null
+    onPlayTracks: ((List<Track>, Int) -> Unit)? = null,
+    onShareZip: (List<Track>) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -5771,6 +5798,10 @@ private fun ArtistDetailScreen(
                             Text("Aleatório", fontWeight = FontWeight.SemiBold)
                         }
                     }
+                    TextButton(
+                        onClick = { onShareZip(sortedArtistTracks) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                    ) { Text("Compartilhar todas em ZIP", color = Color.White.copy(0.9f)) }
                     Spacer(Modifier.height(10.dp))
                     if (editingInfo) {
                         OutlinedTextField(
@@ -6537,12 +6568,14 @@ private fun AlbumDetailScreen(
     selectionMode: Boolean,
     onPlayAll: () -> Unit,
     onShuffle: () -> Unit,
+    onShareZip: (List<Track>) -> Unit = {},
     onOpenArtist: (String) -> Unit,
     onTrackClick: (Int, Track) -> Unit,
     onTrackLongClick: (Track) -> Unit,
     onRefreshTags: (() -> Unit)? = null
 ) {
     var refreshing by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     val pullState = rememberPullToRefreshState()
     LaunchedEffect(refreshing) {
         if (refreshing) {
@@ -6687,6 +6720,10 @@ private fun AlbumDetailScreen(
                         Text("Shuffle", fontWeight = FontWeight.SemiBold)
                     }
                 }
+                TextButton(
+                    onClick = { onShareZip(tracks) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                ) { Text("Compartilhar todas em ZIP", color = Color.White.copy(0.9f)) }
                 Spacer(Modifier.height(16.dp))
             }
         }
@@ -6911,6 +6948,8 @@ private fun LysPlaceHome(
     val statsYears = remember(history, mostPlayed) { availableYears() }
     var showLocalRetrospective by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val homeLandscape = androidx.compose.ui.platform.LocalConfiguration.current
+        .let { it.screenWidthDp > it.screenHeightDp }
     // Não intercepta o voltar enquanto o Now Playing está aberto por cima
     BackHandler(enabled = section != null && !nowPlayingOpen) { section = null }
     Box(
@@ -6924,7 +6963,7 @@ private fun LysPlaceHome(
                 .fillMaxSize()
                 .padding(horizontal = 16.dp)
         ) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(if (homeLandscape) 4.dp else 8.dp))
             if (section == null) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 8.dp),
@@ -6936,29 +6975,18 @@ private fun LysPlaceHome(
                             .clip(RoundedCornerShape(18.dp))
                             .background(appColors.accent.copy(alpha = 0.16f))
                             .clickable(onClick = onOpenGames)
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                            .padding(horizontal = 14.dp, vertical = if (homeLandscape) 4.dp else 8.dp),
                         color = appColors.accent,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp
+                        fontSize = if (homeLandscape) 12.sp else 13.sp
                     )
                 }
-                // Layout do desenho (proporções da foto):
-                // Bloco de cima (~47%): retângulo dividido na diagonal -> Mais Tocadas (cima/esq) + Favoritas (baixo/dir)
-                // Bloco de baixo (~53%): Playlists (retângulo) com Histórico em forma de cúpula na base
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .padding(horizontal = 8.dp)
-                        .padding(bottom = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    // Bloco diagonal
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .weight(725f)
-                    ) {
+                val homeLabelSp = if (homeLandscape) 17.sp else 20.sp
+                // Blocos do desenho (proporções da foto) reutilizados nos dois layouts:
+                // - diagonal: Mais Tocadas (cima/esq) + Favoritas (baixo/dir)
+                // - Playlists (retângulo) com Histórico em forma de cúpula na base
+                val diagonalBlock: @Composable (Modifier) -> Unit = { m ->
+                    Box(m) {
                         HomeLiquidGlassButton(
                             label = "MAIS\nTOCADAS",
                             defaultIconRes = R.drawable.ic_mais_tocadas_default,
@@ -6968,7 +6996,7 @@ private fun LysPlaceHome(
                             iconAlignment = Alignment.TopStart,
                             labelAlignment = androidx.compose.ui.BiasAlignment(-0.32f, -0.30f),
                             labelRotation = -30f,
-                            fontSize = 20.sp,
+                            fontSize = homeLabelSp,
                             textColor = homeTextColor,
                             fontFamily = homeFontFamily,
                             modifier = Modifier.fillMaxSize()
@@ -6982,18 +7010,15 @@ private fun LysPlaceHome(
                             iconAlignment = Alignment.BottomEnd,
                             labelAlignment = androidx.compose.ui.BiasAlignment(0.28f, 0.42f),
                             labelRotation = -26f,
-                            fontSize = 20.sp,
+                            fontSize = homeLabelSp,
                             textColor = homeTextColor,
                             fontFamily = homeFontFamily,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    // Bloco Playlists + Histórico (cúpula)
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .weight(790f)
-                    ) {
+                }
+                val playlistBlock: @Composable (Modifier) -> Unit = { m ->
+                    Box(m) {
                         HomeLiquidGlassButton(
                             label = "PLAYLISTS",
                             defaultIconRes = R.drawable.ic_playlists_default,
@@ -7002,7 +7027,7 @@ private fun LysPlaceHome(
                             shape = RoundedCornerShape(26.dp),
                             iconAlignment = Alignment.TopEnd,
                             labelAlignment = androidx.compose.ui.BiasAlignment(0f, -0.64f),
-                            fontSize = 20.sp,
+                            fontSize = homeLabelSp,
                             textColor = homeTextColor,
                             fontFamily = homeFontFamily,
                             modifier = Modifier.fillMaxSize()
@@ -7015,7 +7040,7 @@ private fun LysPlaceHome(
                             shape = ArchShape(bottomCornerDp = 20f),
                             iconAlignment = Alignment.BottomStart,
                             labelAlignment = androidx.compose.ui.BiasAlignment(0f, 0.10f),
-                            fontSize = 20.sp,
+                            fontSize = homeLabelSp,
                             textColor = homeTextColor,
                             fontFamily = homeFontFamily,
                             modifier = Modifier
@@ -7024,6 +7049,33 @@ private fun LysPlaceHome(
                                 .fillMaxHeight(0.67f)
                                 .padding(bottom = 6.dp)
                         )
+                    }
+                }
+                if (homeLandscape) {
+                    // Horizontal: os dois blocos lado a lado, ocupando toda a altura disponível
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(horizontal = 8.dp)
+                            .padding(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        diagonalBlock(Modifier.weight(1f).fillMaxHeight())
+                        playlistBlock(Modifier.weight(1f).fillMaxHeight())
+                    }
+                } else {
+                    // Vertical: bloco de cima (~47%) + bloco de baixo (~53%)
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(horizontal = 8.dp)
+                            .padding(bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        diagonalBlock(Modifier.fillMaxWidth().weight(725f))
+                        playlistBlock(Modifier.fillMaxWidth().weight(790f))
                     }
                 }
             } else {

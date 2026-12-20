@@ -307,8 +307,18 @@ internal val changelogEntries = listOf(
         version = "O RETORNO DAS SKINS",
         changes = listOf(
             "Skin inspirada no antigo Play Music do google",
+            "Skin inspirada no Apple Music chamada Maçã de Newton (você vai entender a piada)",
+            "Skin NyxT de volta: Quase funcional dessa vez",
             "Correção no efeito Deslizar {sli}",
-            "Adição dos novos metadados na letra compartilhadas"
+            "Adição dos novos metadados na letra compartilhadas",
+            "Novos minigames: JOGO DA MEMÓRIA e QUEBRA-CABEÇA",
+            "Novo efeito de palavra: CORAÇÕES FLUTUANTES {lov}.",
+            "Novas waveforms.",
+            "Novas formas de compartilhamento de música e letra.",
+            "Novo live wallpaper simples baseado na capa da música atual.",
+            "Mudanças gerais de UI.",
+            "Widget de controle de wallpaper",
+            "Widget de mídia"
         )
    ),
    ChangelogEntry(
@@ -884,7 +894,7 @@ internal fun ChangelogPage() {
                     .padding(16.dp)
             ) {
                 Text(
-                    "v${e.version}  ·  code ${e.code}",
+                    "${e.version}  ·  code ${e.code}",
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = settingsTextColor()

@@ -197,7 +197,7 @@ internal fun ChangelogOnUpdateDialog() {
                     entries.forEach { e ->
                         list += {
                             Text(
-                                "v${e.version}", fontSize = 15.sp, color = onSurface,
+                                "${e.version}", fontSize = 15.sp, color = onSurface,
                                 modifier = Modifier.padding(bottom = 4.dp)
                             )
                         }

@@ -1,0 +1,25 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="horizontal" android:gravity="center_vertical" android:padding="9dp"
+    android:background="@drawable/widget_glass_bg">
+    <ImageView android:id="@+id/music_cover" android:layout_width="58dp" android:layout_height="58dp"
+        android:scaleType="centerCrop" android:src="@drawable/ic_launcher_foreground" android:contentDescription="Capa do álbum" />
+    <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+        android:orientation="vertical" android:gravity="center_vertical" android:paddingStart="10dp" android:paddingEnd="2dp">
+        <TextView android:id="@+id/music_title" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="Nenhuma música" android:textColor="#FFFFFF" android:textSize="14sp" android:textStyle="bold"
+            android:maxLines="1" android:ellipsize="end" />
+        <TextView android:id="@+id/music_artist" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="Abra o Lyron para reproduzir" android:textColor="#D9FFFFFF" android:textSize="12sp"
+            android:maxLines="1" android:ellipsize="end" />
+    </LinearLayout>
+    <ImageButton android:id="@+id/music_previous" android:layout_width="42dp" android:layout_height="48dp"
+        android:background="@android:color/transparent" android:contentDescription="Anterior"
+        android:src="@android:drawable/ic_media_previous" android:tint="#FFFFFF" />
+    <ImageButton android:id="@+id/music_toggle" android:layout_width="46dp" android:layout_height="48dp"
+        android:background="@android:color/transparent" android:contentDescription="Reproduzir ou pausar"
+        android:src="@android:drawable/ic_media_play" android:tint="#FFFFFF" />
+    <ImageButton android:id="@+id/music_next" android:layout_width="42dp" android:layout_height="48dp"
+        android:background="@android:color/transparent" android:contentDescription="Próxima"
+        android:src="@android:drawable/ic_media_next" android:tint="#FFFFFF" />
+</LinearLayout>

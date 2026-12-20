@@ -1361,6 +1361,54 @@ class LyricFxPainter {
     }
 
     // ---------------------------------------------------------------------------------------------
+    // {lov} Corações flutuantes a partir da palavra
+    // ---------------------------------------------------------------------------------------------
+
+    /** Corações sobem continuamente a partir da palavra, com balanço lateral e fade suave. */
+    fun drawFloatingHearts(
+        c: Canvas,
+        l: Float, t: Float, r: Float, b: Float,
+        elapsedMs: Float,
+        seed: Int,
+        density: Float,
+        alpha: Float = 1f
+    ) {
+        if (elapsedMs < 0f || alpha <= 0.01f) return
+        val d = density
+        val bw = (r - l).coerceAtLeast(8f * d)
+        val bh = (b - t).coerceAtLeast(8f * d)
+        val cycle = 1900f
+        val heart = path
+        for (i in 0 until 9) {
+            val phase = ((elapsedMs + hash01(seed, i * 7 + 1) * cycle) % cycle) / cycle
+            val rise = phase * (bh * 1.65f + 45f * d)
+            val xBase = l + bw * (0.12f + 0.76f * hash01(seed, i * 7 + 2))
+            val x = xBase + sin(elapsedMs / (210f + hash01(seed, i * 7 + 3) * 170f) + i * 1.7f) * bw * 0.08f
+            val y = b - rise
+            if (y < t - 25f * d || y > b + 4f * d) continue
+            val fade = (smooth(phase / 0.14f) * (1f - smooth((phase - 0.72f) / 0.28f))).coerceIn(0f, 1f)
+            val size = (5.5f + 5f * hash01(seed, i * 7 + 4)) * d * (0.72f + 0.28f * sin(phase * 3.1415927f))
+            val color = when (i % 3) { 0 -> 0xFFFF5C8A; 1 -> 0xFFFF8FB1; else -> 0xFFFFD1E0 }
+            heart.reset()
+            heart.moveTo(0f, size * 0.92f)
+            heart.cubicTo(-size * 1.45f, size * 0.05f, -size * 1.05f, -size * 0.95f, -size * 0.42f, -size * 0.78f)
+            heart.cubicTo(-size * 0.12f, -size * 0.70f, 0f, -size * 0.38f, 0f, -size * 0.18f)
+            heart.cubicTo(0f, -size * 0.38f, size * 0.12f, -size * 0.70f, size * 0.42f, -size * 0.78f)
+            heart.cubicTo(size * 1.05f, -size * 0.95f, size * 1.45f, size * 0.05f, 0f, size * 0.92f)
+            heart.close()
+            c.save()
+            c.translate(x, y)
+            c.rotate((hash01(seed, i * 7 + 5) - 0.5f) * 24f + sin(elapsedMs / 430f + i) * 9f)
+            fill(rgba(color.toInt(), alpha * fade * 0.92f))
+            c.drawPath(heart, p)
+            fill(rgba(0xFFFFFF, alpha * fade * 0.68f))
+            c.drawCircle(-size * 0.38f, -size * 0.42f, size * 0.12f, p)
+            c.restore()
+        }
+        p.shader = null
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // {dnd} Dentes-de-leão no canto de baixo, soltando sementes (o "papus") ao vento
     // ---------------------------------------------------------------------------------------------
 

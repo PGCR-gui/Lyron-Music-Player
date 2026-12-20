@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity() {
     private var retrospectivePeriod by mutableStateOf<String?>(null)
 
     companion object {
+        private const val STATE_SHOW_SPLASH = "main_activity_show_splash"
         const val EXTRA_OPEN_NOW_PLAYING = "com.tolete.player.extra.OPEN_NOW_PLAYING"
         const val EXTRA_OPEN_NOW_PLAYING_TRACK_ID = "com.tolete.player.extra.OPEN_NOW_PLAYING_TRACK_ID"
     }
@@ -524,10 +525,9 @@ class MainActivity : ComponentActivity() {
             com.tolete.player.scrobble.RetrospectiveReminder.checkAndNotify(this)
         } catch (_: Exception) { }
 
-        // Preferência de splash lida antes do primeiro frame (evita side-effect na composição)
-        if (!getSharedPreferences("tolete", MODE_PRIVATE).getBoolean("splash_enabled", true)) {
-            showSplash = false
-        }
+        // Mantém a splash concluída após recriações; a rotação é tratada pelo manifesto.
+        showSplash = savedInstanceState?.getBoolean(STATE_SHOW_SPLASH)
+            ?: getSharedPreferences("tolete", MODE_PRIVATE).getBoolean("splash_enabled", true)
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
@@ -606,6 +606,11 @@ class MainActivity : ComponentActivity() {
                 if (!isFinishing) prewarmViewModel()
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(STATE_SHOW_SPLASH, showSplash)
+        super.onSaveInstanceState(outState)
     }
 
     private fun prewarmViewModel() {

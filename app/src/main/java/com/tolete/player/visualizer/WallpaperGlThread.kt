@@ -32,7 +32,8 @@ import java.util.concurrent.TimeUnit
  */
 internal class WallpaperGlThread(
     private val context: Context,
-    private val holder: SurfaceHolder
+    private val holder: SurfaceHolder,
+    private val coverMode: Boolean = false
 ) : Thread("LyronWallpaperGL") {
 
     private companion object {
@@ -124,6 +125,7 @@ void main() {
     private var texW = 0
     private var texH = 0
     private var idleDirty = true
+    private var coverStamp = ""
 
     // ---------- transições foto <-> visual ----------
     /** O último quadro desenhado foi do visual? (false = foto ou nada ainda) */
@@ -171,6 +173,15 @@ void main() {
             val resized = updateSize()
 
             val playing = PlaybackService.isPlayingNow
+            if (coverMode) {
+                if (milk != null) releaseMilk()
+                stopAudio()
+                val coverPath = PlaybackService.currentArtworkPath?.takeIf { File(it).isFile }
+                if (playing && coverPath != null) drawCoverImage(coverPath)
+                else drawIdleIfNeeded(resized)
+                pause(if (playing) 500 else 1_000)
+                continue
+            }
             if (playing) lastPlayingAt = now
             val showVisual = !milkFailed &&
                 (playing || (milk != null && now - lastPlayingAt < IDLE_GRACE_MS))
@@ -193,6 +204,19 @@ void main() {
                 pause(500)
             }
         }
+    }
+
+    private fun drawCoverImage(path: String) {
+        val file = File(path)
+        val stamp = "$path:${file.lastModified()}:${file.length()}"
+        if (stamp != coverStamp) {
+            loadTexture(path)
+            texStamp = "cover:$stamp"
+            coverStamp = stamp
+        }
+        drawImage(overlay = false, alpha = 1f)
+        EGL14.eglSwapBuffers(eglDisplay, eglSurface)
+        idleDirty = true
     }
 
     // ---------- visual (projectM) ----------
@@ -345,10 +369,13 @@ void main() {
     }
 
     /** Abre a foto do usuário ou, se não houver, a foto padrão que vem dentro do app. */
-    private fun openImage(path: String?): InputStream? = try {
-        if (path == null) context.assets.open(WallpaperPrefs.DEFAULT_ASSET) else File(path).inputStream()
-    } catch (_: Exception) {
-        null
+    private fun openImage(path: String?): InputStream? {
+        if (path != null) return try { File(path).inputStream() } catch (_: Exception) { null }
+        try { return context.assets.open(WallpaperPrefs.DEFAULT_ASSET) } catch (_: Exception) { }
+        val splashId = context.resources.getIdentifier("app_icon_splash", "drawable", context.packageName)
+        return try {
+            context.resources.openRawResource(if (splashId != 0) splashId else com.tolete.player.R.drawable.ic_dashboard_foreground)
+        } catch (_: Exception) { null }
     }
 
     private fun ensureImageGl() {

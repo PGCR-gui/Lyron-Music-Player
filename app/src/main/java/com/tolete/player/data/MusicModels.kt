@@ -128,7 +128,9 @@ enum class LyricAnimation {
     /** Glitch só na palavra: tremida digital, divisão RGB e blocos corrompidos. */
     BUG,
     /** Água escorrendo da palavra, como uma torneira ou cachoeira. */
-    WAT
+    WAT,
+    /** Corações flutuantes que sobem a partir da palavra. */
+    LOV
 }
 
 /**

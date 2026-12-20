@@ -2,4 +2,6 @@
 <resources>
     <string name="wallpaper_label">Lyron Music Player</string>
     <string name="wallpaper_description">Presets do visualizador enquanto a música toca; sua foto quando nada está tocando.</string>
+    <string name="cover_wallpaper_label">Lyron — capa da música</string>
+    <string name="cover_wallpaper_description">Mostra a capa da faixa durante a reprodução e sua foto quando o player está parado.</string>
 </resources>

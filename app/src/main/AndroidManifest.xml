@@ -55,6 +55,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden"
             android:theme="@style/AppTheme">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -258,6 +259,28 @@
                 android:name="android.service.wallpaper"
                 android:resource="@xml/lyron_wallpaper" />
         </service>
+
+        <service
+            android:name=".CoverWallpaperService"
+            android:exported="true"
+            android:label="@string/cover_wallpaper_label"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/cover_wallpaper" />
+        </service>
+
+        <receiver android:name=".WallpaperWidgetProvider" android:exported="true" android:label="Papel de parede">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_wallpaper_info" />
+        </receiver>
+        <receiver android:name=".MusicWidgetProvider" android:exported="true" android:label="Reprodução">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_music_info" />
+        </receiver>
 
     </application>
 </manifest>

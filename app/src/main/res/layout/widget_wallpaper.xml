@@ -1,0 +1,14 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="horizontal" android:gravity="center_vertical"
+    android:padding="10dp" android:background="@drawable/widget_glass_bg">
+    <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+        android:text="Papel de parede" android:textColor="#FFFFFF" android:textSize="14sp" android:textStyle="bold"
+        android:gravity="center_vertical" android:paddingStart="4dp" />
+    <Button android:id="@+id/wallpaper_next" android:layout_width="wrap_content" android:layout_height="48dp"
+        android:background="@android:color/transparent" android:text="Próximo" android:textColor="#FFFFFF"
+        android:contentDescription="Próximo preset" />
+    <Button android:id="@+id/wallpaper_lock" android:layout_width="wrap_content" android:layout_height="48dp"
+        android:background="@android:color/transparent" android:text="Travar" android:textColor="#FFFFFF"
+        android:contentDescription="Travar preset atual" />
+</LinearLayout>

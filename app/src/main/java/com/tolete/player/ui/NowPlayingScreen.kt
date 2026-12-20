@@ -3,6 +3,7 @@ package com.tolete.player.ui
 import android.content.Intent
 import com.tolete.player.LyricsPopupOverlay
 import com.tolete.player.LyricSlideFx
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.positionInWindow
 
 import androidx.compose.material3.RadioButton
@@ -830,6 +831,7 @@ fun NowPlayingScreen(
     var showExactJump by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
+    var showShareAudioDialog by remember { mutableStateOf(false) }
     val nowPlayingMenuScrollState = rememberScrollState()
     var showTechDetails by remember { mutableStateOf(false) }
     var techPillShowsPreset by remember(track.id) { mutableStateOf(false) }
@@ -1300,13 +1302,14 @@ fun NowPlayingScreen(
     }
 
     val layout = rememberLayoutScale()
-    val hPad = if (layout.compact) 14.dp else layout.dp(24)
-    val titleSp = if (layout.compact) 20.sp else layout.sp(24)
-    val artistSp = if (layout.compact) 14.sp else layout.sp(16)
-    val playBtn = if (layout.compact) 56.dp else layout.dp(64)
-    val sideBtn = if (layout.compact) 44.dp else layout.dp(52)
-    val iconSm = if (layout.compact) 36.dp else layout.dp(40)
-    val topBarH = if (layout.compact) 48.dp else 56.dp
+    val isLandscape = layout.widthDp > layout.heightDp
+    val hPad = when { isLandscape -> 10.dp; layout.compact -> 14.dp; else -> layout.dp(24) }
+    val titleSp = when { isLandscape -> 17.sp; layout.compact -> 20.sp; else -> layout.sp(24) }
+    val artistSp = when { isLandscape -> 12.sp; layout.compact -> 14.sp; else -> layout.sp(16) }
+    val playBtn = when { isLandscape -> 48.dp; layout.compact -> 56.dp; else -> layout.dp(64) }
+    val sideBtn = when { isLandscape -> 38.dp; layout.compact -> 44.dp; else -> layout.dp(52) }
+    val iconSm = when { isLandscape -> 30.dp; layout.compact -> 36.dp; else -> layout.dp(40) }
+    val topBarH = when { isLandscape -> 40.dp; layout.compact -> 48.dp; else -> 56.dp }
 
     val playerMenuBackdrop = rememberGraphicsLayer()
     var playerMenuBackdropOrigin by remember {
@@ -1463,6 +1466,13 @@ fun NowPlayingScreen(
                             )
                         }
                         LensMenuItem(
+                            text = { Text("Compartilhar música", color = MaterialTheme.colorScheme.onSurface) },
+                            onClick = {
+                                showMenu = false
+                                showShareAudioDialog = true
+                            }
+                        )
+                        LensMenuItem(
                             text = {
                                 Text("Adicionar a uma playlist", color = MaterialTheme.colorScheme.onSurface)
                             },
@@ -1563,6 +1573,17 @@ fun NowPlayingScreen(
                                         pendingLyricsContribution = linesForShare
                                         showLyricsContributionDialog = true
                                     }
+                                }
+                            }
+                        )
+                        LensMenuItem(
+                            text = { Text("Compartilhar letra completa em ZIP (.lrc + .txt)", color = MaterialTheme.colorScheme.onSurface) },
+                            onClick = {
+                                showMenu = false
+                                scope.launch {
+                                    val lines = lyrics.takeIf { current -> current.any { it.text.isNotBlank() || it.words.any { w -> w.text.isNotBlank() } } }
+                                        ?: try { loadLyrics().also { if (it.isNotEmpty()) lyrics = it } } catch (_: Exception) { emptyList() }
+                                    TrackShareHelper.shareLyricsZip(context, track, lines)
                                 }
                             }
                         )
@@ -1674,7 +1695,9 @@ fun NowPlayingScreen(
                 }
             }
 
-            // Informações técnicas (clicável)
+
+            // ── Blocos reutilizados pelo layout vertical e pelo horizontal ──
+            val pillContent: @Composable () -> Unit = {
             val info = technicalInfo(track)
             val codecRes = codecDrawableRes(track.codec)
             val infoPillModifier = Modifier
@@ -1762,20 +1785,9 @@ fun NowPlayingScreen(
                     }
                 }
             }
+            }
 
-            // Capa + letra. A letra ocupa todo o espaço entre a capa e o título
-            // e fica centralizada nele (sobra espaço para 2 linhas quando a frase é longa).
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                val topPadding = if (layout.compact) 4.dp else 8.dp
-                val lyricsMinHeight = if (layout.compact) 48.dp else 72.dp
-                // Em telas baixas limita a capa para sobrar espaço a título/controles
-                val maxArt = if (layout.compact) maxHeight * 0.42f else maxHeight - lyricsMinHeight - topPadding
-                val side = maxOf(minOf(maxWidth, maxArt), if (layout.compact) 96.dp else 120.dp)
-
-                Column(
-                    Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
+            val coverBox: @Composable (androidx.compose.ui.unit.Dp, androidx.compose.ui.unit.Dp) -> Unit = { side, topPadding ->
                     Box(
                         Modifier
                             .padding(top = topPadding)
@@ -1971,12 +1983,12 @@ fun NowPlayingScreen(
                             )
                         }
                     }
+            }
 
-                    // Letra — palavra-a-palavra quando houver sync; senão linha inteira
+            val lyricsBox: @Composable (Modifier) -> Unit = { mod ->
                     Box(
-                        Modifier
+                        mod
                             .fillMaxWidth()
-                            .weight(1f)
                             .clickable(enabled = lyrics.isNotEmpty()) { showFullLyrics = true },
                         contentAlignment = Alignment.Center
                     ) {
@@ -2136,15 +2148,15 @@ fun NowPlayingScreen(
                             }
                         }
                     }
-                }
             }
 
+            val titleBlock: @Composable () -> Unit = {
             // Título em uma linha; se for longo, rola (marquee)
             Text(
                 track.title,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = if (layout.compact) 2.dp else 4.dp)
+                    .padding(top = if (isLandscape) 0.dp else if (layout.compact) 2.dp else 4.dp)
                     .clickable { onOpenContainingFolder() }
                     .basicMarquee(
                         iterations = Int.MAX_VALUE,
@@ -2152,7 +2164,7 @@ fun NowPlayingScreen(
                         initialDelayMillis = 1200,
                         velocity = 40.dp
                     ),
-                fontSize = titleSp,
+                fontSize = if (isLandscape) 24.sp else titleSp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
@@ -2160,7 +2172,7 @@ fun NowPlayingScreen(
                 softWrap = false,
                 color = Color.White
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(if (isLandscape) 6.dp else 10.dp))
             // Artista com ícone
             Row(
                 Modifier
@@ -2181,7 +2193,7 @@ fun NowPlayingScreen(
                 Spacer(Modifier.width(6.dp))
                 Text(
                     track.artist,
-                    fontSize = 16.sp,
+                    fontSize = if (isLandscape) 15.sp else 16.sp,
                     fontWeight = FontWeight.Medium,
                     color = Color.White.copy(alpha = 0.9f),
                     maxLines = 1,
@@ -2209,7 +2221,7 @@ fun NowPlayingScreen(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(bottom = if (layout.compact) 6.dp else 12.dp)
+                    .padding(bottom = if (isLandscape) 4.dp else if (layout.compact) 6.dp else 12.dp)
                     .clickable(onClick = onOpenAlbum),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
@@ -2223,14 +2235,16 @@ fun NowPlayingScreen(
                 Spacer(Modifier.width(6.dp))
                 Text(
                     track.album,
-                    fontSize = 16.sp,
+                    fontSize = if (isLandscape) 15.sp else 16.sp,
                     fontWeight = FontWeight.Medium,
                     color = Color.White.copy(alpha = 0.9f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            }
 
+            val seekAndControls: @Composable () -> Unit = {
             SeekBar(
                 fraction = fraction,
                 accentColor = appColors.accent,
@@ -2362,6 +2376,68 @@ fun NowPlayingScreen(
                         modifier = Modifier.size(24.dp)
                     )
                 }
+            }
+            }
+
+            if (isLandscape) {
+                // Horizontal: capa quadrada grande à esquerda; à direita pílula do codec, letra,
+                // título/artista/álbum, barra de progresso e controles.
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(bottom = 6.dp)) {
+                    val coverTop = 6.dp
+                    val side = minOf(maxHeight - coverTop, maxWidth * 0.48f).coerceAtLeast(96.dp)
+                    Row(Modifier.fillMaxSize()) {
+                        Box(Modifier.width(side).fillMaxHeight()) { coverBox(side, coverTop) }
+                        Spacer(Modifier.width(24.dp))
+                        Column(Modifier.fillMaxHeight().weight(1f)) {
+                            pillContent()
+                            lyricsBox(Modifier.weight(1f))
+                            titleBlock()
+                            seekAndControls()
+                        }
+                    }
+                }
+            } else {
+            pillContent()
+
+            // Capa + letra. A capa usa quase toda a largura (como na versão antiga); a letra
+            // fica no espaço reservado entre a capa e o título.
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val topPadding = if (layout.compact) 4.dp else 8.dp
+                val lyricsMinHeight = if (layout.compact) 48.dp else 72.dp
+                val maxArt = (maxHeight - lyricsMinHeight - topPadding).coerceAtLeast(0.dp)
+                val minArt = if (layout.compact) 96.dp else 120.dp
+                val side = maxOf(minOf(maxWidth, maxArt), minArt)
+
+                Layout(
+                    modifier = Modifier.fillMaxSize(),
+                    content = {
+                        coverBox(side, topPadding)
+                        lyricsBox(Modifier)
+                    }
+                ) { measurables, constraints ->
+                    val width = constraints.maxWidth.coerceAtLeast(1)
+                    val height = constraints.maxHeight.coerceAtLeast(1)
+                    val reserved = lyricsMinHeight.roundToPx()
+                    val firstHeight = (height - reserved).coerceAtLeast(1)
+                    val secondHeight = (height - firstHeight).coerceAtLeast(0)
+                    val first = measurables[0].measure(
+                        androidx.compose.ui.unit.Constraints(maxWidth = width, maxHeight = firstHeight)
+                    )
+                    val second = measurables[1].measure(
+                        androidx.compose.ui.unit.Constraints(
+                            minWidth = width, maxWidth = width,
+                            minHeight = secondHeight, maxHeight = secondHeight
+                        )
+                    )
+                    layout(width, height) {
+                        first.placeRelative(((width - first.width) / 2).coerceAtLeast(0), ((firstHeight - first.height) / 2).coerceAtLeast(0))
+                        second.placeRelative(0, firstHeight)
+                    }
+                }
+            }
+
+            titleBlock()
+            seekAndControls()
             }
         }
 
@@ -2620,6 +2696,29 @@ fun NowPlayingScreen(
                 onTogglePin = onTogglePinQueue,
                 stopAfterId = sleepState.stopAfterId,
                 onStopAfter = { t -> com.tolete.player.SleepTimer.toggleStopAfter(t.id) },
+            )
+        }
+
+        if (showShareAudioDialog) {
+            AppAlertDialog(
+                onDismissRequest = { showShareAudioDialog = false },
+                title = { Text("Compartilhar música") },
+                text = { Text("Escolha o formato de envio. O ZIP pode ajudar com aplicativos que recusam o envio direto de áudio, mas não reduz muito o tamanho de arquivos já comprimidos.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showShareAudioDialog = false
+                        TrackShareHelper.shareAudio(context, track, zip = true)
+                    }) { Text("Compactar em ZIP") }
+                },
+                dismissButton = {
+                    Row {
+                        TextButton(onClick = {
+                            showShareAudioDialog = false
+                            TrackShareHelper.shareAudio(context, track, zip = false)
+                        }) { Text("Direto") }
+                        TextButton(onClick = { showShareAudioDialog = false }) { Text("Cancelar") }
+                    }
+                }
             )
         }
 
@@ -5442,6 +5541,7 @@ internal fun KaraokeWord(
     val isFrz = animation == LyricAnimation.FRZ && effectStarted
     val isBug = animation == LyricAnimation.BUG && effectStarted
     val isWat = animation == LyricAnimation.WAT && effectStarted
+    val isLov = animation == LyricAnimation.LOV && effectStarted
     // {fal} cai, {asc} sobe (ambos para fora da tela) e {crc} quebra no meio — sempre ao completar a palavra.
     val isFal = animation == LyricAnimation.FAL && effectStarted
     val isAsc = animation == LyricAnimation.ASC && effectStarted
@@ -5618,7 +5718,7 @@ internal fun KaraokeWord(
     }
     // Sangrar / queimar: desenhado por cima da palavra pelo motor compartilhado (LyricFxPainter), sem
     // mudar o layout (nada de Canvas com fillMaxWidth, que alargava a palavra e quebrava a linha).
-    val fxPainter = if (isBle || isBur || isFrz || isDiv || isBug || isWat) remember { com.tolete.player.LyricFxPainter() } else null
+    val fxPainter = if (isBle || isBur || isFrz || isDiv || isBug || isWat || isLov) remember { com.tolete.player.LyricFxPainter() } else null
     val fxSeed = text.hashCode()
     val fxModifier = if (fxPainter != null) {
         Modifier.drawWithContent {
@@ -5630,6 +5730,7 @@ internal fun KaraokeWord(
                     isFrz -> fxPainter.drawFreeze(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
                     isBug -> fxPainter.drawWordGlitch(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
                     isWat -> fxPainter.drawWater(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
+                    isLov -> fxPainter.drawFloatingHearts(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
                     isDiv -> fxPainter.drawDivine(
                         cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha
                     )

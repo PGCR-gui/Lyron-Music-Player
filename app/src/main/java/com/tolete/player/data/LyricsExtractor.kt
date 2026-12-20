@@ -581,7 +581,7 @@ object LyricsExtractor {
     }
 
     /** {nt} = "no time": a palavra seguinte NÃO tem tempo (sincronização parcial palavra por palavra). */
-    private val wordMarkerRegex = Regex("\\{(sil|nt|glo|pop|des|ded|eco|zou|zin|sli|typ|fla|vib|rnb|frz|shd|wav|stt|sqh|ble|bur|alt|fal|asc|crc|div|bug|wat)\\}", RegexOption.IGNORE_CASE)
+    private val wordMarkerRegex = Regex("\\{(sil|nt|glo|pop|des|ded|eco|zou|zin|sli|typ|fla|vib|rnb|frz|shd|wav|stt|sqh|ble|bur|alt|fal|asc|crc|div|bug|wat|lov)\\}", RegexOption.IGNORE_CASE)
 
     /** Converte um trecho e seus marcadores em palavras, sem criar timestamps artificiais. */
     private fun appendWordSegment(words: MutableList<LyricWord>, raw: String, timeMs: Long) {
@@ -638,6 +638,7 @@ object LyricsExtractor {
                 "div" -> if (words.isNotEmpty()) words[words.lastIndex] = words.last().copy(animation = LyricAnimation.DIV)
                 "bug" -> if (words.isNotEmpty()) words[words.lastIndex] = words.last().copy(animation = LyricAnimation.BUG)
                 "wat" -> if (words.isNotEmpty()) words[words.lastIndex] = words.last().copy(animation = LyricAnimation.WAT)
+                "lov" -> if (words.isNotEmpty()) words[words.lastIndex] = words.last().copy(animation = LyricAnimation.LOV)
             }
             cursor = match.range.last + 1
         }

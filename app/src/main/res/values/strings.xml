@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Lyron Music Player</string>
-
+    <string name="widget_wallpaper_description">Controla o papel de parede animado</string>
+    <string name="widget_music_description">Controles de reprodução do Lyron</string>
 </resources>

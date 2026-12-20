@@ -97,6 +97,11 @@ class PlaybackService : MediaSessionService() {
         var isPlayingNow: Boolean = false
             private set
 
+        /** Capa local atual em formato de arquivo, acessível ao renderizador do wallpaper. */
+        @Volatile
+        var currentArtworkPath: String? = null
+            private set
+
         /** Aplica velocidade no player ativo. Retorna true se aplicou. */
         @JvmStatic
         fun setSpeed(speed: Float): Boolean {
@@ -912,6 +917,7 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 isPlayingNow = isPlaying
+                notifyMusicWidget()
                 if (isPlaying) consecutiveErrors = 0
                 // Atualiza sessão de áudio (pode mudar após prepare/play)
                 val sid = player.audioSessionId
@@ -926,6 +932,7 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                notifyMusicWidget()
                 val playing = player.isPlaying
                 scheduleIdleStopIfNeeded(playing)
                 scheduleScrobbleNotificationVisibility(effectivelyPlaying(player))
@@ -937,6 +944,7 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                notifyMusicWidget()
                 // Pausou na virada da música por causa do timer ("parar após essa música"): terminou.
                 if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM &&
                     SleepTimer.stopAtEndArmed
@@ -948,6 +956,9 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                notifyMusicWidget()
+                currentArtworkPath = mediaItem?.mediaMetadata?.artworkUri
+                    ?.takeIf { it.scheme == "file" }?.path
                 SleepTimer.onTransition(reason)
                 val wasDsf = currentTrackIsDsf
                 currentTrackIsDsf = isDsfMediaItem(mediaItem)
@@ -987,6 +998,11 @@ class PlaybackService : MediaSessionService() {
                     }
                     player.volume = 1f
                 }
+            }
+
+            override fun onMediaMetadataChanged(mediaMetadata: androidx.media3.common.MediaMetadata) {
+                currentArtworkPath = mediaMetadata.artworkUri?.takeIf { it.scheme == "file" }?.path
+                notifyMusicWidget()
             }
 
             override fun onPositionDiscontinuity(
@@ -1175,6 +1191,7 @@ class PlaybackService : MediaSessionService() {
                 scrobbleNotificationHidden = false
                 scrobbleTick.value++
             }
+
             return
         }
         if (scrobbleNotificationHidden || scrobblePauseHideJob?.isActive == true) return
@@ -1724,6 +1741,14 @@ class PlaybackService : MediaSessionService() {
             }
         }
         return true
+    }
+
+    private fun notifyMusicWidget() {
+        try {
+            sendBroadcast(Intent(this, MusicWidgetProvider::class.java).setAction(MusicWidgetProvider.ACTION_REFRESH))
+        } catch (e: Exception) {
+            android.util.Log.w("PlaybackService", "Não foi possível notificar o widget de música", e)
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =

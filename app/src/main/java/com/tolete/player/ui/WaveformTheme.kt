@@ -40,7 +40,7 @@ import kotlin.math.sin
 enum class WaveformTheme(val label: String, val description: String) {
     BARS("Barras", "Barras na cor de destaque do tema (padrão)."),
     EQUALIZER("Equalizador", "Blocos empilhados estilo analisador de espectro (LED), na cor do tema."),
-    MULTICOLOR("Multicolor", "Linhas finas em degradê de azul‑petróleo, verde e laranja."),
+    MULTICOLOR("Multicolor", "Linhas finas em degradê derivado da cor de destaque do tema."),
     SILHOUETTE("Silhueta", "Silhueta suave em camadas, na cor dominante do tema."),
     MESH("Malha", "Fitas entrelaçadas de linhas finas, na cor dominante do tema."),
     SPIKES("Pulso", "Linhas verticais finas e densas, com núcleo mais claro, na cor do tema."),
@@ -48,7 +48,10 @@ enum class WaveformTheme(val label: String, val description: String) {
     STUDIO("Estúdio", "Forma de onda cheia com bordas irregulares, estilo editor de áudio."),
     HILLS("Colinas", "Duas camadas de colinas sobrepostas, apoiadas na base, na cor do tema."),
     MIRROR("Espelho", "Metade de cima clara e metade de baixo sólida, como reflexo."),
-    STRIPES("Listras", "Listras verticais em camadas translúcidas, na cor do tema.");
+    STRIPES("Listras", "Listras verticais em camadas translúcidas, na cor do tema."),
+    AURORA("Aurora", "Ondas preenchidas em camadas e gradiente derivado da cor do tema."),
+    DOT_MATRIX("Matriz de pontos", "Pontos espelhados com cores derivadas da cor do tema."),
+    NEON("Neon", "Picos luminosos em degradê baseado na cor de destaque do tema.");
 
     companion object {
         fun fromName(name: String?): WaveformTheme =
@@ -60,29 +63,6 @@ internal val LocalWaveformTheme = compositionLocalOf { WaveformTheme.BARS }
 
 /** Fração da altura do quadro ocupada pela barra mais alta (< 1 deixa folga e evita "estourar"). */
 private const val AMP_SCALE = 0.82f
-
-private val MULTI_STOPS: List<Pair<Float, Color>> = listOf(
-    0.00f to Color(0xFF3FA7C4),
-    0.30f to Color(0xFF3DB5A0),
-    0.50f to Color(0xFF9BC9A6),
-    0.62f to Color(0xFFE6B891),
-    0.82f to Color(0xFFE0916A),
-    1.00f to Color(0xFFD9805F)
-)
-
-/** Cor do degradê multicolor em [t] (0..1, da esquerda para a direita). */
-internal fun multicolorAt(t: Float): Color {
-    val x = t.coerceIn(0f, 1f)
-    for (i in 0 until MULTI_STOPS.size - 1) {
-        val (p0, c0) = MULTI_STOPS[i]
-        val (p1, c1) = MULTI_STOPS[i + 1]
-        if (x <= p1) {
-            val f = if (p1 > p0) ((x - p0) / (p1 - p0)).coerceIn(0f, 1f) else 0f
-            return lerp(c0, c1, f)
-        }
-    }
-    return MULTI_STOPS.last().second
-}
 
 private fun smoothAmps(src: FloatArray, passes: Int): FloatArray {
     var cur = src
@@ -119,7 +99,7 @@ internal fun DrawScope.drawWaveAmps(
     when (theme) {
         WaveformTheme.BARS -> drawBarsTheme(amps, selL, selR, accent, offColor, barW, gap, minH)
         WaveformTheme.EQUALIZER -> drawEqualizerTheme(amps, selL, selR, accent, offColor, barW, gap, minH)
-        WaveformTheme.MULTICOLOR -> drawMulticolorTheme(amps, selL, selR, offColor, barW, gap, minH)
+        WaveformTheme.MULTICOLOR -> drawMulticolorTheme(amps, selL, selR, accent, offColor, barW, gap, minH)
         WaveformTheme.SILHOUETTE -> drawSilhouetteTheme(amps, selL, selR, accent, offColor)
         WaveformTheme.MESH -> drawMeshTheme(amps, selL, selR, accent, offColor)
         WaveformTheme.SPIKES -> drawSpikesTheme(amps, selL, selR, accent, offColor, barW, gap, minH)
@@ -128,6 +108,99 @@ internal fun DrawScope.drawWaveAmps(
         WaveformTheme.HILLS -> drawHillsTheme(amps, selL, selR, accent, offColor)
         WaveformTheme.MIRROR -> drawMirrorTheme(amps, selL, selR, accent, offColor)
         WaveformTheme.STRIPES -> drawStripesTheme(amps, selL, selR, accent, offColor, barW, gap, minH)
+        WaveformTheme.AURORA -> drawAuroraTheme(amps, selL, selR, accent, offColor)
+        WaveformTheme.DOT_MATRIX -> drawDotMatrixTheme(amps, selL, selR, accent, offColor)
+        WaveformTheme.NEON -> drawNeonTheme(amps, selL, selR, accent, offColor, barW, gap, minH)
+    }
+}
+
+/** Paleta análoga/triádica que conserva a identidade cromática do accent atual. */
+private fun themeColorAt(accent: Color, t: Float): Color {
+    val r = accent.red
+    val g = accent.green
+    val b = accent.blue
+    val hi = max(r, max(g, b))
+    val lo = min(r, min(g, b))
+    val d = hi - lo
+    var hue = when {
+        d <= 0.0001f -> 0f
+        hi == r -> 60f * (((g - b) / d) % 6f)
+        hi == g -> 60f * ((b - r) / d + 2f)
+        else -> 60f * ((r - g) / d + 4f)
+    }
+    if (hue < 0f) hue += 360f
+    val saturation = (if (hi <= 0.0001f) 0.72f else d / hi).coerceIn(0.58f, 0.92f)
+    val value = max(hi, 0.88f)
+    return Color.hsv((hue + 300f * t.coerceIn(0f, 1f)) % 360f, saturation, value, accent.alpha)
+}
+
+private fun themeGradient(accent: Color, alpha: Float = 1f) =
+    androidx.compose.ui.graphics.Brush.horizontalGradient(
+        colors = List(7) { i -> themeColorAt(accent, i / 6f).copy(alpha = alpha) }
+    )
+
+/** Forma cheia em camadas, com brilho cromático variando pelo tema. */
+private fun DrawScope.drawAuroraTheme(amps: FloatArray, selL: Float, selR: Float, accent: Color, off: Color) {
+    val n = amps.size
+    val w = size.width
+    val mid = size.height / 2f
+    val step = w / n
+    val sm = smoothAmps(amps, 2)
+    for (layer in 2 downTo 0) {
+        val scale = floatArrayOf(1f, 0.72f, 0.46f)[layer]
+        val p = Path().apply {
+            moveTo(0f, mid - sm[0] * size.height * AMP_SCALE * scale / 2f)
+            for (i in 0 until n) lineTo((i + 0.5f) * step, mid - sm[i] * size.height * AMP_SCALE * scale / 2f)
+            lineTo(w, mid - sm.last() * size.height * AMP_SCALE * scale / 2f)
+            for (i in n - 1 downTo 0) lineTo((i + 0.5f) * step, mid + sm[i] * size.height * AMP_SCALE * scale / 2f)
+            lineTo(0f, mid + sm[0] * size.height * AMP_SCALE * scale / 2f)
+            close()
+        }
+        splitBySelection(selL, selR,
+            drawIn = { drawPath(p, themeGradient(accent, floatArrayOf(0.30f, 0.58f, 0.96f)[layer])) },
+            drawOut = { drawPath(p, off.copy(alpha = off.alpha * floatArrayOf(0.35f, 0.55f, 0.75f)[layer])) }
+        )
+    }
+}
+
+/** Grade pontilhada espelhada, baseada nas amplitudes reais da faixa. */
+private fun DrawScope.drawDotMatrixTheme(amps: FloatArray, selL: Float, selR: Float, accent: Color, off: Color) {
+    val pitch = 4.dp.toPx().coerceAtLeast(3f)
+    val radius = (pitch * 0.24f).coerceAtLeast(0.8f)
+    val mid = size.height / 2f
+    val step = size.width / amps.size
+    val rows = (size.height * AMP_SCALE / pitch / 2f).toInt().coerceAtLeast(1)
+    for (i in amps.indices) {
+        val x = (i + 0.5f) * step
+        val hRows = (amps[i].coerceIn(0f, 1f) * rows).toInt().coerceAtLeast(1)
+        val on = x in selL..selR
+        val color = if (on) themeColorAt(accent, x / size.width) else off
+        for (row in 0 until hRows) {
+            val y = (row + 0.5f) * pitch
+            val fade = 1f - row.toFloat() / (rows + 1)
+            drawCircle(color.copy(alpha = color.alpha * (if (on) 0.72f + 0.28f * fade else 1f)), radius, Offset(x, mid - y))
+            drawCircle(color.copy(alpha = color.alpha * (if (on) 0.72f + 0.28f * fade else 1f)), radius, Offset(x, mid + y))
+        }
+    }
+}
+
+/** Picos finos com halo discreto, no estilo neon da referência. */
+private fun DrawScope.drawNeonTheme(
+    amps: FloatArray, selL: Float, selR: Float, accent: Color, off: Color,
+    barW: Float, gap: Float, minH: Float
+) {
+    val mid = size.height / 2f
+    val colW = barW + gap
+    val lineW = max(1f, barW * 0.48f)
+    for (i in amps.indices) {
+        val x = i * colW + barW / 2f
+        val h = max(minH, amps[i] * size.height * AMP_SCALE)
+        val on = x in selL..selR
+        val c = if (on) themeColorAt(accent, x / size.width) else off
+        val top = Offset(x, mid - h / 2f)
+        val bottom = Offset(x, mid + h / 2f)
+        if (on) drawLine(c.copy(alpha = 0.20f), top, bottom, lineW * 3f, StrokeCap.Round)
+        drawLine(c, top, bottom, lineW, StrokeCap.Round)
     }
 }
 
@@ -193,7 +266,7 @@ private fun DrawScope.drawEqualizerTheme(
 }
 
 private fun DrawScope.drawMulticolorTheme(
-    amps: FloatArray, selL: Float, selR: Float, off: Color,
+    amps: FloatArray, selL: Float, selR: Float, accent: Color, off: Color,
     barW: Float, gap: Float, minH: Float
 ) {
     val colW = barW + gap
@@ -203,7 +276,7 @@ private fun DrawScope.drawMulticolorTheme(
     for (i in amps.indices) {
         val h = max(minH, amps[i] * size.height * AMP_SCALE)
         val x = i * colW + barW / 2f
-        val base = multicolorAt(x / w)
+        val base = themeColorAt(accent, x / w)
         val inSel = x in selL..selR
         if (inSel) {
             // brilho suave por baixo + linha fina por cima
