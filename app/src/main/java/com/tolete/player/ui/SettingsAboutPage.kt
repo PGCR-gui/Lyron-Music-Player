@@ -310,7 +310,7 @@ internal val changelogEntries = listOf(
             "Wallpaper melhorado para se tornar mais abrangente (requer mais permissões)",
             "Nova skin --> MAÇÃ DE BOLSO",
             "Correção em toques fantasmas nas demais skins",
-            "Adicionado navegador em gerenciador de arquivos"
+            "Adicionado navegador em gerenciador de espaço"
         )
    ),
    ChangelogEntry(
