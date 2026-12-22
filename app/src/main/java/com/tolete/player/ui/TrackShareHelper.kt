@@ -23,9 +23,10 @@ object TrackShareHelper {
                     ?: "${safe(track.artist)} - ${safe(track.title)}.audio"
                 val uri: Uri
                 val mime: String
+                var temporaryFile: File? = null
                 if (zip) {
                     val dir = File(context.cacheDir, "share").apply { mkdirs() }
-                    val out = File(dir, "${safe(track.artist)} - ${safe(track.title)}.zip")
+                    val out = File(dir, "${safe(track.artist)} - ${safe(track.title)} - ${System.currentTimeMillis()}.zip")
                     resolver.openInputStream(source)?.use { input ->
                         ZipOutputStream(out.outputStream().buffered()).use { zos ->
                             zos.putNextEntry(ZipEntry(fileName))
@@ -33,6 +34,7 @@ object TrackShareHelper {
                             zos.closeEntry()
                         }
                     } ?: throw IllegalStateException("Não foi possível ler o arquivo de áudio")
+                    temporaryFile = out
                     uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", out)
                     mime = "application/zip"
                 } else {
@@ -48,8 +50,12 @@ object TrackShareHelper {
                     clipData = ClipData.newUri(resolver, track.title, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                context.startActivity(Intent.createChooser(share, if (zip) "Compartilhar música em ZIP" else "Compartilhar música")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+                ShareTempFiles.launchChooser(
+                    context,
+                    share,
+                    if (zip) "Compartilhar música em ZIP" else "Compartilhar música",
+                    listOfNotNull(temporaryFile)
+                )
             } catch (e: Exception) {
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     Toast.makeText(context, "Não foi possível compartilhar: ${e.localizedMessage ?: "erro de arquivo"}", Toast.LENGTH_LONG).show()
@@ -98,8 +104,7 @@ object TrackShareHelper {
                     clipData = ClipData.newUri(appContext.contentResolver, "Músicas em ZIP", uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                appContext.startActivity(Intent.createChooser(share, "Compartilhar músicas em ZIP")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+                ShareTempFiles.launchChooser(appContext, share, "Compartilhar músicas em ZIP", listOf(out))
             } catch (e: Exception) {
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     Toast.makeText(appContext, "Não foi possível preparar o ZIP: ${e.localizedMessage ?: "erro de arquivo"}", Toast.LENGTH_LONG).show()
@@ -117,7 +122,10 @@ object TrackShareHelper {
                 val base = "${safe(track.artist)} - ${safe(track.title)}"
                 val lrc = LyricsEmbedder.linesToLrcText(clean)
                 val txt = clean.joinToString("\n") { line -> line.text.ifBlank { line.words.joinToString("") { it.text } } }
-                val out = File(File(context.cacheDir, "share").apply { mkdirs() }, "$base - letra.zip")
+                val out = File(
+                    File(context.cacheDir, "share").apply { mkdirs() },
+                    "$base - letra - ${System.currentTimeMillis()}.zip"
+                )
                 ZipOutputStream(out.outputStream().buffered()).use { zip ->
                     zip.putNextEntry(ZipEntry("$base.lrc")); zip.write(lrc.toByteArray(Charsets.UTF_8)); zip.closeEntry()
                     zip.putNextEntry(ZipEntry("$base.txt")); zip.write(txt.toByteArray(Charsets.UTF_8)); zip.closeEntry()
@@ -130,8 +138,12 @@ object TrackShareHelper {
                     clipData = ClipData.newUri(context.contentResolver, "ZIP da letra", uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                context.startActivity(Intent.createChooser(send, "Compartilhar letra completa (.lrc + .txt)")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+                ShareTempFiles.launchChooser(
+                    context,
+                    send,
+                    "Compartilhar letra completa (.lrc + .txt)",
+                    listOf(out)
+                )
             } catch (e: Exception) {
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     Toast.makeText(context, "Não foi possível preparar o ZIP da letra", Toast.LENGTH_LONG).show()

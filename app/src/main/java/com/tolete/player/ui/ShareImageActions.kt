@@ -116,9 +116,7 @@ object ShareImageActions {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(
-                Intent.createChooser(intent, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
+            ShareTempFiles.launchChooser(context, intent, title, listOf(file))
         } catch (e: Exception) {
             Toast.makeText(context, "Erro ao compartilhar: ${e.message}", Toast.LENGTH_SHORT).show()
         }

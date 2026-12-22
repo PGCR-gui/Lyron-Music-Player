@@ -151,7 +151,8 @@ internal fun AppearancePage(
                 MusicViewModel.AppSkin.CLASSIC to ("Ly's Place" to "Visual atual, com vidro e temas coloridos. O nome surgiu da minha cabeça depois de um surto então nem pergunta."),
                 MusicViewModel.AppSkin.PLAY_MUSIC to ("Play Música" to "Inspirada no antigo Google Play Música, com tema claro ou escuro."),
                 MusicViewModel.AppSkin.NEWTON_APPLE to ("Maçã de Newton" to "Inspirada no Apple Music para iOS, com navegação em que tudo cai antes de abrir."),
-                MusicViewModel.AppSkin.NYXT to ("Nyxt" to "Biblioteca e player em branco e anil, com letras em destaque.")
+                MusicViewModel.AppSkin.NYXT to ("Nyxt" to "Biblioteca e player em branco e anil, com letras em destaque."),
+                MusicViewModel.AppSkin.IPOD to ("Maçã de Bolso" to "Inspirada no iPod clássico: tela LCD, menus em pilha e uma click wheel que gira de verdade.")
             ).forEach { (skin, copy) ->
                 val selected = appSkin == skin
                 Row(
@@ -220,6 +221,15 @@ internal fun AppearancePage(
                         )
                     }
                 }
+            }
+            if (appSkin == MusicViewModel.AppSkin.IPOD) {
+                Text(
+                    "As opções desta skin ficam dentro do próprio aparelho: no menu, vá em Configurações > Cor do dispositivo " +
+                        "(Prata, Preto e os temas coloridos do Ly's Place, com prévia ao girar a roda), Som de clique e Vibração da roda. " +
+                        "Roda: MENU volta, o botão central entra/confirma; segurar MENU volta ao início e segurar o centro, no Tocando agora, abre a tela completa.",
+                    color = settingsTextColor(0.6f), fontSize = 12.sp, lineHeight = 16.sp,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
             }
             Spacer(Modifier.height(20.dp))
         }

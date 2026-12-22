@@ -84,10 +84,16 @@ object LyricsContributionShareHelper {
                 Toast.makeText(context, "Os arquivos desta contribuição não estão mais disponíveis", Toast.LENGTH_LONG).show()
                 return
             }
+            val tempDir = File(context.cacheDir, "share").apply { mkdirs() }
+            val shareId = "${System.currentTimeMillis()}_${contribution.id}"
+            val tempLrc = File(tempDir, "${shareId}_${contribution.lrcFile.name}")
+            val tempTxt = File(tempDir, "${shareId}_${contribution.txtFile.name}")
+            contribution.lrcFile.copyTo(tempLrc, overwrite = true)
+            contribution.txtFile.copyTo(tempTxt, overwrite = true)
             val authority = "${context.packageName}.updates"
             val uris = arrayListOf(
-                FileProvider.getUriForFile(context, authority, contribution.lrcFile),
-                FileProvider.getUriForFile(context, authority, contribution.txtFile)
+                FileProvider.getUriForFile(context, authority, tempLrc),
+                FileProvider.getUriForFile(context, authority, tempTxt)
             )
             val sendIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
                 type = "text/plain"
@@ -101,10 +107,7 @@ object LyricsContributionShareHelper {
                 }
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(
-                Intent.createChooser(sendIntent, "Compartilhar arquivos de letra")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
+            ShareTempFiles.launchChooser(context, sendIntent, "Compartilhar arquivos de letra", listOf(tempLrc, tempTxt))
         } catch (e: Exception) {
             android.util.Log.e("LyricsContribution", "Falha ao compartilhar contribuição salva", e)
             Toast.makeText(context, "Não foi possível compartilhar esta contribuição", Toast.LENGTH_LONG).show()

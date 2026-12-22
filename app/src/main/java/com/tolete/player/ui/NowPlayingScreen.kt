@@ -1339,7 +1339,7 @@ fun NowPlayingScreen(
                 }
             }
             .background(Color(0xFF0B0B14))
-            .pointerInput(Unit) {}
+            .clickable(interactionSource = null, indication = null, onClick = {})
     ) {
         // Composable isolado: só redesenha quando a capa muda, não a cada tick de posição.
         NowPlayingBlurredBackground(artPath = track.artPath)
@@ -6386,8 +6386,11 @@ internal fun MilkPresetPickerDialog(
                                     putExtra(android.content.Intent.EXTRA_STREAM, uri)
                                     addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 }
-                                context.startActivity(
-                                    android.content.Intent.createChooser(intent, "Exportar presets favoritos")
+                                ShareTempFiles.launchChooser(
+                                    context,
+                                    intent,
+                                    "Exportar presets favoritos",
+                                    listOf(out)
                                 )
                             } catch (e: Exception) {
                                 android.widget.Toast.makeText(

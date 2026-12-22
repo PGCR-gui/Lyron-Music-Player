@@ -172,19 +172,25 @@ void main() {
             }
             val resized = updateSize()
 
-            val playing = PlaybackService.isPlayingNow
+            val lyronPlaying = PlaybackService.isPlayingNow
+            val playing = lyronPlaying
             if (coverMode) {
                 if (milk != null) releaseMilk()
                 stopAudio()
-                val coverPath = PlaybackService.currentArtworkPath?.takeIf { File(it).isFile }
-                if (playing && coverPath != null) drawCoverImage(coverPath)
-                else drawIdleIfNeeded(resized)
+                // Mídia externa tem prioridade quando há uma sessão tocando e o listener foi autorizado.
+                // Sem acesso/capa externa, preserva o comportamento do Lyron.
+                val externalPath = com.tolete.player.ExternalMediaArtwork.currentArtworkPath(context)
+                val coverPath = externalPath?.takeIf { File(it).isFile }
+                    ?: PlaybackService.currentArtworkPath?.takeIf { playing && File(it).isFile }
+                if (coverPath != null) drawCoverImage(coverPath) else drawIdleIfNeeded(resized)
                 pause(if (playing) 500 else 1_000)
                 continue
             }
-            if (playing) lastPlayingAt = now
+            // Áudio de outros apps (opcional): o visual reage também quando outro app está tocando.
+            val playingAny = lyronPlaying || (externalEnabled(now) && AudioTap.externalSounding())
+            if (playingAny) lastPlayingAt = now
             val showVisual = !milkFailed &&
-                (playing || (milk != null && now - lastPlayingAt < IDLE_GRACE_MS))
+                (playingAny || (milk != null && now - lastPlayingAt < IDLE_GRACE_MS))
 
             if (showVisual) {
                 drawVisual(now, resized)
@@ -204,6 +210,19 @@ void main() {
                 pause(500)
             }
         }
+    }
+
+    private var externalCheckAt = 0L
+    private var externalOn = false
+
+    /** Opção "reagir a outros apps" ligada e com a captura viva? (consulta as prefs no máx. 1x/s) */
+    private fun externalEnabled(now: Long): Boolean {
+        if (now - externalCheckAt >= CONFIG_REFRESH_MS) {
+            externalCheckAt = now
+            externalOn = com.tolete.player.ExternalAudioCapture.serviceRunning &&
+                com.tolete.player.ExternalAudioCapture.isEnabled(context)
+        }
+        return externalOn
     }
 
     private fun drawCoverImage(path: String) {
@@ -347,7 +366,7 @@ void main() {
     // ---------- foto padrão ----------
 
     private fun drawIdleIfNeeded(resized: Boolean) {
-        val stamp = idleStamp(cfg?.imagePath)
+        val stamp = idleStamp(idleImagePath())
         if (!idleDirty && !resized && stamp == texStamp) return
         ensureIdleTexture()
         drawImage(overlay = false, alpha = 1f)
@@ -360,13 +379,16 @@ void main() {
         if (path == null) "asset:default" else File(path).let { "$path:${it.lastModified()}:${it.length()}" }
 
     private fun ensureIdleTexture() {
-        val path = cfg?.imagePath
+        val path = idleImagePath()
         val stamp = idleStamp(path)
         if (stamp != texStamp) {
             loadTexture(path)
             texStamp = stamp
         }
     }
+
+    private fun idleImagePath(): String? =
+        if (coverMode) cfg?.coverImagePath else cfg?.imagePath
 
     /** Abre a foto do usuário ou, se não houver, a foto padrão que vem dentro do app. */
     private fun openImage(path: String?): InputStream? {

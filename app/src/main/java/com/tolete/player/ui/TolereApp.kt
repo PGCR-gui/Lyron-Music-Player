@@ -330,6 +330,9 @@ fun TolereApp(
     val isPm = appSkin == MusicViewModel.AppSkin.PLAY_MUSIC
     val isNewtonApple = appSkin == MusicViewModel.AppSkin.NEWTON_APPLE
     val isNyxT = appSkin == MusicViewModel.AppSkin.NYXT
+    val isIpod = appSkin == MusicViewModel.AppSkin.IPOD
+    IPodPrefs.load(LocalContext.current)
+    val ipodBlack = IPodPrefs.dark
     val pmColors = if (pmLight) PmLightColors else PmDarkColors
     val skinSettingsColors = when {
         isPm -> pmColors
@@ -348,12 +351,16 @@ fun TolereApp(
             card = Color(0xFF171A30), text = Color(0xFFEEF0FF), subtext = Color(0xFF9AA1CC),
             accent = Color(0xFF7C86FF), divider = Color(0xFF22264A), chip = Color(0xFF22264A), isLight = false
         )
+        isIpod -> iPodSettingsColors()
         else -> PmLightColors
     }
     // Skin Play Música: true quando o usuário abriu a tela completa clássica (fila, letras, efeitos).
     var pmClassicNowPlaying by remember { mutableStateOf(false) }
     var appleClassicNowPlaying by remember { mutableStateOf(false) }
     var nyxTClassicNowPlaying by remember { mutableStateOf(false) }
+    // Skin iPod: o Tocando agora é uma tela do próprio LCD; a versão completa (letras, fila) é a clássica.
+    var ipodClassicNowPlaying by remember { mutableStateOf(false) }
+    var ipodNowPlayingSignal by remember { mutableStateOf(0) }
     var openNewtonLyricsRequested by remember { mutableStateOf(false) }
     var openNewtonQueueRequested by remember { mutableStateOf(false) }
     val themeRetainTrackColors by vm.themeRetainTrackColors.collectAsStateWithLifecycle()
@@ -685,7 +692,7 @@ fun TolereApp(
         LocalUiFontFamily provides uiFontFamily,
         LocalAppColors provides appColors,
         LocalPm provides skinSettingsColors,
-        LocalSettingsPmEnabled provides (isPm || isNewtonApple || isNyxT),
+        LocalSettingsPmEnabled provides (isPm || isNewtonApple || isNyxT || isIpod),
         LocalMenuVisualStyle provides menuVisualStyle,
         LocalGlassBackdrop provides backdrop,
         LocalGlassBackdropOrigin provides backdropOrigin,
@@ -780,6 +787,18 @@ fun TolereApp(
                 onBackground = Color(0xFFEEF0FF), surface = Color(0xFF171A30), onSurface = Color(0xFFEEF0FF),
                 surfaceVariant = Color(0xFF22264A), onSurfaceVariant = Color(0xFF9AA1CC)
             )
+            isIpod && !ipodBlack -> lightColorScheme(
+                primary = skinSettingsColors.accent, onPrimary = Color.White,
+                secondary = skinSettingsColors.accent, background = Color(0xFFF2F2F5),
+                onBackground = Color(0xFF1C1C1E), surface = Color.White, onSurface = Color(0xFF1C1C1E),
+                surfaceVariant = Color(0xFFE5E5EA), onSurfaceVariant = Color(0xFF6E6E73)
+            )
+            isIpod -> darkColorScheme(
+                primary = skinSettingsColors.accent, onPrimary = Color.White,
+                secondary = skinSettingsColors.accent, background = skinSettingsColors.bg,
+                onBackground = skinSettingsColors.text, surface = skinSettingsColors.card, onSurface = skinSettingsColors.text,
+                surfaceVariant = skinSettingsColors.chip, onSurfaceVariant = skinSettingsColors.subtext
+            )
             else -> lightColorScheme(
                 primary = Color(0xFF009889),
                 secondary = Color(0xFF009889),
@@ -794,6 +813,7 @@ fun TolereApp(
         contentColor = when {
             isPm -> pmColors.text
             isNyxT && nyxTLight -> Color(0xFF2A3158)
+            isIpod && !ipodBlack -> Color(0xFF1C1C1E)
             else -> Color.White
         }
     ) {
@@ -1509,6 +1529,29 @@ fun TolereApp(
                             )
                         )
                     }
+                    if (isIpod) {
+                        IPodShell(
+                            vm = vm,
+                            actions = PmActions(
+                                onOpenNowPlaying = { showNowPlaying = true },
+                                onOpenSettings = { settingsPage = SettingsPage.MENU },
+                                onOpenFileManager = {
+                                    fileManagerMode = FileManagerMode.BROWSE
+                                    fileManagerInitialPath = null
+                                    fileManagerFolderCallback = null
+                                    showFileManager = true
+                                },
+                                onOpenHelp = { showHelp = true },
+                                onAddToPlaylist = { list -> openAddToPlaylist(list) },
+                                onEditTags = { t -> tagEditTrack = t }
+                            ),
+                            openNowPlayingSignal = ipodNowPlayingSignal,
+                            onOpenFullNowPlaying = {
+                                ipodClassicNowPlaying = true
+                                showNowPlaying = true
+                            }
+                        )
+                    }
                     if (isNyxT) {
                         NyxTShell(
                             vm = vm,
@@ -2152,6 +2195,14 @@ fun TolereApp(
                     pmClassicNowPlaying = false
                     appleClassicNowPlaying = false
                     nyxTClassicNowPlaying = false
+                    ipodClassicNowPlaying = false
+                }
+            }
+            // Skin iPod: pedidos externos para abrir o Tocando agora (notificação etc.) viram uma tela do LCD.
+            LaunchedEffect(showNowPlaying, isIpod, ipodClassicNowPlaying) {
+                if (isIpod && showNowPlaying && !ipodClassicNowPlaying) {
+                    ipodNowPlayingSignal++
+                    showNowPlaying = false
                 }
             }
             AnimatedVisibility(
@@ -2238,7 +2289,7 @@ fun TolereApp(
             }
             AnimatedVisibility(
                 visible = showNowPlaying && nowPlaying != null &&
-                    (appSkin == MusicViewModel.AppSkin.CLASSIC || (isPm && pmClassicNowPlaying) || (isNewtonApple && appleClassicNowPlaying) || (isNyxT && nyxTClassicNowPlaying)),
+                    (appSkin == MusicViewModel.AppSkin.CLASSIC || (isPm && pmClassicNowPlaying) || (isNewtonApple && appleClassicNowPlaying) || (isNyxT && nyxTClassicNowPlaying) || (isIpod && ipodClassicNowPlaying)),
                 modifier = Modifier.graphicsLayer {
                     // Durante a animação das capas, o Now Playing é "levantado" por elas
                     translationY = if (showShuffleFlyAnim) (1f - shuffleLift.floatValue) * liftScreenHPx else 0f

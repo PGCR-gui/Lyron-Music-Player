@@ -2447,7 +2447,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---------- Skins ----------
     /** Skin visual selecionável sem alterar os dados e fluxos centrais da biblioteca. */
-    enum class AppSkin { CLASSIC, PLAY_MUSIC, NEWTON_APPLE, NYXT }
+    enum class AppSkin { CLASSIC, PLAY_MUSIC, NEWTON_APPLE, NYXT, IPOD }
 
     private val _appSkin = MutableStateFlow(
         try { AppSkin.valueOf(prefs.getString(KEY_APP_SKIN, AppSkin.CLASSIC.name)!!) }

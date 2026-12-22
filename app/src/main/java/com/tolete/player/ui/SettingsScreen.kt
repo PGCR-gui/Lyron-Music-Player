@@ -315,7 +315,8 @@ fun SettingsScreen(
 
     val usesFlatSkinSettings = appSkin == MusicViewModel.AppSkin.PLAY_MUSIC ||
         appSkin == MusicViewModel.AppSkin.NEWTON_APPLE ||
-        appSkin == MusicViewModel.AppSkin.NYXT
+        appSkin == MusicViewModel.AppSkin.NYXT ||
+        appSkin == MusicViewModel.AppSkin.IPOD
     val pm = LocalPm.current
     Box(Modifier.fillMaxSize().background(if (usesFlatSkinSettings) pm.bg else Color.Transparent)) {
         // As skins Play Música, Maçã de Newton e NyxT usam superfícies planas com as próprias paletas.

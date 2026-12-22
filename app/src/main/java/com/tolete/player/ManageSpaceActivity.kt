@@ -2,11 +2,12 @@ package com.tolete.player
 
 import android.os.Bundle
 import android.widget.Toast
+import android.os.Environment
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -33,6 +35,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -53,6 +57,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tolete.player.data.LyronStorage
 import com.tolete.player.data.StorageManager
 import com.tolete.player.ui.FloatingIconsBackground
+import com.tolete.player.ui.FileManagerScreen
 import com.tolete.player.ui.MusicViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -99,6 +104,8 @@ private data class SpaceBreakdown(
     val items: List<CategoryStat> = emptyList()
 )
 
+private data class SpaceBrowseSpec(val rootPath: String, val allowedPaths: List<String>)
+
 @Composable
 private fun ManageSpaceScreen(
     floating: Boolean,
@@ -112,6 +119,8 @@ private fun ManageSpaceScreen(
     var busy by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<SpaceCategory?>(null) }
     var confirmAll by remember { mutableStateOf(false) }
+    var browse by remember { mutableStateOf<Pair<SpaceCategory, SpaceBrowseSpec>?>(null) }
+    var chooseCacheLocation by remember { mutableStateOf(false) }
 
     fun refresh() {
         scope.launch {
@@ -147,6 +156,11 @@ private fun ManageSpaceScreen(
             busy = false
             refresh()
         }
+    }
+
+    fun openCacheLocation(path: File) {
+        chooseCacheLocation = false
+        browse = SpaceCategory.CACHE to SpaceBrowseSpec(path.absolutePath, listOf(path.absolutePath))
     }
 
     val cacheBytes = breakdown.items.firstOrNull { it.category == SpaceCategory.CACHE }?.bytes ?: 0L
@@ -198,7 +212,7 @@ private fun ManageSpaceScreen(
                 modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)
             )
             Text(
-                "Toque em um item para limpá-lo separadamente.",
+                "Abra uma categoria para examinar os arquivos; use a lixeira para limpar a categoria inteira.",
                 color = Color.White.copy(0.45f),
                 fontSize = 13.sp,
                 modifier = Modifier.padding(bottom = 12.dp)
@@ -210,6 +224,13 @@ private fun ManageSpaceScreen(
                     description = item.description,
                     sizeLabel = if (refreshing) "…" else formatBytes(item.bytes),
                     enabled = !busy && !refreshing,
+                    onBrowse = {
+                        if (item.category == SpaceCategory.CACHE && context.externalCacheDir != null) {
+                            chooseCacheLocation = true
+                        } else {
+                            browse = item.category to spaceBrowseSpec(context, item.category)
+                        }
+                    },
                     onDelete = { confirm = item.category }
                 )
                 Spacer(Modifier.height(8.dp))
@@ -217,7 +238,7 @@ private fun ManageSpaceScreen(
 
             Spacer(Modifier.height(12.dp))
             OutlinedButton(
-                onClick = { clearCategory(SpaceCategory.CACHE) },
+                onClick = { confirm = SpaceCategory.CACHE },
                 enabled = !busy && !refreshing,
                 modifier = Modifier.fillMaxWidth().height(48.dp),
                 shape = RoundedCornerShape(50)
@@ -245,6 +266,42 @@ private fun ManageSpaceScreen(
                 modifier = Modifier.padding(top = 10.dp, bottom = 28.dp)
             )
         }
+    }
+
+    // O navegador de arquivos é composto POR CIMA da própria tela (não mais num Dialog): numa janela de
+    // diálogo os insets de barra de navegação/status não chegam ao Compose e a barra de ações (copiar,
+    // mover, renomear, excluir...) ficava abaixo da tela. Aqui valem os mesmos insets do gerenciador normal.
+    browse?.let { (category, spec) ->
+        BackHandler { browse = null; refresh() }
+        Box(Modifier.fillMaxSize().background(Color(0xFF0E0E14))) {
+            FileManagerScreen(
+                initialPath = spec.rootPath,
+                browseRootPath = spec.rootPath,
+                allowedPaths = spec.allowedPaths,
+                floatingIconsEnabled = floating,
+                onClose = { browse = null; refresh() },
+                onTracksMayHaveChanged = {
+                    if (category == SpaceCategory.LIBRARY) onAfterClearLibrary()
+                    refresh()
+                }
+            )
+        }
+    }
+
+    if (chooseCacheLocation) {
+        AlertDialog(
+            onDismissRequest = { chooseCacheLocation = false },
+            title = { Text("Examinar cache") },
+            text = {
+                Column {
+                    TextButton(onClick = { openCacheLocation(context.cacheDir) }) { Text("Cache interno") }
+                    context.externalCacheDir?.let { dir ->
+                        TextButton(onClick = { openCacheLocation(dir) }) { Text("Cache externo") }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { chooseCacheLocation = false }) { Text("Cancelar") } }
+        )
     }
 
     confirm?.let { cat ->
@@ -304,6 +361,7 @@ private fun CategoryRow(
     description: String,
     sizeLabel: String,
     enabled: Boolean,
+    onBrowse: () -> Unit,
     onDelete: () -> Unit
 ) {
     Row(
@@ -311,7 +369,6 @@ private fun CategoryRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(Color.White.copy(0.07f))
-            .clickable(enabled = enabled, onClick = onDelete)
             .padding(horizontal = 14.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -332,12 +389,53 @@ private fun CategoryRow(
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(end = 8.dp)
         )
-        Icon(
-            Icons.Rounded.Delete,
-            contentDescription = "Limpar",
-            tint = Color.White.copy(0.55f),
-            modifier = Modifier.size(20.dp)
+        IconButton(enabled = enabled, onClick = onBrowse) {
+            Icon(Icons.Rounded.FolderOpen, contentDescription = "Ver arquivos", tint = Color.White.copy(0.8f))
+        }
+        IconButton(enabled = enabled, onClick = onDelete) {
+            Icon(Icons.Rounded.Delete, contentDescription = "Limpar categoria", tint = Color.White.copy(0.65f))
+        }
+    }
+}
+
+private fun spaceBrowseSpec(context: android.content.Context, category: SpaceCategory): SpaceBrowseSpec {
+    val files = context.filesDir
+    val appData = files.parentFile ?: files
+    val lyron = LyronStorage.root
+    return when (category) {
+        SpaceCategory.CACHE -> SpaceBrowseSpec(context.cacheDir.absolutePath, listOf(context.cacheDir.absolutePath))
+        SpaceCategory.LIBRARY -> SpaceBrowseSpec(
+            files.absolutePath,
+            listOf("library.json", "library.json.tmp", "art").map { File(files, it).absolutePath }
         )
+        SpaceCategory.PLAYLISTS -> SpaceBrowseSpec(
+            lyron.absolutePath,
+            listOf("playlists", "artist_photos", "artist_infos", "album_infos", "favorites.json", "playback history.csv")
+                .map { File(lyron, it).absolutePath }
+        )
+        SpaceCategory.FONTS_VIZ -> SpaceBrowseSpec(
+            files.absolutePath,
+            listOf(File(files, "fonts").absolutePath, File(files, "milk").absolutePath)
+        )
+        SpaceCategory.SETTINGS -> SpaceBrowseSpec(
+            appData.absolutePath,
+            listOf(File(appData, "shared_prefs").absolutePath, File(appData, "databases").absolutePath)
+        )
+        SpaceCategory.EXPORTED_LYRICS -> {
+            val exportDirs = if (LyronStorage.getMode() == LyronStorage.Mode.INTERNAL) {
+                listOf(File("/storage/emulated/0/Pictures/Lyron"), File("/storage/emulated/0/Movies/Lyron"))
+            } else {
+                listOf(File(lyron, "Lyrics Images"), File(lyron, "Lyrics Videos"))
+            }
+            val root = if (LyronStorage.getMode() == LyronStorage.Mode.INTERNAL) {
+                Environment.getExternalStorageDirectory() ?: File("/storage/emulated/0")
+            } else lyron
+            SpaceBrowseSpec(root.absolutePath, exportDirs.map { it.absolutePath })
+        }
+        SpaceCategory.RETROSPECTIVES -> {
+            val target = File(lyron, "Retrospectives")
+            SpaceBrowseSpec(lyron.absolutePath, listOf(target.absolutePath))
+        }
     }
 }
 

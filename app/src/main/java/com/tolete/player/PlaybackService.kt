@@ -1746,6 +1746,7 @@ class PlaybackService : MediaSessionService() {
     private fun notifyMusicWidget() {
         try {
             sendBroadcast(Intent(this, MusicWidgetProvider::class.java).setAction(MusicWidgetProvider.ACTION_REFRESH))
+            sendBroadcast(Intent(this, DiskWidgetProvider::class.java).setAction(DiskWidgetProvider.ACTION_REFRESH))
         } catch (e: Exception) {
             android.util.Log.w("PlaybackService", "Não foi possível notificar o widget de música", e)
         }

@@ -47,11 +47,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tolete.player.ExternalAudioCapture
 import com.tolete.player.LyronWallpaperService
 import com.tolete.player.visualizer.MilkPresetStore
 import com.tolete.player.visualizer.WallpaperPrefs
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -75,6 +77,22 @@ internal fun WallpaperSettingsSection() {
         if (uri != null) {
             scope.launch {
                 val ok = withContext(Dispatchers.IO) { WallpaperPrefs.importIdleImage(context, uri) }
+                if (ok) {
+                    imageVersion++
+                    refresh()
+                } else {
+                    Toast.makeText(context, "Não foi possível usar essa imagem.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    val pickCoverImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    WallpaperPrefs.importIdleImage(context, uri, coverMode = true)
+                }
                 if (ok) {
                     imageVersion++
                     refresh()
@@ -116,6 +134,41 @@ internal fun WallpaperSettingsSection() {
             "A troca de presets aqui é independente da do Tocando agora e o tempo corre mesmo com o papel de parede escondido.",
         color = settingsTextColor(alpha = 0.65f), fontSize = 13.sp, lineHeight = 18.sp
     )
+
+    Spacer(Modifier.height(16.dp))
+    Text("Wallpaper com capa: imagem idle", color = settingsTextColor(), fontSize = 15.sp)
+    Text("Esta foto é independente da imagem do wallpaper Milk.", color = settingsTextColor(alpha = 0.6f), fontSize = 12.sp)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { pickCoverImage.launch("image/*") }) {
+            Text(if (cfg.coverImagePath == null) "Escolher foto idle" else "Trocar foto idle")
+        }
+        if (cfg.coverImagePath != null) {
+            TextButton(onClick = {
+                WallpaperPrefs.clearCoverIdleImage(context)
+                imageVersion++
+                refresh()
+            }) { Text("Usar padrão") }
+        }
+    }
+    Text(
+        cfg.coverImagePath?.let { "Foto própria configurada: ${File(it).name}" } ?: "Usando a imagem padrão do app.",
+        color = settingsTextColor(alpha = 0.55f), fontSize = 12.sp
+    )
+
+    Spacer(Modifier.height(16.dp))
+    Text("Mídia de outros aplicativos", color = settingsTextColor(), fontSize = 15.sp)
+    Text(
+        "Permita acesso às notificações para o wallpaper com capa consultar a sessão de mídia ativa. " +
+            "O acesso é opcional e pode ser revogado nas configurações do Android.",
+        color = settingsTextColor(alpha = 0.6f), fontSize = 12.sp, lineHeight = 17.sp
+    )
+    OutlinedButton(onClick = {
+        try {
+            context.startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        } catch (_: Exception) {
+            Toast.makeText(context, "Abra as configurações de acesso às notificações do Android.", Toast.LENGTH_LONG).show()
+        }
+    }) { Text("Configurar acesso às notificações") }
 
     // ---- foto padrão ----
     Spacer(Modifier.height(16.dp))
@@ -221,6 +274,10 @@ internal fun WallpaperSettingsSection() {
             }
         })
     }
+
+    // ---- áudio de outros apps ----
+    Spacer(Modifier.height(12.dp))
+    ExternalAudioSetting()
 
     Spacer(Modifier.height(20.dp))
     Button(onClick = { openWallpaperChooser(context) }, modifier = Modifier.fillMaxWidth()) {
@@ -334,4 +391,65 @@ private fun openCoverWallpaperChooser(context: Context) {
             Toast.makeText(context, "Este aparelho não oferece papel de parede animado.", Toast.LENGTH_LONG).show()
         }
     }
+}
+
+
+/**
+ * "Reagir ao áudio de outros apps": liga a captura de áudio do sistema (AudioPlaybackCapture) para o
+ * visual do papel de parede também dançar com YouTube, Spotify, jogos etc. Exige Android 10+.
+ */
+@Composable
+private fun ExternalAudioSetting() {
+    val context = LocalContext.current
+    val supported = ExternalAudioCapture.isSupported()
+    val status by produceState<Triple<Boolean, Boolean, String?>>(
+        Triple(ExternalAudioCapture.isEnabled(context), ExternalAudioCapture.serviceRunning, ExternalAudioCapture.lastError)
+    ) {
+        while (true) {
+            value = Triple(ExternalAudioCapture.isEnabled(context), ExternalAudioCapture.serviceRunning, ExternalAudioCapture.lastError)
+            delay(700)
+        }
+    }
+    val (enabled, running, error) = status
+
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text("Reagir ao áudio de outros apps", color = settingsTextColor(), fontSize = 14.sp)
+            Text(
+                when {
+                    !supported -> "Requer Android 10 ou superior."
+                    enabled && running -> "Ativo: o visual reage quando outro app toca som."
+                    enabled -> "Pausado pelo sistema (reinício do aparelho ou captura revogada). Reative abaixo."
+                    else -> "O visual também anima com o som de outros apps (vídeos, streaming, jogos)."
+                },
+                color = settingsTextColor(alpha = 0.55f), fontSize = 12.sp, lineHeight = 16.sp
+            )
+        }
+        Switch(
+            checked = enabled,
+            enabled = supported,
+            onCheckedChange = { on ->
+                if (on) ExternalAudioCapture.requestEnable(context) else ExternalAudioCapture.disable(context)
+            }
+        )
+    }
+    if (enabled && !running && supported) {
+        TextButton(onClick = { ExternalAudioCapture.requestEnable(context) }) { Text("Reativar captura") }
+    }
+    if (!error.isNullOrBlank() && !enabled) {
+        Text(error, color = settingsTextColor(alpha = 0.7f), fontSize = 12.sp, lineHeight = 16.sp)
+    }
+    Text(
+        "Para funcionar, o Android pede a permissão de microfone e mostra o aviso de captura de tela, " +
+            "mas só o áudio que sai do aparelho é lido; nenhuma imagem é gravada e nada é salvo. " +
+            "Apps que proíbem a captura (alguns serviços com DRM) e chamadas não aparecem. " +
+            "A leitura só roda com o papel de parede visível e o Lyron parado, mas ainda gasta um pouco de bateria. " +
+            "Depois de reiniciar o aparelho é preciso reativar.",
+        color = settingsTextColor(alpha = 0.5f), fontSize = 11.sp, lineHeight = 15.sp,
+        modifier = Modifier.padding(top = 4.dp)
+    )
 }

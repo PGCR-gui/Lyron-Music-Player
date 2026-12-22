@@ -1496,7 +1496,10 @@ fun PlayMusicNowPlaying(
                 onClose = { showLyricsViewer = false },
                 onSearch = { onSearchLyrics(current) }
             )
-        } else Column(Modifier.fillMaxSize().background(pm.bg)) {
+        } else Column(
+            Modifier.fillMaxSize().background(pm.bg)
+                .clickable(interactionSource = null, indication = null, onClick = {})
+        ) {
             // Cabeçalho: miniatura, título e artista (toque recolhe)
             Column(Modifier.fillMaxWidth().background(pm.status)) {
                 Box(Modifier.fillMaxWidth().statusBarsPadding())

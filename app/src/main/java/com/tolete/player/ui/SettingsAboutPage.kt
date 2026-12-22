@@ -303,6 +303,17 @@ internal fun AboutPage(onOpenChangelog: () -> Unit = {}, onOpenLicenses: () -> U
 
 internal val changelogEntries = listOf(
    ChangelogEntry(
+        code = "395",
+        version = "1.7.5",
+        changes = listOf(
+            "Melhorias no gerenciador de espaço",
+            "Wallpaper melhorado para se tornar mais abrangente (requer mais permissões)",
+            "Nova skin --> MAÇÃ DE BOLSO",
+            "Correção em toques fantasmas nas demais skins",
+            "Adicionado navegador em gerenciador de arquivos"
+        )
+   ),
+   ChangelogEntry(
         code = "390",
         version = "O RETORNO DAS SKINS",
         changes = listOf(

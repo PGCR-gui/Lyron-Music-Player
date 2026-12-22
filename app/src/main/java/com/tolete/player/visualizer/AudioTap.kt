@@ -74,6 +74,18 @@ object AudioTap {
     private var accR = 0f
     private var accN = 0
 
+    // ---- áudio de outros apps (AudioPlaybackCapture) ----
+    // O Lyron tem prioridade: enquanto o player dele entrega buffers, o PCM externo é descartado.
+    private val writeLock = Any()
+    @Volatile private var lastPlayerBufferAt = 0L
+    @Volatile private var externalMode = false
+    @Volatile private var externalLastSoundAt = 0L
+    @Volatile private var externalLastBlockAt = 0L
+    private const val EXTERNAL_RATE = 48_000
+    private const val EXTERNAL_SOUND_RMS = 0.0025f   // ~ -52 dBFS: abaixo disso é silêncio/ruído
+    private const val EXTERNAL_SOUND_HOLD_MS = 1_800L
+    private const val PLAYER_PRIORITY_MS = 1_500L
+
     // diagnóstico
     @Volatile private var dbgBuffers = 0L
     private var dbgLastLog = 0L
@@ -120,6 +132,8 @@ object AudioTap {
         if (totalFrames <= 0) return
 
         dbgBuffers++
+        lastPlayerBufferAt = SystemClock.uptimeMillis()
+        externalMode = false
         writtenEndUs = ptsUs + totalFrames * 1_000_000L / sampleRate
         if (!active) return
 
@@ -133,6 +147,7 @@ object AudioTap {
             accN = 0
         }
 
+        synchronized(writeLock) {
         var w = writeFrames
         var aL = accL
         var aR = accR
@@ -159,6 +174,60 @@ object AudioTap {
         }
         accL = aL; accR = aR; accN = aN
         writeFrames = w // publica depois de escrever
+        }
+    }
+
+    // ---- lado do captador de áudio externo (thread própria do ExternalAudioCaptureService) ----
+
+    /**
+     * Recebe PCM 16-bit estéreo a 48 kHz (intercalado) capturado de outros apps.
+     * [frames] = quantidade de frames estéreo em [pcm]. Mede o nível sempre (para saber se há som)
+     * e só escreve no anel se existir um consumidor ([active]) e o player do Lyron estiver calado.
+     */
+    fun onExternalPcm(pcm: ShortArray, frames: Int) {
+        if (frames <= 0) return
+        val now = SystemClock.uptimeMillis()
+        var sumSq = 0.0
+        val n = frames * 2
+        for (i in 0 until n) {
+            val v = pcm[i] / 32768f
+            sumSq += (v * v).toDouble()
+        }
+        val rms = sqrt(sumSq / n).toFloat()
+        externalLastBlockAt = now
+        if (rms >= EXTERNAL_SOUND_RMS) externalLastSoundAt = now
+
+        if (!active) return
+        if (now - lastPlayerBufferAt < PLAYER_PRIORITY_MS) return // o Lyron está tocando: ele manda
+        synchronized(writeLock) {
+            if (!externalMode) {
+                externalMode = true
+                writtenEndUs = NONE   // sem compensação de atraso: o que chega já está soando
+                playedUs = NONE
+            }
+            var w = writeFrames
+            for (f in 0 until frames) {
+                val i = ((w and MASK).toInt()) * 2
+                ring[i] = pcm[f * 2] / 32768f
+                ring[i + 1] = pcm[f * 2 + 1] / 32768f
+                w++
+            }
+            writeFrames = w
+        }
+    }
+
+    /** Há som de outro app agora (ou nos últimos instantes)? Usado pelo papel de parede para ligar o visual. */
+    fun externalSounding(): Boolean {
+        val now = SystemClock.uptimeMillis()
+        return now - lastPlayerBufferAt >= PLAYER_PRIORITY_MS &&
+            now - externalLastSoundAt < EXTERNAL_SOUND_HOLD_MS
+    }
+
+    /** Zera o estado de detecção (ao parar a captura). */
+    fun externalReset() {
+        externalLastSoundAt = 0L
+        externalLastBlockAt = 0L
+        externalMode = false
     }
 
     private fun sample(b: ByteBuffer, i: Int, enc: Int): Float = when (enc) {
@@ -179,6 +248,7 @@ object AudioTap {
 
     /** Quantos frames (já decimados) o buffer está adiantado em relação ao que toca agora. */
     private fun aheadFrames(): Long {
+        if (externalMode) return 0L
         val w = writtenEndUs
         val p = playedUs
         if (w == NONE || p == NONE) return 0L
@@ -264,7 +334,8 @@ object AudioTap {
     }
 
     /** Taxa efetiva após decimação (para quem calcula duração da janela). */
-    fun effectiveSampleRate(): Int = (sampleRate / step).coerceAtLeast(1)
+    fun effectiveSampleRate(): Int =
+        if (externalMode) EXTERNAL_RATE else (sampleRate / step).coerceAtLeast(1)
 
     private fun debugTick() {
         if (!DEBUG) return

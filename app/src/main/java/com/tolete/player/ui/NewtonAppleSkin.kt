@@ -621,7 +621,10 @@ internal fun NewtonAppleNowPlaying(
     )
     val artistTint = lerp(Color.White, vivid, 0.45f)
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(NewtonBackground)) {
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(NewtonBackground)
+            .clickable(interactionSource = null, indication = null, onClick = {})
+    ) {
         val artHeight = minOf(maxWidth * 1.06f, maxHeight * 0.58f)
         Box(
             Modifier.fillMaxSize().background(

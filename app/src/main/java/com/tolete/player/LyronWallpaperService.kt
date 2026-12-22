@@ -21,6 +21,8 @@ class LyronWallpaperService : WallpaperService() {
     private inner class LyronEngine : Engine() {
         private var glThread: WallpaperGlThread? = null
         @Volatile private var visible = false
+        /** Quanto desta engine já foi contado em [ExternalAudioCapture] (para nunca vazar o contador). */
+        private var countedVisible = false
 
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
@@ -47,9 +49,17 @@ class LyronWallpaperService : WallpaperService() {
             super.onVisibilityChanged(visible)
             this.visible = visible
             glThread?.visible = visible
+            if (visible != countedVisible) {
+                countedVisible = visible
+                ExternalAudioCapture.onWallpaperVisibility(visible)
+            }
         }
 
         override fun onDestroy() {
+            if (countedVisible) {
+                countedVisible = false
+                ExternalAudioCapture.onWallpaperVisibility(false)
+            }
             glThread?.shutdown()
             glThread = null
             super.onDestroy()

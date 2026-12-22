@@ -29,7 +29,9 @@ object WallpaperPrefs {
         /** Modo 60 fps (mais fluido, gasta mais bateria); desligado = 30 fps. */
         val fps60: Boolean,
         /** Foto escolhida pelo usuário; null = usa a foto padrão do app ([DEFAULT_ASSET]). */
-        val imagePath: String?
+        val imagePath: String?,
+        /** Foto idle independente do wallpaper de capa; null = usa a foto padrão do app. */
+        val coverImagePath: String?
     )
 
     /** Foto padrão que acompanha o app (assets/), usada enquanto o usuário não escolher outra. */
@@ -43,12 +45,14 @@ object WallpaperPrefs {
     private const val K_FPS60 = "fps_60"
     private const val K_LAST = "last_preset"
     private const val IDLE_FILE = "wallpaper_idle.jpg"
+    private const val COVER_IDLE_FILE = "wallpaper_cover_idle.jpg"
     private const val MAX_IMAGE_SIDE = 2560
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun idleImageFile(context: Context): File = File(context.applicationContext.filesDir, IDLE_FILE)
+    fun coverIdleImageFile(context: Context): File = File(context.applicationContext.filesDir, COVER_IDLE_FILE)
 
     fun read(context: Context): Config {
         val p = prefs(context)
@@ -58,13 +62,15 @@ object WallpaperPrefs {
             Mode.RANDOM
         }
         val image = idleImageFile(context).takeIf { it.isFile && it.length() > 0L }?.absolutePath
+        val coverImage = coverIdleImageFile(context).takeIf { it.isFile && it.length() > 0L }?.absolutePath
         return Config(
             mode = mode,
             intervalSec = p.getInt(K_INTERVAL, 30).coerceIn(0, 600),
             fixedPreset = p.getString(K_FIXED, null)?.takeIf { it.isNotBlank() },
             favoritesOnly = p.getBoolean(K_FAVS_ONLY, false),
             fps60 = p.getBoolean(K_FPS60, false),
-            imagePath = image
+            imagePath = image,
+            coverImagePath = coverImage
         )
     }
 
@@ -125,7 +131,7 @@ object WallpaperPrefs {
     }
 
     /** Copia [uri] como foto padrão (reduzida a no máximo 2560 px e com a rotação do EXIF aplicada). */
-    fun importIdleImage(context: Context, uri: Uri): Boolean = try {
+    fun importIdleImage(context: Context, uri: Uri, coverMode: Boolean = false): Boolean = try {
         val resolver = context.applicationContext.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -161,7 +167,7 @@ object WallpaperPrefs {
                         Matrix().apply { postRotate(degrees) }, true
                     )
                 } else decoded
-                val target = idleImageFile(context)
+                val target = if (coverMode) coverIdleImageFile(context) else idleImageFile(context)
                 val tmp = File(target.path + ".tmp")
                 FileOutputStream(tmp).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }
                 val ok = tmp.length() > 0L && (tmp.renameTo(target) || run {
@@ -180,5 +186,9 @@ object WallpaperPrefs {
 
     fun clearIdleImage(context: Context) {
         try { idleImageFile(context).delete() } catch (_: Exception) { }
+    }
+
+    fun clearCoverIdleImage(context: Context) {
+        try { coverIdleImageFile(context).delete() } catch (_: Exception) { }
     }
 }

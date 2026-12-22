@@ -61,6 +61,8 @@ enum class FileManagerMode {
 fun FileManagerScreen(
     mode: FileManagerMode = FileManagerMode.BROWSE,
     initialPath: String? = null,
+    browseRootPath: String? = null,
+    allowedPaths: List<String>? = null,
     floatingIconsEnabled: Boolean = true,
     appColors: AppColors = DefaultAppColors,
     backdrop: GraphicsLayer? = null,
@@ -74,16 +76,19 @@ fun FileManagerScreen(
     val pm = LocalPm.current
     val menuVisualStyle = LocalMenuVisualStyle.current
     val scope = rememberCoroutineScope()
-    val root = remember {
-        Environment.getExternalStorageDirectory()?.absolutePath ?: "/storage/emulated/0"
+    val defaultRoot = Environment.getExternalStorageDirectory()?.absolutePath ?: "/storage/emulated/0"
+    val root = remember(browseRootPath, defaultRoot) {
+        browseRootPath?.let { File(it).absolutePath } ?: defaultRoot
     }
-    var currentPath by remember {
-        mutableStateOf(
-            initialPath?.takeIf { File(it).isDirectory }
-                ?: initialPath?.let { File(it).parent }?.takeIf { File(it).isDirectory }
-                ?: root
-        )
+    val isRestrictedBrowser = browseRootPath != null
+    var currentPath by remember(root, initialPath) {
+        val requested = initialPath?.let { path ->
+            val file = File(path)
+            if (file.isDirectory) file.absolutePath else file.parentFile?.absolutePath
+        }
+        mutableStateOf(requested?.takeIf { File(it).isDirectory && isPathInside(it, root) } ?: root)
     }
+    val allowedRootPaths = remember(allowedPaths) { allowedPaths?.map { File(it).absolutePath } }
     var entries by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -106,7 +111,9 @@ fun FileManagerScreen(
         scope.launch {
             loading = true
             entries = withContext(Dispatchers.IO) {
-                listEntries(currentPath)
+                listEntries(currentPath).filter { entry ->
+                    allowedRootPaths == null || allowedRootPaths.any { allowed -> pathsOverlap(entry.path, allowed) }
+                }
             }
             loading = false
             selected = selected.filter { path -> entries.any { it.path == path } }.toSet()
@@ -207,14 +214,14 @@ fun FileManagerScreen(
         }
     }
 
-    LaunchedEffect(currentPath) {
+    LaunchedEffect(currentPath, allowedRootPaths) {
         selected = emptySet()
         reload()
     }
 
     fun navigateUp() {
         val parent = File(currentPath).parentFile ?: return
-        if (parent.absolutePath.length >= root.length || parent.absolutePath.startsWith(root)) {
+        if (isPathInside(parent.absolutePath, root)) {
             currentPath = parent.absolutePath
         } else {
             currentPath = root
@@ -309,6 +316,15 @@ fun FileManagerScreen(
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
 
+            if (isRestrictedBrowser) {
+                Text(
+                    "Toque nas pastas para navegar. Toque em um arquivo (ou segure para selecionar vários) para copiar, mover, renomear, abrir externamente ou excluir.",
+                    color = settingsTextColor(0.55f),
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
+
             val listState = rememberLazyListState()
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(
@@ -343,7 +359,8 @@ fun FileManagerScreen(
                                     selected = if (isSelected) selected - entry.path else selected + entry.path
                                 } else if (entry.isDirectory) {
                                     currentPath = entry.path
-                                } else if (mode == FileManagerMode.BROWSE && entry.isAudio) {
+                                } else if (mode == FileManagerMode.BROWSE && entry.isAudio && !isRestrictedBrowser) {
+                                    // No navegador do Gerenciar espaço não há player: o áudio entra na seleção.
                                     openAudioFromFolder(entry.path)
                                 } else {
                                     // Arquivos não reproduzíveis entram no modo de seleção.
@@ -379,25 +396,29 @@ fun FileManagerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (selectionMode) {
-                            ActionChip(Icons.Rounded.ContentCopy, "Copiar") {
-                                val files = selected.map { File(it) }
-                                clipboard = ClipboardOp(files, cut = false)
-                                selected = emptySet()
-                                Toast.makeText(context, "Copiado", Toast.LENGTH_SHORT).show()
-                            }
-                            ActionChip(Icons.Rounded.ContentCut, "Mover") {
-                                val files = selected.map { File(it) }
-                                clipboard = ClipboardOp(files, cut = true)
-                                selected = emptySet()
-                                Toast.makeText(context, "Recortado", Toast.LENGTH_SHORT).show()
+                            run {
+                                ActionChip(Icons.Rounded.ContentCopy, "Copiar") {
+                                    val files = selected.map { File(it) }
+                                    clipboard = ClipboardOp(files, cut = false)
+                                    selected = emptySet()
+                                    Toast.makeText(context, "Copiado", Toast.LENGTH_SHORT).show()
+                                }
+                                ActionChip(Icons.Rounded.ContentCut, "Mover") {
+                                    val files = selected.map { File(it) }
+                                    clipboard = ClipboardOp(files, cut = true)
+                                    selected = emptySet()
+                                    Toast.makeText(context, "Recortado", Toast.LENGTH_SHORT).show()
+                                }
                             }
                             if (selected.size == 1) {
-                                ActionChip(Icons.Rounded.Edit, "Renomear") {
-                                    val e = entries.firstOrNull { it.path in selected }
-                                    if (e != null) {
-                                        renameTarget = e
-                                        renameText = e.name
-                                        renameUpdateTags = e.isAudio
+                                run {
+                                    ActionChip(Icons.Rounded.Edit, "Renomear") {
+                                        val e = entries.firstOrNull { it.path in selected }
+                                        if (e != null) {
+                                            renameTarget = e
+                                            renameText = e.name
+                                            renameUpdateTags = e.isAudio
+                                        }
                                     }
                                 }
                                 val selectedFile = File(selected.first())
@@ -803,6 +824,21 @@ private fun FileRow(
         }
     }
 }
+
+private fun normalizedPath(path: String): String {
+    val absolute = File(path).absolutePath
+    return if (absolute.length > 1) absolute.trimEnd(File.separatorChar) else absolute
+}
+
+private fun isPathInside(path: String, root: String): Boolean {
+    val candidate = normalizedPath(path)
+    val base = normalizedPath(root)
+    return candidate == base || candidate.startsWith(base + File.separator)
+}
+
+/** Keeps both allowed entries and the ancestor directories needed to reach them. */
+private fun pathsOverlap(path: String, allowedPath: String): Boolean =
+    isPathInside(path, allowedPath) || isPathInside(allowedPath, path)
 
 private data class FileEntry(
     val path: String,

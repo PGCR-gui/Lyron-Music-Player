@@ -866,6 +866,7 @@ internal fun NyxTNowPlaying(
 
     Column(
         Modifier.fillMaxSize().background(colors.background).statusBarsPadding().navigationBarsPadding()
+            .clickable(interactionSource = null, indication = null, onClick = {})
     ) {
         // Cabeçalho: seta para baixo, "TOCANDO AGORA" centralizado e menu de três pontos.
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
