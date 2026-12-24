@@ -40,6 +40,7 @@ import kotlin.math.sin
 enum class WaveformTheme(val label: String, val description: String) {
     BARS("Barras", "Barras na cor de destaque do tema (padrão)."),
     EQUALIZER("Equalizador", "Blocos empilhados estilo analisador de espectro (LED), na cor do tema."),
+    IMPACT_CAPS("Impacto multicolorido", "Barras altas em cores derivadas do tema, com marcadores retangulares de pico."),
     MULTICOLOR("Multicolor", "Linhas finas em degradê derivado da cor de destaque do tema."),
     SILHOUETTE("Silhueta", "Silhueta suave em camadas, na cor dominante do tema."),
     MESH("Malha", "Fitas entrelaçadas de linhas finas, na cor dominante do tema."),
@@ -99,6 +100,7 @@ internal fun DrawScope.drawWaveAmps(
     when (theme) {
         WaveformTheme.BARS -> drawBarsTheme(amps, selL, selR, accent, offColor, barW, gap, minH)
         WaveformTheme.EQUALIZER -> drawEqualizerTheme(amps, selL, selR, accent, offColor, barW, gap, minH)
+        WaveformTheme.IMPACT_CAPS -> drawImpactCapsTheme(amps, selL, selR, accent, offColor, barW, gap, minH)
         WaveformTheme.MULTICOLOR -> drawMulticolorTheme(amps, selL, selR, accent, offColor, barW, gap, minH)
         WaveformTheme.SILHOUETTE -> drawSilhouetteTheme(amps, selL, selR, accent, offColor)
         WaveformTheme.MESH -> drawMeshTheme(amps, selL, selR, accent, offColor)
@@ -201,6 +203,22 @@ private fun DrawScope.drawNeonTheme(
         val bottom = Offset(x, mid + h / 2f)
         if (on) drawLine(c.copy(alpha = 0.20f), top, bottom, lineW * 3f, StrokeCap.Round)
         drawLine(c, top, bottom, lineW, StrokeCap.Round)
+    }
+}
+
+private fun DrawScope.drawImpactCapsTheme(amps: FloatArray, selL: Float, selR: Float, accent: Color, off: Color, barW: Float, gap: Float, minH: Float) {
+    val mid = size.height * 0.78f
+    val step = barW + gap
+    for (i in amps.indices) {
+        val x = i * step
+        val a = amps[i].coerceIn(0f, 1f)
+        val h = max(minH, a * size.height * 1.05f)
+        val color = if (x in selL..selR) themeColorAt(accent, i.toFloat() / amps.size.coerceAtLeast(1)) else off
+        drawRoundRect(color, topLeft = Offset(x, mid - h), size = Size(barW, h), cornerRadius = CornerRadius(barW * .45f))
+        val capH = max(2.dp.toPx(), barW * .8f)
+        drawRoundRect(color.copy(alpha = if (x in selL..selR) 1f else 0.55f),
+            topLeft = Offset(x - barW * .08f, mid - h - capH * 0.65f),
+            size = Size(barW * 1.16f, capH), cornerRadius = CornerRadius(capH * .15f))
     }
 }
 

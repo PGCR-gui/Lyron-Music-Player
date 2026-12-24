@@ -303,6 +303,23 @@ internal fun AboutPage(onOpenChangelog: () -> Unit = {}, onOpenLicenses: () -> U
 
 internal val changelogEntries = listOf(
    ChangelogEntry(
+        code = "396",
+        version = "1.8",
+        changes = listOf(
+            "Reforçado a validação de tempos e linhas no editor, com avisos, edição manual e automática pra tempos sobrepostos",
+            "Melhorada a visibilidade de caixas de timestamp do editor",
+            "Corrigido erro que fazia que com letras não aparecessem no Now Playing sem fechá-lo e reabri-lo",
+            "Nova animação de letras: Explosão {bst}",
+            "Nova animação ociosa para letras",
+            "Nova animação ociosa de tela cheia nas letras expressivas e na prévia em tela cheia do editor",
+            "O efeito de Dentes de Leão {dnd} agora acompanham o tempo da letra ao invés de usar um tempo fixo",
+            "Removido prefixos numéricos no compartilhamento de letras",
+            "Adicionado pop up que usa as waveforms animadas da seekbar nas laterais do dispositivo",
+            "Corrigido erro que impedia gravação de tags quando trocada ou adicionada foto de capa",
+            "TODAS AS TELAS DO APP ESTAVAM RENDERIZANDO AO MESMO TEMPO KKKKKKKKKKKJJJKKKKKKKKKKKKKKKKKKAKKKAKKKKKKA (Isso já foi corrigido, agora as telas pausam a renderização quando não estão sendo exibidas)",
+        )
+    ),
+   ChangelogEntry(
         code = "395",
         version = "1.7.5",
         changes = listOf(

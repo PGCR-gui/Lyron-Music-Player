@@ -82,8 +82,14 @@ object ExternalAudioCapture {
      * A thread de captura só lê o áudio quando alguém precisa: papel de parede visível e o player do
      * Lyron calado. Fora disso o AudioRecord fica parado (zero custo de CPU).
      */
-    internal fun captureWanted(): Boolean =
-        visibleEngines.get() > 0 && !PlaybackService.isPlayingNow
+    internal fun captureWanted(context: Context): Boolean {
+        val popupWantsExternalAudio = runCatching {
+            val prefs = context.applicationContext.getSharedPreferences("tolete", Context.MODE_PRIVATE)
+            prefs.getBoolean("pcm_wave_popup_enabled", false) &&
+                prefs.getString("pcm_wave_source", "PLAYER") != "PLAYER"
+        }.getOrDefault(false)
+        return (visibleEngines.get() > 0 || popupWantsExternalAudio) && !PlaybackService.isPlayingNow
+    }
 
     /** Abre o fluxo de permissões (microfone -> consentimento do sistema) e liga o serviço. */
     fun requestEnable(context: Context) {
@@ -183,6 +189,7 @@ class ExternalAudioCaptureService : Service() {
     private var record: AudioRecord? = null
     @Volatile private var captureThread: Thread? = null
     @Volatile private var running = false
+    private var pcmTapHeld = false
     /** true enquanto NÓS paramos a projeção: o onStop() dela não deve parecer uma revogação do sistema. */
     @Volatile private var stoppingByUs = false
 
@@ -243,12 +250,19 @@ class ExternalAudioCaptureService : Service() {
             }, Handler(Looper.getMainLooper()))
             projection = proj
 
-            val config = AudioPlaybackCaptureConfiguration.Builder(proj)
+            val capturePrefs = getSharedPreferences("tolete", Context.MODE_PRIVATE)
+            val source = capturePrefs.getString("pcm_wave_source", "PLAYER") ?: "PLAYER"
+            val activeMediaUid = if (source == "MEDIA_SESSION") ExternalMediaArtwork.currentPlayingUid(this) else null
+            if (source == "MEDIA_SESSION" && activeMediaUid == null) {
+                throw IllegalStateException("Nenhuma sessão de mídia externa em reprodução foi encontrada; confirme o acesso às notificações e tente novamente.")
+            }
+            val configBuilder = AudioPlaybackCaptureConfiguration.Builder(proj)
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                 .addMatchingUsage(AudioAttributes.USAGE_GAME)
                 .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                 .excludeUid(Process.myUid()) // o som do próprio Lyron já vem direto do player
-                .build()
+            if (source == "MEDIA_SESSION") configBuilder.addMatchingUid(activeMediaUid!!)
+            val config = configBuilder.build()
             val format = AudioFormat.Builder()
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                 .setSampleRate(RATE)
@@ -265,6 +279,12 @@ class ExternalAudioCaptureService : Service() {
                 throw IllegalStateException("AudioRecord não inicializou")
             }
             record = rec
+            val appPrefs = getSharedPreferences("tolete", Context.MODE_PRIVATE)
+            if (appPrefs.getBoolean("pcm_wave_popup_enabled", false) &&
+                appPrefs.getString("pcm_wave_source", "PLAYER") != "PLAYER") {
+                AudioTap.acquire()
+                pcmTapHeld = true
+            }
             running = true
             ExternalAudioCapture.serviceRunning = true
             ExternalAudioCapture.lastError = null
@@ -287,7 +307,7 @@ class ExternalAudioCaptureService : Service() {
         var recording = false
         try {
             while (running) {
-                if (!ExternalAudioCapture.captureWanted()) {
+                if (!ExternalAudioCapture.captureWanted(this@ExternalAudioCaptureService)) {
                     if (recording) {
                         try { rec.stop() } catch (_: Throwable) { }
                         recording = false
@@ -301,7 +321,10 @@ class ExternalAudioCaptureService : Service() {
                     recording = true
                 }
                 val n = rec.read(buffer, 0, buffer.size) // bloqueante
-                if (n > 0) AudioTap.onExternalPcm(buffer, n / 2)
+                if (n > 0) {
+                    AudioTap.onExternalPcm(buffer, n / 2)
+                    updatePcmPopupIfSelected()
+                }
                 else if (n < 0) {
                     Log.w(TAG, "AudioRecord.read = $n")
                     try { Thread.sleep(200) } catch (_: InterruptedException) { }
@@ -321,6 +344,10 @@ class ExternalAudioCaptureService : Service() {
         captureThread = null
         try { record?.release() } catch (_: Throwable) { }
         record = null
+        if (pcmTapHeld) {
+            AudioTap.release()
+            pcmTapHeld = false
+        }
         stoppingByUs = true
         try { projection?.stop() } catch (_: Throwable) { }
         projection = null
@@ -329,7 +356,31 @@ class ExternalAudioCaptureService : Service() {
     private fun shutdown() {
         shutdownCapture()
         ExternalAudioCapture.serviceRunning = false
+        val prefs = getSharedPreferences("tolete", Context.MODE_PRIVATE)
+        if (prefs.getString("pcm_wave_source", "PLAYER") != "PLAYER") {
+            Handler(Looper.getMainLooper()).post { PcmWaveformOverlay.hide() }
+        }
         try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Throwable) { }
+    }
+
+    private fun updatePcmPopupIfSelected() {
+        val prefs = getSharedPreferences("tolete", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("pcm_wave_popup_enabled", false)) {
+            Handler(Looper.getMainLooper()).post { PcmWaveformOverlay.hide() }
+            return
+        }
+        if (prefs.getString("pcm_wave_source", "PLAYER") == "PLAYER") return
+        val samples = FloatArray(2048 * 2)
+        val count = AudioTap.snapshotRecent(samples, 2048)
+        val bands = PcmWaveformOverlay.spectrum(samples, count, AudioTap.effectiveSampleRate())
+        // O PlaybackService mantém a cor atualizada; isto cobre a captura sem ele.
+        if (!PcmWaveformOverlay.hasAccent) PcmWaveformOverlay.refreshAccent(applicationContext, null)
+        val theme = prefs.getString("pcm_waveform_theme", "BARS") ?: "BARS"
+        Handler(Looper.getMainLooper()).post {
+            if (!running) return@post
+            PcmWaveformOverlay.show(applicationContext)
+            PcmWaveformOverlay.update(bands, theme)
+        }
     }
 
     override fun onDestroy() {

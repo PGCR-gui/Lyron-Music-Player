@@ -209,6 +209,7 @@ object LyricsEmbedder {
         LyricAnimation.BUG -> "{bug}"
         LyricAnimation.WAT -> "{wat}"
         LyricAnimation.LOV -> "{lov}"
+        LyricAnimation.BURST -> "{bst}"
         LyricAnimation.DIV -> "{div}"
         LyricAnimation.NONE -> ""
     }

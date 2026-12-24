@@ -130,7 +130,9 @@ enum class LyricAnimation {
     /** Água escorrendo da palavra, como uma torneira ou cachoeira. */
     WAT,
     /** Corações flutuantes que sobem a partir da palavra. */
-    LOV
+    LOV,
+    /** Explosão contida de partículas quando a palavra surge. */
+    BURST
 }
 
 /**

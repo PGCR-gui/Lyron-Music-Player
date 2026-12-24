@@ -536,8 +536,8 @@ fun LastFmDashboardScreen(
                         drawLayer(backdrop)
                     }
                 }
-                .background(rememberFloatingGradient(appColors))
         ) {
+            FloatingGradientBackground(appColors, Modifier.matchParentSize())
             FloatingIconsBackground(kind = "lastfm")
             Column(Modifier.fillMaxSize().statusBarsPadding()) {
                 // Cabeçalho

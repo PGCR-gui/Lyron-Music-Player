@@ -418,7 +418,8 @@ internal object LyricsPopupOverlay {
         val translationBorderColor: Int = borderColor,
         val translationBorderWidthDp: Float = borderWidthDp,
         /** Fonte da palavra em destaque ({des}); null = mesma da linha. */
-        val emphasisTypeface: Typeface? = null
+        val emphasisTypeface: Typeface? = null,
+        val idle: LyricIdle? = null
     )
 
     fun updateFrame(frame: PopupFrame) {
@@ -481,7 +482,9 @@ internal object LyricsPopupOverlay {
         val translationBorderColor: Int = borderColor,
         val translationBorderWidthDp: Float = borderWidthDp,
         /** Linhas comuns adicionais ativas junto com [main] (mesmo tempo / sobreposição). */
-        val extraMains: List<LyricLine> = emptyList()
+        val extraMains: List<LyricLine> = emptyList(),
+        /** Trecho sem canto: mostra a animação de espera de tela cheia. */
+        val idle: LyricIdle? = null
     )
 
     /**
@@ -493,6 +496,24 @@ internal object LyricsPopupOverlay {
         lines.any { l -> !l.isTranslation && l.words.count { it.timeMs >= 0L } >= 2 }
 
     /** Mostra a janela de tela cheia das Letras Expressivas (toques sempre atravessam). */
+    /** Android 12+: janela sem toque só deixa o toque passar até a opacidade máxima do sistema. */
+    private fun passTouches(context: Context, params: WindowManager.LayoutParams) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            params.fitInsetsTypes = 0
+            params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            val input = context.getSystemService(Context.INPUT_SERVICE) as android.hardware.input.InputManager
+            params.alpha = input.maximumObscuringOpacityForTouch
+        }
+    }
+
+    private fun removeFullScreen(wm: WindowManager?, view: android.view.View) {
+        val box = view.parent as? FrameLayout ?: return
+        PcmWaveformOverlay.detachHost(box)
+        try { wm?.removeView(box) } catch (_: Throwable) { }
+    }
+
     fun showExpressive(context: Context) {
         if (expressiveRoot != null) return
         val appContext = context.applicationContext
@@ -518,10 +539,14 @@ internal object LyricsPopupOverlay {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
+            passTouches(appContext, this)
         }
         try {
-            wm.addView(view, params)
+            val box = FrameLayout(appContext)
+            box.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            wm.addView(box, params)
             expressiveRoot = view
+            PcmWaveformOverlay.attachHost(box)
             expressiveWm = wm
         } catch (_: Throwable) {
             expressiveRoot = null
@@ -572,10 +597,14 @@ internal object LyricsPopupOverlay {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
+            passTouches(appContext, this)
         }
         try {
-            wm.addView(view, params)
+            val host = FrameLayout(appContext)
+            host.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            wm.addView(host, params)
             stageFxRoot = view
+            PcmWaveformOverlay.attachHost(host)
             stageFxWm = wm
             // A caixa do popup já estava na tela: recoloca por cima do efeito.
             val box = rootView
@@ -594,7 +623,7 @@ internal object LyricsPopupOverlay {
 
     fun hideStageFx() {
         val view = stageFxRoot ?: return
-        try { stageFxWm?.removeView(view) } catch (_: Throwable) { }
+        removeFullScreen(stageFxWm, view)
         view.stop()
         stageFxRoot = null
         stageFxWm = null
@@ -615,7 +644,7 @@ internal object LyricsPopupOverlay {
     /** Esconde só as Letras Expressivas (tela cheia). */
     fun hideExpressive() {
         val view = expressiveRoot ?: return
-        try { expressiveWm?.removeView(view) } catch (_: Throwable) { }
+        removeFullScreen(expressiveWm, view)
         view.stop()
         expressiveRoot = null
         expressiveWm = null
@@ -770,7 +799,7 @@ internal object LyricsPopupOverlay {
             override fun run() {
                 if (!running) return
                 invalidate()
-                if (mainStage != null || backingStage != null || leaving.isNotEmpty()) postOnAnimation(this)
+                if (mainStage != null || backingStage != null || leaving.isNotEmpty() || frame?.idle != null) postOnAnimation(this)
                 else postDelayed(this, 100L)
             }
         }
@@ -1168,6 +1197,7 @@ internal object LyricsPopupOverlay {
                 drawStageFx(canvas, st, pos, st.fadeFromAlpha * (1f - k))
                 drawStage(canvas, f, st, pos, st.fadeFromAlpha * (1f - k))
             }
+            f.idle?.let { fx.drawIdleStage(canvas, width.toFloat(), height.toFloat(), it, pos, f.primaryColor, density) }
             // Efeitos de linha inteira primeiro (ficam atrás de todas as palavras).
             mainStage?.let { drawStageFx(canvas, it, pos, stageAlpha(it, pos)) }
             for (st in extraMainStages) drawStageFx(canvas, st, pos, stageAlpha(st, pos))
@@ -1544,6 +1574,10 @@ internal object LyricsPopupOverlay {
                     fx.drawFloatingHearts(canvas, left, baseline + fm.ascent, left + fullW, baseline + fm.descent,
                         elapsed, w.text.hashCode() + w.startMs.toInt(), d * (size / refPx).coerceIn(1f, 2.2f), a.coerceIn(0f, 1f))
                 }
+                if (anim == LyricAnimation.BURST && !pending) {
+                    fx.drawWordBurst(canvas, left, baseline + fm.ascent, fullW, fm.descent - fm.ascent,
+                        elapsed, w.text.hashCode() + w.startMs.toInt(), d, a.coerceIn(0f, 1f))
+                }
                 if (anim == LyricAnimation.DIV && leaveEl >= 0f) {
                     val fxD = d * (size / refPx).coerceIn(1f, 2.2f)
                     val fxSeed = w.text.hashCode() + w.startMs.toInt()
@@ -1674,6 +1708,10 @@ internal object LyricsPopupOverlay {
             val mainSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, f.fontSizeSp, resources.displayMetrics)
             val trSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, (f.fontSizeSp - 3f).coerceAtLeast(12f), resources.displayMetrics)
             val bgSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, (f.fontSizeSp - 4f).coerceAtLeast(11f), resources.displayMetrics)
+            if (f.idle != null) {
+                setMeasuredDimension(w, (mainSize * 2.2f).toInt())
+                return
+            }
             val maxTextWidth = (w - 20 * density).toInt().coerceAtLeast(1)
             var h = 0f
             h += measuredLineHeight(f.backing?.takeIf { it.text.isNotBlank() }, bgSize, f.backingTypeface, maxTextWidth, f.positionMs)
@@ -1695,6 +1733,10 @@ internal object LyricsPopupOverlay {
             // O serviço manda a posição a cada ~50 ms; entre os quadros ela é extrapolada para os efeitos
             // rápidos ({pop}, {vib}...) ficarem fluidos.
             val pos = f.positionMs + (SystemClock.uptimeMillis() - frameUptime).coerceIn(0L, 150L)
+            f.idle?.let {
+                fx.drawIdleLine(canvas, width / 2f, height / 2f, mainSize, it, pos, f.primaryColor)
+                return
+            }
             var top = paddingTop.toFloat()
             f.backing?.takeIf { it.text.isNotBlank() }?.let { line ->
                 top += drawLine(canvas, line, pos, f.backingColor, Color.argb(120, 255, 255, 255), bgSize, f.backingTypeface, width / 2f, top, maxTextWidth, f.backingBorderColor, f.backingBorderWidthDp)
@@ -2009,6 +2051,13 @@ internal object LyricsPopupOverlay {
                         } else {
                             fx.drawBurn(canvas, drawX - halfW, drawY + fmx.ascent, drawX + halfW, drawY + fmx.descent, elapsed, fxSeed, dens, fxA)
                         }
+                    }
+                    if (started && word.animation == LyricAnimation.BURST) {
+                        val fmx = paint.fontMetrics
+                        val halfW = paint.measureText(drawStr) / 2f
+                        fx.drawWordBurst(canvas, drawX - halfW, drawY + fmx.ascent,
+                            paint.measureText(drawStr), fmx.descent - fmx.ascent, elapsed,
+                            word.text.hashCode() + word.timeMs.toInt(), resources.displayMetrics.density, alpha / 255f)
                     }
                     if (started && word.animation == LyricAnimation.LOV) {
                         val fmx = paint.fontMetrics

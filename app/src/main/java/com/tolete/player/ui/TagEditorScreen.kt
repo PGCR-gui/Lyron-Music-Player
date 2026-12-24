@@ -239,12 +239,13 @@ fun TagEditorScreen(
                     val bytes = out.toByteArray()
                     bytes to TagWriter.saveCoverPreview(context, bytes, "image/jpeg")
                 } catch (e: Throwable) {
+                    android.util.Log.e("TagEditor", "Falha ao ler/preparar imagem de capa (uri=$uri)", e)
                     null
                 }
             }
             savingArt = false
             if (prepared == null) {
-                Toast.makeText(context, "Não foi possível ler a imagem", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Não foi possível ler ou decodificar a imagem escolhida", Toast.LENGTH_LONG).show()
             } else {
                 pendingCover = prepared.first
                 localArtPath = prepared.second
@@ -980,6 +981,7 @@ fun TagEditorScreen(
                             }
                             savingLyricsSync = false
                             if (saved) {
+                                com.tolete.player.data.LyricsAutoFetch.notifyChanged()
                                 lyrics = lyricLinesToTagText(lines)
                                 originalLyrics = lyrics
                                 showLyricsSync = false

@@ -1,5 +1,6 @@
 package com.tolete.player.ui
 
+import androidx.compose.ui.draw.alpha
 import android.content.Intent
 import com.tolete.player.LyricsPopupOverlay
 import com.tolete.player.LyricSlideFx
@@ -603,6 +604,7 @@ private fun isBackingLineVisible(line: LyricLine, positionMs: Long): Boolean {
 private data class ContinuousStageRun(
     val effect: LyricStageEffect,
     val startTimeMs: Long,
+    val durationMs: Long,
     val key: String
 )
 
@@ -630,9 +632,16 @@ private fun continuousStageRun(
         startIdx++
     }
     val startLine = lines[startIdx]
+    val nextLineStart = (startIdx + 1 until lines.size).firstOrNull {
+        !lines[it].isTranslation && !lines[it].isBackground && lines[it].timeMs > startLine.timeMs
+    }?.let { lines[it].timeMs }
+    val endTime = startLine.endMs.takeIf { it > startLine.timeMs } ?: nextLineStart
+        ?: startLine.words.mapNotNull { it.endMs.takeIf { e -> e > startLine.timeMs } }.maxOrNull()
+        ?: (startLine.timeMs + 4_000L)
     return ContinuousStageRun(
         effect = effect,
         startTimeMs = startLine.timeMs,
+        durationMs = (endTime - startLine.timeMs).coerceAtLeast(500L),
         key = "${effect.name}|${startLine.timeMs}"
     )
 }
@@ -660,6 +669,7 @@ private fun LyricStageEffectFadeLayer(
         effect = visibleRun.effect,
         lineKey = visibleRun.key,
         startOffsetMs = (positionMs - visibleRun.startTimeMs).coerceAtLeast(0L),
+        stageDurationMs = visibleRun.durationMs,
         modifier = modifier.graphicsLayer { this.alpha = alpha }
     )
 }
@@ -870,7 +880,9 @@ fun NowPlayingScreen(
     var showEqualizer by remember { mutableStateOf(false) }
     var showSleepTimer by remember { mutableStateOf(false) }
     val sleepState by com.tolete.player.SleepTimer.state.collectAsState()
-    var lyrics by remember { mutableStateOf<List<LyricLine>>(emptyList()) }
+    // Isola o estado por faixa: Compose não pode reutilizar a letra da faixa anterior enquanto
+    // o carregamento local da próxima faixa ainda está em andamento.
+    var lyrics by remember(track.id) { mutableStateOf<List<LyricLine>>(emptyList()) }
     LaunchedEffect(openNewtonLyricsRequested, track.id) {
         if (openNewtonLyricsRequested) {
             val loaded = try { loadLyrics() } catch (_: Exception) { emptyList() }
@@ -1122,39 +1134,41 @@ fun NowPlayingScreen(
         }
     }
 
-    // Carrega letras sempre que a faixa muda — limpa na hora para não “vazar” a letra anterior
+    // Carrega letras sempre que a faixa muda — limpa na hora para não “vazar” a letra anterior.
+    // A leitura do disco corre SEPARADA da carga completa (que pode ficar presa na rede) e, como no
+    // popup, continua tentando enquanto a tela não tiver letra. Antes desistia após ~10 s e a letra
+    // já salva só aparecia saindo e voltando para esta tela.
     LaunchedEffect(track.id) {
-        val id = track.id
         lyrics = emptyList()
+        launch {
+            var waitMs = 400L
+            while (lyrics.isEmpty()) {
+                kotlinx.coroutines.delay(waitMs)
+                if (lyrics.isNotEmpty()) break
+                val found = withContext(Dispatchers.IO) {
+                    try {
+                        com.tolete.player.data.LyricsAutoFetch.loadLocal(context.applicationContext, track)
+                    } catch (e: Exception) {
+                        Log.w("NowPlayingLyrics", "falha ao ler a letra de ${track.title}", e)
+                        emptyList()
+                    }
+                }
+                if (found.isNotEmpty() && lyrics.isEmpty()) {
+                    Log.w("NowPlayingLyrics", "letra de ${track.title} só apareceu na releitura")
+                    lyrics = found
+                }
+                waitMs = (waitMs + 600L).coerceAtMost(3_000L)
+            }
+        }
         val loaded = try {
             loadLyrics()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             emptyList()
         }
-        // Só aplica se ainda estamos na mesma faixa (evita corrida com auto-fetch lento)
-        if (id == track.id) {
-            lyrics = loaded
-        }
-        // A carga é uma só por faixa. Se veio vazia por causa de uma gravação/leitura concorrente
-        // (o popup ou outra rotina mexendo no .lrc/tags), a letra salva só apareceria ao trocar de
-        // faixa. Relê só do disco (sem rede) mais vezes, incluindo tags embutidas via TagReader.
-        if (loaded.isEmpty()) {
-            for (waitMs in longArrayOf(400L, 1_200L, 3_000L, 6_000L)) {
-                kotlinx.coroutines.delay(waitMs)
-                if (id != track.id) break
-                val retry = withContext(Dispatchers.IO) {
-                    // loadLocal() cobre .lrc + embutido + letra baixada (pelo popup ou por esta tela)
-                    // que ainda não foi gravada no arquivo; se ainda vazio, força só embutido
-                    val a = com.tolete.player.data.LyricsAutoFetch.loadLocal(context.applicationContext, track)
-                    if (a.isNotEmpty()) a
-                    else com.tolete.player.data.LyricsExtractor.loadEmbedded(context.applicationContext, track)
-                }
-                if (retry.isNotEmpty()) {
-                    lyrics = retry
-                    break
-                }
-            }
-        }
+        // Um resultado vazio nunca apaga uma letra que outra leitura já encontrou.
+        if (loaded.isNotEmpty()) lyrics = loaded
     }
 
     // O popup (ou outra rotina) pode baixar/gravar a letra DEPOIS da carga inicial desta tela.
@@ -1162,12 +1176,11 @@ fun NowPlayingScreen(
     // de faixa. Agora qualquer letra baixada/gravada (LyricsAutoFetch.revision) recarrega a tela.
     val lyricsRevision by com.tolete.player.data.LyricsAutoFetch.revision.collectAsState()
     LaunchedEffect(track.id, lyricsRevision) {
-        if (lyrics.isNotEmpty()) return@LaunchedEffect
         val id = track.id
         val found = withContext(Dispatchers.IO) {
             com.tolete.player.data.LyricsAutoFetch.loadLocal(context.applicationContext, track)
         }
-        if (found.isNotEmpty() && id == track.id && lyrics.isEmpty()) lyrics = found
+        if (found.isNotEmpty() && id == track.id) lyrics = found
     }
 
     val duration = when {
@@ -1283,6 +1296,15 @@ fun NowPlayingScreen(
     val activeSet = activeIdxState.value
     val activeMainLines = remember(synced, activeSet) {
         activeSet.mainIndices.mapNotNull { synced.getOrNull(it) }
+    }
+    // Se o player ainda estiver antes do primeiro timestamp (ou só houver backing/tradução
+    // ativa), não deixe o painel parecer sem letra: mostre a próxima linha principal disponível.
+    val visibleMainLines = remember(activeMainLines, synced) {
+        activeMainLines.ifEmpty {
+            listOfNotNull(synced.firstOrNull {
+                !it.isBackground && !it.isTranslation && it.text.isNotBlank()
+            })
+        }
     }
     val activeLine = activeMainLines.lastOrNull()
     val activeBgLine = synced.getOrNull(activeSet.bgIdx)
@@ -1985,6 +2007,11 @@ fun NowPlayingScreen(
                     }
             }
 
+            val lineIdle by remember(lyrics, isPlaying) {
+                androidx.compose.runtime.derivedStateOf {
+                    com.tolete.player.lyricIdleAt(lyrics, if (isPlaying) lyricsPosition else position)
+                }
+            }
             val lyricsBox: @Composable (Modifier) -> Unit = { mod ->
                     Box(
                         mod
@@ -1997,8 +2024,15 @@ fun NowPlayingScreen(
                         if (lastMainLine != null && activeLine === lastMainLine) {
                             LyricsCreditFooter(track.id, Modifier.align(Alignment.BottomCenter))
                         }
-                        if (synced.isNotEmpty()) {
-                            val line = activeLine
+                        val waiting = lineIdle
+                        if (synced.isNotEmpty() && waiting != null) {
+                            LyricIdleLine(
+                                idle = waiting,
+                                position = { if (isPlaying) lyricsPosition else position },
+                                color = Color(lyricsPrimaryColor),
+                                fontSizeSp = lyricsFontSize.toFloat()
+                            )
+                        } else if (synced.isNotEmpty()) {
                             // Keep the fast karaoke ticker out of the screen-level composition.
                             // SyllableLine observes this state itself while playing.
                             val finePosState = if (isPlaying) lyricsPositionState else null
@@ -2008,7 +2042,7 @@ fun NowPlayingScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                             run {
-                                activeMainLines.forEachIndexed { mi, ml ->
+                                visibleMainLines.forEachIndexed { mi, ml ->
                                     val topPad = if (mi > 0) 6.dp else 0.dp
                                     if (ml.hasSyllableSync) {
                                         SyllableLine(
@@ -5092,7 +5126,9 @@ internal fun FullscreenLyrics(
     translationBorderColor: Color = borderColor,
     translationBorderWidth: Float = borderWidth,
     onSeek: (Long) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    /** true: espera em tela cheia (editor de letras); false: versão de uma linha. */
+    fullScreenIdle: Boolean = false
 ) {
     KeepScreenOn()
     val context = LocalContext.current
@@ -5150,6 +5186,7 @@ internal fun FullscreenLyrics(
             Triple(main, bg, tr)
         }
     }
+    val idlePainter = remember { com.tolete.player.LyricFxPainter() }
     var selectMode by remember { mutableStateOf(false) }
     var selectedLines by remember { mutableStateOf(setOf<Int>()) }
 
@@ -5198,6 +5235,16 @@ internal fun FullscreenLyrics(
                 )
         )
 
+        val idle = remember(lyrics, position) { com.tolete.player.lyricIdleAt(lyrics, position) }
+        if (idle != null && fullScreenIdle) {
+            val density = LocalDensity.current.density
+            Canvas(Modifier.fillMaxSize()) {
+                drawIntoCanvas { cv ->
+                    idlePainter.drawIdleStage(cv.nativeCanvas, size.width, size.height, idle, position, primaryColor.toArgb(), density)
+                }
+            }
+        }
+
         // Efeito de linha ({fwk} {fir} {trl} {spk} {mix}) da linha ativa, atrás da letra.
         // Mesmo efeito em linhas consecutivas continua sem reiniciar.
         continuousStageRun(lyrics, activeIndex)?.let { run ->
@@ -5205,6 +5252,7 @@ internal fun FullscreenLyrics(
                 effect = run.effect,
                 lineKey = run.key,
                 startOffsetMs = (position - run.startTimeMs).coerceAtLeast(0L),
+                stageDurationMs = run.durationMs,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -5274,10 +5322,16 @@ internal fun FullscreenLyrics(
                 }
             }
 
+            if (idle != null && !fullScreenIdle) {
+                LyricIdleLine(idle = idle, position = { position }, color = primaryColor, fontSizeSp = fontSizeSp)
+            }
+
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
+                    // Na espera em tela cheia a letra recua para a animação aparecer.
+                    .alpha(if (idle != null && fullScreenIdle) 0.12f else 1f)
                     .padding(horizontal = 28.dp),
                 contentPadding = PaddingValues(vertical = 120.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -5487,6 +5541,7 @@ internal fun lyricFxSettleMs(animation: LyricAnimation, textLen: Int): Long = wh
     LyricAnimation.DED -> 1300L
     LyricAnimation.BLE -> 1800L
     LyricAnimation.BUR -> 1600L
+    LyricAnimation.BURST -> com.tolete.player.LyricFxPainter.BURST_MS.toLong()
     // {fal} {asc} {crc}: o tempo conta a partir do FIM da palavra e a palavra sai de cena.
     LyricAnimation.FAL, LyricAnimation.ASC, LyricAnimation.DIV, LyricAnimation.CRC -> LyricLeaveFx.settleMs(animation)
     // {frz}: a geada leva FREEZE_MS para assentar; depois o quadro fica parado (palavra congelada).
@@ -5542,6 +5597,7 @@ internal fun KaraokeWord(
     val isBug = animation == LyricAnimation.BUG && effectStarted
     val isWat = animation == LyricAnimation.WAT && effectStarted
     val isLov = animation == LyricAnimation.LOV && effectStarted
+    val isBurst = animation == LyricAnimation.BURST && effectStarted
     // {fal} cai, {asc} sobe (ambos para fora da tela) e {crc} quebra no meio — sempre ao completar a palavra.
     val isFal = animation == LyricAnimation.FAL && effectStarted
     val isAsc = animation == LyricAnimation.ASC && effectStarted
@@ -5718,7 +5774,7 @@ internal fun KaraokeWord(
     }
     // Sangrar / queimar: desenhado por cima da palavra pelo motor compartilhado (LyricFxPainter), sem
     // mudar o layout (nada de Canvas com fillMaxWidth, que alargava a palavra e quebrava a linha).
-    val fxPainter = if (isBle || isBur || isFrz || isDiv || isBug || isWat || isLov) remember { com.tolete.player.LyricFxPainter() } else null
+    val fxPainter = if (isBle || isBur || isFrz || isDiv || isBug || isWat || isLov || isBurst) remember { com.tolete.player.LyricFxPainter() } else null
     val fxSeed = text.hashCode()
     val fxModifier = if (fxPainter != null) {
         Modifier.drawWithContent {
@@ -5731,6 +5787,7 @@ internal fun KaraokeWord(
                     isBug -> fxPainter.drawWordGlitch(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
                     isWat -> fxPainter.drawWater(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
                     isLov -> fxPainter.drawFloatingHearts(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
+                    isBurst -> fxPainter.drawWordBurst(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)
                     isDiv -> fxPainter.drawDivine(
                         cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha
                     )
@@ -5937,7 +5994,8 @@ internal fun LyricStageEffectOverlay(
     effect: LyricStageEffect,
     lineKey: String,
     modifier: Modifier = Modifier,
-    startOffsetMs: Long = 0L
+    startOffsetMs: Long = 0L,
+    stageDurationMs: Long = 0L
 ) {
     val painter = remember { com.tolete.player.LyricFxPainter() }
     val seed = remember(lineKey) { lineKey.hashCode() }
@@ -5953,7 +6011,25 @@ internal fun LyricStageEffectOverlay(
     Canvas(modifier = modifier) {
         val t = tMs
         drawIntoCanvas { cv ->
-            painter.drawStage(cv.nativeCanvas, effect, size.width, size.height, t, seed, density, 1f)
+            painter.drawStage(cv.nativeCanvas, effect, size.width, size.height, t, seed, density, 1f, stageDurationMs)
+        }
+    }
+}
+
+/** Animação de espera da altura de uma linha. [position] é lido só no desenho. */
+@Composable
+internal fun LyricIdleLine(
+    idle: com.tolete.player.LyricIdle,
+    position: () -> Long,
+    color: Color,
+    fontSizeSp: Float,
+    modifier: Modifier = Modifier
+) {
+    val painter = remember { com.tolete.player.LyricFxPainter() }
+    val unit = with(LocalDensity.current) { fontSizeSp.sp.toPx() }
+    Canvas(modifier.fillMaxWidth().height((fontSizeSp * 2.2f).dp)) {
+        drawIntoCanvas { cv ->
+            painter.drawIdleLine(cv.nativeCanvas, size.width / 2f, size.height / 2f, unit, idle, position(), color.toArgb())
         }
     }
 }

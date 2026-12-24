@@ -1205,6 +1205,55 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    /** Alimenta o pop-up de waveform a ~30 fps, sem depender do carregamento das letras. */
+    private suspend fun runPcmWaveformLoop(player: ExoPlayer) = kotlinx.coroutines.coroutineScope {
+        var tapHeld = false
+        var accentState: String? = null
+        var accentMs = 0L
+        var accentJob: Job? = null
+        val pcm = FloatArray(4096)
+        try {
+            while (isActive) {
+                val prefs = getSharedPreferences("tolete", Context.MODE_PRIVATE)
+                val permitted = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M ||
+                    Settings.canDrawOverlays(this@PlaybackService)
+                val external = (prefs.getString("pcm_wave_source", "PLAYER") ?: "PLAYER") != "PLAYER"
+                val active = prefs.getBoolean("pcm_wave_popup_enabled", false) && permitted &&
+                    (external || player.isPlaying)
+                if (active) {
+                    if (!tapHeld) { com.tolete.player.visualizer.AudioTap.acquire(); tapHeld = true }
+                    PcmWaveformOverlay.show(applicationContext)
+                    // Cor do tema: confere na troca de faixa/pausa e a cada 1s, sem segurar as barras.
+                    val id = player.currentMediaItem?.mediaId
+                    val state = "$id ${player.isPlaying}"
+                    val now = System.currentTimeMillis()
+                    if (accentJob?.isActive != true && (state != accentState || now - accentMs >= 1_000L)) {
+                        accentState = state
+                        accentMs = now
+                        val playing = player.isPlaying
+                        accentJob = launch {
+                            val art = if (playing && id != null) {
+                                try { resolveTrack(id)?.artPath } catch (_: Exception) { null }
+                            } else null
+                            withContext(Dispatchers.IO) { PcmWaveformOverlay.refreshAccent(applicationContext, art) }
+                        }
+                    }
+                    val count = com.tolete.player.visualizer.AudioTap.snapshotRecent(pcm, pcm.size / 2)
+                    val bands = PcmWaveformOverlay.spectrum(pcm, count, com.tolete.player.visualizer.AudioTap.effectiveSampleRate())
+                    PcmWaveformOverlay.update(bands, prefs.getString("pcm_waveform_theme", "BARS") ?: "BARS")
+                    delay(33)
+                } else {
+                    PcmWaveformOverlay.hide()
+                    if (tapHeld) { com.tolete.player.visualizer.AudioTap.release(); tapHeld = false }
+                    delay(200)
+                }
+            }
+        } finally {
+            PcmWaveformOverlay.hide()
+            if (tapHeld) com.tolete.player.visualizer.AudioTap.release()
+        }
+    }
+
     /** A leitura das tags ocorre uma vez por faixa, em IO; o overlay só é exibido enquanto toca. */
     private fun startLyricsPopupMonitor(player: ExoPlayer) {
         lyricsPopupMonitorJob?.cancel()
@@ -1216,6 +1265,9 @@ class PlaybackService : MediaSessionService() {
             var wbwValue = false
             var lastNotifShown = false
             var lastLocalReloadMs = 0L
+            // Waveform em loop próprio: ler letras/tags no loop abaixo leva centenas de ms
+            // (ou segundos, na rede) e fazia as barras pararem.
+            launch { runPcmWaveformLoop(player) }
             // Gravar tags em um m4a que o ExoPlayer está lendo desloca o áudio no arquivo e causa
             // ERROR_CODE_DECODING_FAILED (a faixa é pulada). Por isso a gravação nas tags da faixa
             // em reprodução fica pendente até a faixa mudar (ou o player parar).
@@ -1334,8 +1386,9 @@ class PlaybackService : MediaSessionService() {
                                 ?: cachedLines.indexOfFirst { !it.isTranslation && !it.isBackground }
                                     .takeIf { it >= 0 }
                             val mainLine = mainIdx?.let { cachedLines[it] }
+                            val idle = lyricIdleAt(cachedLines, position)
                             // Letra sem sincronização (nenhuma linha com timestamp): o popup não aparece, nem o expressivo.
-                            if (mainLine == null || (mainLine.text.isBlank() && mainLine.stageEffect == com.tolete.player.data.LyricStageEffect.NONE) || cachedLines.none { it.timeMs >= 0L }) {
+                            if (mainLine == null || (idle == null && mainLine.text.isBlank() && mainLine.stageEffect == com.tolete.player.data.LyricStageEffect.NONE) || cachedLines.none { it.timeMs >= 0L }) {
                                 LyricsPopupOverlay.hide()
                             } else if (
                                 prefs.getBoolean(LyricsPopupOverlay.KEY_EXPRESSIVE, false) &&
@@ -1379,11 +1432,11 @@ class PlaybackService : MediaSessionService() {
                                 LyricsPopupOverlay.updateExpressive(
                                     LyricsPopupOverlay.ExpressiveFrame(
                                         trackKey = id ?: "",
-                                        main = mainLine,
+                                        main = mainLine.takeIf { idle == null },
                                         backing = cachedLines.lastOrNull {
                                             it.isBackground && !it.isTranslation && it.timeMs >= 0L && it.timeMs <= position &&
                                                 (it.endMs < 0L || position <= it.endMs + 800L)
-                                        },
+                                        }.takeIf { idle == null },
                                         positionMs = position,
                                         primaryColor = primary,
                                         secondaryColor = secondary,
@@ -1399,12 +1452,13 @@ class PlaybackService : MediaSessionService() {
                                         borderWidthDp = mainBorderWidth,
                                         backingBorderColor = (coverOv?.first ?: prefs.getInt("lyrics_backing_border_color", mainBorderColor)),
                                         backingBorderWidthDp = (coverOv?.second ?: prefs.getFloat("lyrics_backing_border_width", mainBorderWidth)),
-                                        translation = trLine.takeIf { prefs.getBoolean("lyrics_expressive_translation", true) },
+                                        translation = trLine.takeIf { idle == null && prefs.getBoolean("lyrics_expressive_translation", true) },
                                         translationColor = if (isDyn) prefs.getInt("lyrics_translation_color", 0xFFB0BEC5.toInt()) else themeColors.third,
                                         translationTypeface = LyricsPopupOverlay.resolveTypeface(applicationContext, prefs.getString("lyrics_translation_font_path", null)) ?: mainTf,
                                         translationBorderColor = (coverOv?.first ?: prefs.getInt("lyrics_translation_border_color", mainBorderColor)),
                                         translationBorderWidthDp = (coverOv?.second ?: prefs.getFloat("lyrics_translation_border_width", mainBorderWidth)),
-                                        extraMains = extraMains
+                                        extraMains = if (idle == null) extraMains else emptyList(),
+                                        idle = idle
                                     )
                                 )
                                 if (!lastNotifShown) {
@@ -1439,7 +1493,7 @@ class PlaybackService : MediaSessionService() {
                             val mainBorderWidth = coverOv?.second ?: prefs.getFloat("lyrics_border_width", 0f)
                             // Efeito de linha inteira em tela cheia atrás da caixa do popup.
                             run {
-                                val sl = mainLine?.takeIf { it.stageEffect != com.tolete.player.data.LyricStageEffect.NONE }
+                                val sl = mainLine?.takeIf { idle == null && it.stageEffect != com.tolete.player.data.LyricStageEffect.NONE }
                                 if (sl != null) {
                                     LyricsPopupOverlay.updateStageFx(
                                         applicationContext, sl.stageEffect, "${sl.timeMs}|${sl.text}",
@@ -1453,9 +1507,9 @@ class PlaybackService : MediaSessionService() {
                             LyricsPopupOverlay.applyChrome(applicationContext)
                             LyricsPopupOverlay.updateFrame(
                                 LyricsPopupOverlay.PopupFrame(
-                                    main = mainLine,
+                                    main = mainLine.takeIf { idle == null },
                                     translation = run {
-                                        if (mainIdx == null) return@run null
+                                        if (mainIdx == null || idle != null) return@run null
                                         var j = mainIdx + 1
                                         while (j < cachedLines.size && cachedLines[j].isBackground && !cachedLines[j].isTranslation) j++
                                         if (j < cachedLines.size && cachedLines[j].isTranslation) cachedLines[j] else null
@@ -1463,7 +1517,7 @@ class PlaybackService : MediaSessionService() {
                                     backing = cachedLines.lastOrNull {
                                         it.isBackground && !it.isTranslation && it.timeMs >= 0L && it.timeMs <= position &&
                                             (it.endMs < 0L || position <= it.endMs + 800L)
-                                    },
+                                    }.takeIf { idle == null },
                                     positionMs = position,
                                     primaryColor = primary,
                                     secondaryColor = secondary,
@@ -1480,7 +1534,8 @@ class PlaybackService : MediaSessionService() {
                                     translationBorderColor = (coverOv?.first ?: prefs.getInt("lyrics_translation_border_color", mainBorderColor)),
                                     translationBorderWidthDp = (coverOv?.second ?: prefs.getFloat("lyrics_translation_border_width", mainBorderWidth)),
                                     emphasisTypeface = LyricsPopupOverlay.resolveTypeface(applicationContext, prefs.getString(LyricsPopupOverlay.KEY_EMPHASIS_FONT, null))
-                                        ?: mainTf
+                                        ?: mainTf,
+                                    idle = idle
                                 )
                             )
                             if (!lastNotifShown) {

@@ -124,7 +124,7 @@ object TrackShareHelper {
                 val txt = clean.joinToString("\n") { line -> line.text.ifBlank { line.words.joinToString("") { it.text } } }
                 val out = File(
                     File(context.cacheDir, "share").apply { mkdirs() },
-                    "$base - letra - ${System.currentTimeMillis()}.zip"
+                    "$base.zip"
                 )
                 ZipOutputStream(out.outputStream().buffered()).use { zip ->
                     zip.putNextEntry(ZipEntry("$base.lrc")); zip.write(lrc.toByteArray(Charsets.UTF_8)); zip.closeEntry()

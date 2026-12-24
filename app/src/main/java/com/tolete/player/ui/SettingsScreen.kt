@@ -323,11 +323,8 @@ fun SettingsScreen(
         if (usesFlatSkinSettings) {
             Box(Modifier.fillMaxSize().background(pm.bg))
         } else {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(rememberFloatingGradient(appColors))
-            ) {
+            Box(Modifier.fillMaxSize()) {
+                FloatingGradientBackground(appColors, Modifier.matchParentSize())
                 if (floatingIconsEnabled) {
                     FloatingIconsBackground(kind = "settings")
                 }

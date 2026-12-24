@@ -1,5 +1,6 @@
 package com.tolete.player.ui
 
+import com.tolete.player.PcmWaveformOverlay
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -41,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tolete.player.LyricsPopupOverlay
 import com.tolete.player.PlaybackService
+import com.tolete.player.ExternalAudioCapture
+import com.tolete.player.ExternalMediaArtwork
 import com.tolete.player.data.AudioOutputInfo
 import com.tolete.player.data.LibrarySettings
 import com.tolete.player.data.LyricsEmbedder
@@ -96,12 +99,22 @@ internal fun PlayerPage(
     onBitPerfectChange: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
+    var pcmPopupEnabled by remember {
+        mutableStateOf(context.getSharedPreferences("tolete", android.content.Context.MODE_PRIVATE).getBoolean("pcm_wave_popup_enabled", false))
+    }
     val hasOverlayPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+    var pendingPcmPermission by remember { mutableStateOf(false) }
     val overlayPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
         val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
-        onLyricsPopupEnabledChange(granted)
+        if (pendingPcmPermission) {
+            pendingPcmPermission = false
+            if (granted) {
+                context.getSharedPreferences("tolete", android.content.Context.MODE_PRIVATE).edit().putBoolean("pcm_wave_popup_enabled", true).apply()
+                pcmPopupEnabled = true
+            }
+        } else onLyricsPopupEnabledChange(granted)
     }
     Column(
         Modifier
@@ -266,6 +279,118 @@ internal fun PlayerPage(
                     }
                 }
             )
+        }
+
+        var pcmSource by remember {
+            mutableStateOf(context.getSharedPreferences("tolete", android.content.Context.MODE_PRIVATE).getString("pcm_wave_source", "PLAYER") ?: "PLAYER")
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text("Waveform PCM flutuante", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text("Barras coloridas do áudio em tempo real, desenhadas nas bordas da tela. Configuração independente das letras e do seekbar.",
+                    fontSize = 13.sp, color = settingsTextColor(0.55f))
+            }
+            Switch(checked = pcmPopupEnabled && hasOverlayPermission, onCheckedChange = { enabled ->
+                if (enabled && !hasOverlayPermission) {
+                    pendingPcmPermission = true
+                    overlayPermissionLauncher.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
+                } else {
+                    pcmPopupEnabled = enabled
+                    context.getSharedPreferences("tolete", android.content.Context.MODE_PRIVATE).edit().putBoolean("pcm_wave_popup_enabled", enabled).apply()
+                }
+            })
+        }
+        if (pcmPopupEnabled) {
+            Spacer(Modifier.height(8.dp))
+            Text("Origem do áudio", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            listOf(
+                "PLAYER" to "Áudio reproduzido pelo Lyron",
+                "MEDIA_SESSION" to "App de mídia com sessão/notificação ativa",
+                "ALL_APPS" to "Todos os sons de apps compatíveis"
+            ).forEach { (source, label) ->
+                Row(
+                    Modifier.fillMaxWidth().clickable {
+                        pcmSource = source
+                        context.getSharedPreferences("tolete", android.content.Context.MODE_PRIVATE).edit().putString("pcm_wave_source", source).apply()
+                    },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = pcmSource == source,
+                        onClick = {
+                            pcmSource = source
+                            context.getSharedPreferences("tolete", android.content.Context.MODE_PRIVATE).edit().putString("pcm_wave_source", source).apply()
+                        }
+                    )
+                    Text(label, fontSize = 13.sp)
+                }
+            }
+            if (pcmSource != "PLAYER") {
+                Text(
+                    if (pcmSource == "MEDIA_SESSION")
+                        "Usa o acesso às notificações/sessões para restringir a captura ao app de mídia que está tocando. O Android também exige a autorização de captura de áudio."
+                    else
+                        "A captura ampla inclui apenas áudio que o Android libera (usos de mídia/jogos); não é uma gravação irrestrita de todos os sons do sistema. Chamadas, áudio protegido por DRM e apps que bloqueiam captura não podem ser lidos.",
+                    fontSize = 11.sp, lineHeight = 15.sp, color = settingsTextColor(0.55f)
+                )
+                androidx.compose.material3.TextButton(onClick = {
+                    if (pcmSource == "MEDIA_SESSION" && !ExternalMediaArtwork.hasNotificationAccess(context)) {
+                        try { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                        catch (_: Exception) { }
+                    } else ExternalAudioCapture.requestEnable(context)
+                }) {
+                    Text(if (pcmSource == "MEDIA_SESSION" && !ExternalMediaArtwork.hasNotificationAccess(context))
+                        "Conceder acesso às notificações" else "Autorizar captura de áudio")
+                }
+            }
+            val pcmPrefs = context.getSharedPreferences("tolete", android.content.Context.MODE_PRIVATE)
+            var pcmTheme by remember { mutableStateOf(WaveformTheme.fromName(pcmPrefs.getString("pcm_waveform_theme", "BARS"))) }
+            var showPcmThemeMenu by remember { mutableStateOf(false) }
+            var showPcmLayoutMenu by remember { mutableStateOf(false) }
+            var pcmLayout by remember { mutableStateOf(pcmPrefs.getString(PcmWaveformOverlay.KEY_LAYOUT, "AROUND") ?: "AROUND") }
+            val pcmAccent = LocalAppColors.current.accent
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Waveform do popup", Modifier.weight(1f), fontSize = 14.sp)
+                Box {
+                    androidx.compose.material3.TextButton(onClick = { showPcmThemeMenu = true }) { Text(pcmTheme.label) }
+                    DropdownMenu(expanded = showPcmThemeMenu, onDismissRequest = { showPcmThemeMenu = false }) {
+                        WaveformTheme.values().forEach { theme ->
+                            DropdownMenuItem(
+                                text = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(theme.label, Modifier.weight(1f), fontSize = 13.sp)
+                                        WaveformThemePreview(theme, pcmAccent, Modifier.width(72.dp).height(26.dp))
+                                    }
+                                },
+                                onClick = {
+                                    pcmTheme = theme
+                                    pcmPrefs.edit().putString("pcm_waveform_theme", theme.name).apply()
+                                    showPcmThemeMenu = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+            val layouts = listOf("AROUND" to "Em volta da tela", "SIDES" to "Barras laterais", "FLAT" to "Em cima e embaixo")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Posição da waveform", Modifier.weight(1f), fontSize = 14.sp)
+                Box {
+                    androidx.compose.material3.TextButton(onClick = { showPcmLayoutMenu = true }) {
+                        Text(layouts.firstOrNull { it.first == pcmLayout }?.second ?: "Em volta da tela")
+                    }
+                    DropdownMenu(expanded = showPcmLayoutMenu, onDismissRequest = { showPcmLayoutMenu = false }) {
+                        layouts.forEach { (key, label) ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = {
+                                pcmLayout = key
+                                pcmPrefs.edit().putString(PcmWaveformOverlay.KEY_LAYOUT, key).apply()
+                                showPcmLayoutMenu = false
+                            })
+                        }
+                    }
+                }
+            }
         }
 
         if (lyricsPopupEnabled && hasOverlayPermission) {

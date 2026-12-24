@@ -454,6 +454,7 @@ fun LyricsEditorScreen(
     val duration = track.duration.coerceAtLeast(1L)
     var playbackSpeed by remember(track.id) { mutableStateOf(1f) }
     var showSpeedDialog by remember { mutableStateOf(false) }
+    var showTimingReview by remember { mutableStateOf(false) }
     var speedDraft by remember { mutableStateOf(playbackSpeed) }
 
     // Âncora monotônica: interpola a posição entre atualizações do ExoPlayer, de modo que
@@ -942,6 +943,41 @@ fun LyricsEditorScreen(
         editorPlayer.playbackParameters = PlaybackParameters(clamped, 1f)
     }
 
+    if (showTimingReview) {
+        val issues = lines.indices.mapNotNull { idx ->
+            val prior = lines.take(idx).lastOrNull { !it.isBackground && !it.isTranslation }
+            val type = editorTimingWarning(lines[idx], prior)
+            if (type != 0) idx to type else null
+        }
+        AlertDialog(
+            onDismissRequest = { showTimingReview = false },
+            title = { Text("Revisar timestamps") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    if (issues.isEmpty()) Text("Nenhum estouro encontrado.")
+                    issues.forEach { (idx, type) ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Linha ${idx + 1}: ${if (type == 1) "sobreposição" else "distância da primeira palavra"}",
+                                Modifier.weight(1f), color = warningTint(type, settingsAccentColor(appColors.accent)), fontSize = 13.sp)
+                            TextButton(onClick = {
+                                showTimingReview = false
+                                manualTimeTarget = ManualTimeTarget(lineIndex = idx)
+                                manualTimeMs = lines[idx].timeMs.coerceAtLeast(0L)
+                            }) { Text("Revisar") }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    normalizeEditableTiming(lines)
+                    showTimingReview = false
+                }, enabled = issues.isNotEmpty()) { Text("Corrigir automaticamente") }
+            },
+            dismissButton = { TextButton(onClick = { showTimingReview = false }) { Text("Fechar") } }
+        )
+    }
+
     Box(Modifier.fillMaxSize()) {
         val art = track.artPath
         if (!art.isNullOrBlank()) {
@@ -1029,6 +1065,9 @@ fun LyricsEditorScreen(
                     )
                 }
                 Spacer(Modifier.width(12.dp))
+                IconButton(onClick = { showTimingReview = true }, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Rounded.AccessTime, contentDescription = "Revisar timestamps", tint = settingsTextColor(0.8f))
+                }
                 IconButton(
                     onClick = {
                         // Sempre sincroniza o estado a partir do modo atual antes de salvar
@@ -1126,9 +1165,10 @@ fun LyricsEditorScreen(
                                 }
                             })
                         }
-                        // finalizeLyricsTimings mantém os fins manuais válidos e completa os
-                        // casos sem próxima palavra, além de inferir o fim das linhas.
-                        pendingSave = com.tolete.player.data.LyricsExtractor.finalizeLyricsTimings(withInferredWordEnds)
+                        // Corrige sobreposições antes de persistir. Mantém linhas de background
+                        // fora da cadeia principal e deixa ao menos 20 ms de duração por linha.
+                        val safeLines = normalizeEditorLineTiming(withInferredWordEnds)
+                        pendingSave = com.tolete.player.data.LyricsExtractor.finalizeLyricsTimings(safeLines)
                     },
                     modifier = Modifier
                         .size(40.dp)
@@ -1335,6 +1375,7 @@ fun LyricsEditorScreen(
                         LineBox(
                             line = line,
                             formatTime = ::formatTime,
+                            timingWarning = editorTimingWarning(line, lines.take(index).lastOrNull { !it.isBackground && !it.isTranslation }),
                             onTextChange = { newText ->
                                 if (newText.contains('\n') || newText.contains('\r')) {
                                     splitLineInput(index, newText)
@@ -1482,6 +1523,7 @@ fun LyricsEditorScreen(
                         WordLineBox(
                             line = displayLine,
                             formatTime = ::formatTime,
+                            timingWarning = editorTimingWarning(displayLine, lines.take(index).lastOrNull { !it.isBackground && !it.isTranslation }),
                             onPlayLine = {
                                 val time = lines[index].timeMs
                                 if (time >= 0) {
@@ -2379,6 +2421,7 @@ fun LyricsEditorScreen(
                         Triple(LyricAnimation.BUG, "Glitch", "{bug}"),
                         Triple(LyricAnimation.WAT, "Água", "{wat}"),
                         Triple(LyricAnimation.LOV, "Corações flutuantes", "{lov}"),
+                        Triple(LyricAnimation.BURST, "Explosão", "{bst}"),
                         Triple(LyricAnimation.NONE, "Remover", "—")
                     )
                     Column(
@@ -2672,7 +2715,8 @@ fun LyricsEditorScreen(
                     editorPlayer.seekTo(target)
                     reanchorEditorPosition(target)
                 },
-                onClose = { cancelLinePreview(pause = true) }
+                onClose = { cancelLinePreview(pause = true) },
+                fullScreenIdle = true
             )
         }
 
@@ -2726,7 +2770,8 @@ private fun LineBox(
     onLongSync: () -> Unit = {},
     onToggleBackground: () -> Unit,
     onDelete: () -> Unit,
-    accent: Color
+    accent: Color,
+    timingWarning: Int = 0
 ) {
     Row(
         Modifier
@@ -2752,22 +2797,20 @@ private fun LineBox(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .clip(RoundedCornerShape(12.dp))
-                .background(settingsSurfaceColor(0.10f))
-                .border(1.dp, settingsDividerColor(0.22f), RoundedCornerShape(12.dp))
+                .background(timestampGlassTint(accent, timingWarning))
                 .combinedClickable(onClick = onSync, onLongClick = onLongSync)
                 .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
             Icon(
                 Icons.Rounded.AccessTime,
                 contentDescription = "Sincronizar com o player",
-                tint = if (line.timeMs >= 0) accent else settingsTextColor(0.55f),
+                tint = warningTint(timingWarning, accent).takeIf { timingWarning != 0 } ?: if (line.timeMs >= 0) accent else settingsTextColor(0.55f),
                 modifier = Modifier.size(20.dp)
             )
-            Text(
-                formatTime(line.timeMs),
+            TimestampLabel(
+                formatTime(line.timeMs) + if (timingWarning != 0) "  ⚠" else "",
                 fontSize = 11.sp,
-                color = if (line.timeMs >= 0) accent else settingsTextColor(0.45f),
-                fontWeight = FontWeight.Medium
+                color = if (timingWarning != 0) timestampLabelColor(accent, timingWarning) else settingsTextColor(0.92f)
             )
         }
         Box(
@@ -2900,7 +2943,8 @@ private fun WordLineBox(
     onAddWord: () -> Unit,
     onDeleteWord: (Int) -> Unit,
     onDeleteLine: () -> Unit,
-    accent: Color
+    accent: Color,
+    timingWarning: Int = 0
 ) {
     Column(
         Modifier
@@ -2930,8 +2974,7 @@ private fun WordLineBox(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
-                    .background(settingsSurfaceColor(0.10f))
-                    .border(1.dp, settingsDividerColor(0.22f), RoundedCornerShape(12.dp))
+                    .background(timestampGlassTint(accent, timingWarning))
                     .combinedClickable(
                         onClick = { onLineSync(headerCoords[0]) },
                         onLongClick = onLongLineSync
@@ -2941,14 +2984,13 @@ private fun WordLineBox(
                 Icon(
                     Icons.Rounded.AccessTime,
                     contentDescription = "Sincronizar linha",
-                    tint = if (line.timeMs >= 0) accent else settingsTextColor(0.55f),
+                    tint = if (timingWarning != 0) warningTint(timingWarning, accent) else if (line.timeMs >= 0) accent else settingsTextColor(0.55f),
                     modifier = Modifier.size(18.dp)
                 )
-                Text(
-                    formatTime(line.timeMs),
+                TimestampLabel(
+                    formatTime(line.timeMs) + if (timingWarning != 0) "  ⚠" else "",
                     fontSize = 10.sp,
-                    color = if (line.timeMs >= 0) accent else settingsTextColor(0.45f),
-                    fontWeight = FontWeight.Medium
+                    color = if (timingWarning != 0) timestampLabelColor(accent, timingWarning) else settingsTextColor(0.92f)
                 )
             }
             Box(
@@ -3050,7 +3092,7 @@ private fun WordLineBox(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .background(settingsSurfaceColor(0.08f))
+                            .background(timestampGlassTint(accent, 0))
                             .combinedClickable(
                                 onClick = { onWordSync(wi, rowCoords[0]) },
                                 onLongClick = { onLongWordSync(wi) }
@@ -3060,13 +3102,13 @@ private fun WordLineBox(
                         Icon(
                             Icons.Rounded.AccessTime,
                             contentDescription = "Sincronizar palavra",
-                            tint = if (word.timeMs >= 0) accent else settingsTextColor(0.45f),
+                            tint = if (word.timeMs >= 0) settingsTextColor(0.9f) else settingsTextColor(0.65f),
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             formatTime(word.timeMs),
                             fontSize = 9.sp,
-                            color = if (word.timeMs >= 0) accent else settingsTextColor(0.4f)
+                            color = settingsTextColor(if (word.timeMs >= 0) 0.92f else 0.72f)
                         )
                     }
                     Spacer(Modifier.width(8.dp))
@@ -3121,6 +3163,7 @@ private fun WordLineBox(
                             LyricAnimation.BUG -> "bug"
                             LyricAnimation.WAT -> "wat"
                             LyricAnimation.LOV -> "lov"
+                            LyricAnimation.BURST -> "bst"
                             LyricAnimation.NONE -> "FX"
                         },
                         color = if (word.animation == LyricAnimation.NONE) settingsTextColor(0.45f) else accent,
@@ -3155,7 +3198,7 @@ private fun WordLineBox(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (hasWordEnd) accent.copy(alpha = 0.18f) else settingsSurfaceColor(0.08f))
+                            .background(timestampGlassTint(accent, 0))
                             .combinedClickable(
                                 onClick = { onWordEndSync(wi) },
                                 onLongClick = { onLongWordEndSync(wi) }
@@ -3164,14 +3207,14 @@ private fun WordLineBox(
                     ) {
                         Text(
                             "fim",
-                            color = if (hasWordEnd) accent else settingsTextColor(0.55f),
+                            color = settingsTextColor(if (hasWordEnd) 0.92f else 0.72f),
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             formatTime(word.endMs),
                             fontSize = 9.sp,
-                            color = if (hasWordEnd) accent else settingsTextColor(0.4f)
+                            color = settingsTextColor(if (hasWordEnd) 0.92f else 0.72f)
                         )
                     }
                     IconButton(onClick = { onDeleteWord(wi) }, modifier = Modifier.size(28.dp)) {
@@ -3284,6 +3327,7 @@ private fun animationMarker(animation: LyricAnimation): String = when (animation
     LyricAnimation.BUG -> "{bug}"
     LyricAnimation.WAT -> "{wat}"
     LyricAnimation.LOV -> "{lov}"
+    LyricAnimation.BURST -> "{bst}"
     LyricAnimation.NONE -> ""
 }
 
@@ -3390,6 +3434,133 @@ private fun addAnimationMarker(text: String, startOffset: Int, endOffset: Int, a
         suffixEnd = existing.range.last + 1
     }
     return text.substring(0, start) + text.substring(start, end) + animationMarker(animation) + text.substring(suffixEnd)
+}
+
+private fun editorTimingWarning(line: EditableLine, previous: EditableLine?): Int {
+    if (line.isBackground || line.isTranslation || line.timeMs < 0L) return 0
+    val previousEnd = previous?.let { p ->
+        p.endMs.takeIf { it > p.timeMs }
+            ?: p.words.mapNotNull { w -> w.endMs.takeIf { e -> e > w.timeMs } }.maxOrNull()
+            ?: p.words.mapNotNull { it.timeMs.takeIf { t -> t >= 0L } }.maxOrNull()
+            ?: p.timeMs
+    } ?: -1L
+    if (previousEnd >= 0L && line.timeMs < previousEnd) return 1
+    val firstWord = line.words.firstOrNull { it.timeMs >= 0L }?.timeMs
+    if (firstWord != null && (line.timeMs > firstWord || firstWord - line.timeMs > 50L)) return 2
+    return 0
+}
+
+private fun warningTint(type: Int, accent: Color): Color = when (type) {
+    1 -> Color(0xFFEF4444)
+    2 -> Color(0xFFFFA726)
+    else -> accent
+}
+
+@Composable
+private fun TimestampLabel(text: String, fontSize: androidx.compose.ui.unit.TextUnit, color: Color) {
+    Text(text, fontSize = fontSize, color = color, fontWeight = FontWeight.SemiBold)
+}
+
+/** Fundo translúcido complementar ao accent; alertas preservam as cores vermelho/laranja. */
+private fun timestampGlassTint(accent: Color, warning: Int): Color {
+    if (warning == 1) return Color(0xFFEF4444).copy(alpha = 0.22f)
+    if (warning == 2) return Color(0xFFFFA726).copy(alpha = 0.24f)
+    val r = accent.red
+    val g = accent.green
+    val b = accent.blue
+    val hi = maxOf(r, g, b)
+    val lo = minOf(r, g, b)
+    val delta = hi - lo
+    var hue = when {
+        delta <= 0.0001f -> 0f
+        hi == r -> 60f * (((g - b) / delta) % 6f)
+        hi == g -> 60f * ((b - r) / delta + 2f)
+        else -> 60f * ((r - g) / delta + 4f)
+    }
+    if (hue < 0f) hue += 360f
+    val saturation = if (hi <= 0.0001f) 0.30f else ((delta / hi) * 0.45f).coerceIn(0.18f, 0.42f)
+    return Color.hsv((hue + 180f) % 360f, saturation, 0.34f, 0.48f)
+}
+
+private fun timestampLabelColor(accent: Color, warning: Int): Color = when (warning) {
+    1 -> Color(0xFFFF7777)
+    2 -> Color(0xFFFFC266)
+    else -> {
+        val lum = 0.2126f * accent.red + 0.7152f * accent.green + 0.0722f * accent.blue
+        if (lum > 0.52f) Color(0xFF202027) else Color(0xFFF4F3FA)
+    }
+}
+
+private fun normalizeEditableTiming(lines: MutableList<EditableLine>) {
+    val mainIndices = lines.indices.filter { !lines[it].isBackground && !lines[it].isTranslation && lines[it].timeMs >= 0L }
+    for (order in mainIndices.indices) {
+        val idx = mainIndices[order]
+        val line = lines[idx]
+        val firstWord = line.words.firstOrNull { it.timeMs >= 0L }?.timeMs
+        var start = line.timeMs
+        if (firstWord != null) start = start.coerceIn((firstWord - 50L).coerceAtLeast(0L), firstWord)
+        if (order > 0) {
+            val previous = lines[mainIndices[order - 1]]
+            val prevEnd = previous.endMs.takeIf { it > previous.timeMs }
+                ?: previous.words.mapNotNull { w -> w.endMs.takeIf { e -> e > w.timeMs } }.maxOrNull()
+                ?: previous.words.mapNotNull { it.timeMs.takeIf { t -> t >= 0L } }.maxOrNull()
+                ?: previous.timeMs
+            if (prevEnd >= 0L) start = maxOf(start, prevEnd + 20L)
+        }
+        lines[idx] = line.copy(timeMs = start)
+    }
+    for (order in mainIndices.indices) {
+        val idx = mainIndices[order]
+        val line = lines[idx]
+        val endMin = line.timeMs + 20L
+        val nextStart = mainIndices.getOrNull(order + 1)?.let { lines[it].timeMs }
+        val maxEnd = nextStart?.minus(20L)
+        val oldEnd = line.endMs.takeIf { it >= 0L } ?: line.words.mapNotNull { it.endMs.takeIf { e -> e >= 0L } }.maxOrNull()
+        val end = when {
+            oldEnd == null -> maxEnd?.coerceAtLeast(endMin) ?: endMin
+            maxEnd != null && oldEnd > maxEnd -> maxEnd.coerceAtLeast(endMin)
+            oldEnd < endMin -> endMin
+            else -> oldEnd
+        }
+        lines[idx] = line.copy(endMs = end)
+    }
+}
+
+private fun normalizeEditorLineTiming(input: List<LyricLine>): List<LyricLine> {
+    val result = input.toMutableList()
+    val mains = result.indices.filter { !result[it].isBackground && !result[it].isTranslation && result[it].timeMs >= 0L }
+    for (order in mains.indices) {
+        val index = mains[order]
+        val line = result[index]
+        val firstWord = line.words.firstOrNull { it.timeMs >= 0L }?.timeMs
+        var start = line.timeMs
+        if (firstWord != null) start = start.coerceIn((firstWord - 50L).coerceAtLeast(0L), firstWord)
+        if (order > 0) {
+            val prev = result[mains[order - 1]]
+            val prevEnd = prev.endMs.takeIf { it > prev.timeMs }
+                ?: prev.words.mapNotNull { w -> w.endMs.takeIf { e -> e > w.timeMs } }.maxOrNull()
+                ?: prev.words.mapNotNull { it.timeMs.takeIf { t -> t >= 0L } }.maxOrNull()
+                ?: prev.timeMs
+            if (prevEnd >= 0L) start = maxOf(start, prevEnd + 20L)
+        }
+        result[index] = line.copy(timeMs = start)
+    }
+    for (order in mains.indices) {
+        val index = mains[order]
+        val line = result[index]
+        val minimumEnd = line.timeMs + 20L
+        val nextStart = mains.getOrNull(order + 1)?.let { result[it].timeMs }
+        val maxEnd = nextStart?.minus(20L)
+        val candidate = line.endMs.takeIf { it >= 0L } ?: line.words.mapNotNull { it.endMs.takeIf { e -> e >= 0L } }.maxOrNull()
+        val safeEnd = when {
+            candidate == null -> maxEnd?.coerceAtLeast(minimumEnd) ?: minimumEnd
+            maxEnd != null && candidate > maxEnd -> maxEnd.coerceAtLeast(minimumEnd)
+            candidate < minimumEnd -> minimumEnd
+            else -> candidate
+        }
+        result[index] = line.copy(endMs = safeEnd)
+    }
+    return result
 }
 
 private data class EditableWord(

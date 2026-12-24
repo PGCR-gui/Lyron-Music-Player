@@ -174,6 +174,7 @@ class LyricsFrameRenderer(
     }
 
     // Mantém principal + tradução; backing fica para desenho paralelo quando no mesmo instante.
+    private val idleSource: List<LyricLine> = rawLines
     private val lines: List<LyricLine> = rawLines
         .filter { it.timeMs >= 0 && it.text.isNotBlank() && !it.isBackground }
         .sortedBy { it.timeMs }
@@ -235,7 +236,9 @@ class LyricsFrameRenderer(
         if (hasStageFx) drawStageFx(canvas, tMs)
         canvas.save()
         canvas.scale(scale, scale)
-        drawLyrics(canvas, tMs)
+        val idle = com.tolete.player.lyricIdleAt(idleSource, tMs)
+        if (idle == null) drawLyrics(canvas, tMs)
+        else fx.drawIdleLine(canvas, width / scale / 2f, areaCy, 48f, idle, tMs, android.graphics.Color.WHITE)
         drawProgress(canvas, tMs)
         canvas.restore()
         return frame
@@ -650,6 +653,16 @@ class LyricsFrameRenderer(
                     drawText(c, text, x, baseline, col, drawAlpha)
                     strokePaint.clearShadowLayer()
                     fillPaint.clearShadowLayer()
+                }
+                anim == LyricAnimation.BURST -> {
+                    val base = if (lin >= 1f) lit else ColorUtils.blendARGB(localDim, lit, lin * lin * (3f - 2f * lin))
+                    drawText(c, text, x, baseline, base, drawAlpha)
+                    val lead = text.length - text.trimStart().length
+                    val leadW = if (lead > 0) fillPaint.measureText(text.substring(0, lead)) else 0f
+                    val wordW = fillPaint.measureText(text.trim())
+                    val fm = fillPaint.fontMetrics
+                    fx.drawWordBurst(c, x + leadW, baseline + fm.ascent, wordW, fm.descent - fm.ascent,
+                        elapsed, w.text.hashCode() + w.timeMs.toInt(), fontSize / 21f, drawAlpha)
                 }
                 anim == LyricAnimation.LOV -> {
                     val base = if (lin >= 1f) lit else ColorUtils.blendARGB(localDim, lit, lin * lin * (3f - 2f * lin))

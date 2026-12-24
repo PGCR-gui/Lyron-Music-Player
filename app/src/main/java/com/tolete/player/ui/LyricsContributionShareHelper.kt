@@ -85,9 +85,8 @@ object LyricsContributionShareHelper {
                 return
             }
             val tempDir = File(context.cacheDir, "share").apply { mkdirs() }
-            val shareId = "${System.currentTimeMillis()}_${contribution.id}"
-            val tempLrc = File(tempDir, "${shareId}_${contribution.lrcFile.name}")
-            val tempTxt = File(tempDir, "${shareId}_${contribution.txtFile.name}")
+            val tempLrc = File(tempDir, contribution.lrcFile.name)
+            val tempTxt = File(tempDir, contribution.txtFile.name)
             contribution.lrcFile.copyTo(tempLrc, overwrite = true)
             contribution.txtFile.copyTo(tempTxt, overwrite = true)
             val authority = "${context.packageName}.updates"

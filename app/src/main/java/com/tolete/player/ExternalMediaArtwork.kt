@@ -27,6 +27,22 @@ internal object ExternalMediaArtwork {
         return enabled.split(':').any { ComponentName.unflattenFromString(it) == expected }
     }
 
+    /** UID do app externo cuja sessão de mídia está realmente em reprodução, se houver. */
+    fun currentPlayingUid(context: Context): Int? {
+        if (!hasNotificationAccess(context)) return null
+        val manager = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? android.media.session.MediaSessionManager
+            ?: return null
+        val component = ComponentName(context, MediaArtworkNotificationListener::class.java)
+        val controller = try {
+            manager.getActiveSessions(component).firstOrNull {
+                it.packageName != context.packageName && it.playbackState?.state == PlaybackState.STATE_PLAYING
+            }
+        } catch (_: SecurityException) { null } ?: return null
+        return try {
+            context.packageManager.getApplicationInfo(controller.packageName, 0).uid
+        } catch (_: Throwable) { null }
+    }
+
     /** Retorna o arquivo com a capa externa atualmente tocando; null significa fallback ao Lyron/idle. */
     fun currentArtworkPath(context: Context): String? {
         if (!hasNotificationAccess(context)) {

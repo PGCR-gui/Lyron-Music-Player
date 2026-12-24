@@ -1,5 +1,8 @@
 package com.tolete.player.ui
 
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import android.graphics.BitmapFactory
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -47,16 +50,24 @@ data class AppColors(
 /** Gradiente com deriva lenta (estilo floating) a partir das cores base do tema. */
 @Composable
 fun rememberFloatingGradient(colors: AppColors): Brush {
-    val infinite = rememberInfiniteTransition(label = "themeFloat")
-    val t by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 12_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "floatPhase"
-    )
+    // Vai e volta em 12 s; para por completo enquanto a tela está coberta.
+    val covered = LocalScreenCovered.current
+    var t by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    LaunchedEffect(covered) {
+        var phase = t
+        var last = 0L
+        while (true) {
+            if (covered.value) {
+                androidx.compose.runtime.snapshotFlow { covered.value }.first { !it }
+                last = 0L
+            }
+            androidx.compose.runtime.withFrameNanos { now ->
+                if (last != 0L) phase = (phase + (now - last) / 12_000_000_000f) % 2f
+                last = now
+                t = if (phase <= 1f) phase else 2f - phase
+            }
+        }
+    }
     val wave = (sin(t * Math.PI.toFloat()) * 0.5f + 0.5f)
     val shift = 0.06f + wave * 0.08f
     val floats = colors.floatColors.filter { it != Color.Unspecified }.take(5)

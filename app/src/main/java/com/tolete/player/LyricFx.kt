@@ -51,6 +51,50 @@ private val DND_FAN_COS = FloatArray(9) { cos((-72f + it * 18f) * 0.017453292f) 
 private val DND_TUFT_SIN = FloatArray(6) { sin((-60f + it * 24f) * 0.017453292f) }
 private val DND_TUFT_COS = FloatArray(6) { cos((-60f + it * 24f) * 0.017453292f) }
 
+/** Trecho sem canto entre [startMs] e [endMs] (início da próxima linha). */
+data class LyricIdle(val startMs: Long, val endMs: Long)
+
+private const val IDLE_MIN_MS = 5_000L
+private const val IDLE_BURST_MS = 700f
+
+/**
+ * Devolve o trecho de espera em [positionMs], se ele tiver mais de 5 s: introdução ou intervalo entre
+ * linhas. Em letras só por linha o fim do canto não é conhecido (o leitor usa o início da linha
+ * seguinte), então ele é estimado pelo tamanho do texto.
+ */
+fun lyricIdleAt(lines: List<com.tolete.player.data.LyricLine>, positionMs: Long): LyricIdle? {
+    var busyUntil = 0L
+    var next = Long.MAX_VALUE
+    // Primeiro a próxima entrada de texto; depois até quando dura o que já começou.
+    for (line in lines) {
+        if (line.isTranslation || line.timeMs < 0L) continue
+        val silent = line.text.isBlank() && line.stageEffect == com.tolete.player.data.LyricStageEffect.NONE
+        if (!silent && line.timeMs > positionMs && line.timeMs < next) next = line.timeMs
+    }
+    if (next == Long.MAX_VALUE) return null
+    for (line in lines) {
+        if (line.isTranslation || line.timeMs < 0L || line.timeMs > positionMs) continue
+        if (line.text.isBlank() && line.stageEffect == com.tolete.player.data.LyricStageEffect.NONE) continue
+        val timed = line.words.filter { it.timeMs >= 0L }
+        val end = when {
+            line.stageEffect != com.tolete.player.data.LyricStageEffect.NONE ->
+                if (line.endMs > line.timeMs) line.endMs else next
+            timed.size >= 2 -> {
+                val last = timed.maxByOrNull { it.timeMs }!!
+                val wordsEnd = if (last.endMs > last.timeMs) last.endMs else last.timeMs + 1_500L
+                if (line.endMs > line.timeMs) minOf(line.endMs, wordsEnd) else wordsEnd
+            }
+            else -> {
+                val guess = line.timeMs + (2_000L + line.text.length * 130L).coerceIn(4_000L, 10_000L)
+                // Um fim explícito e anterior à próxima linha vale mais que a estimativa.
+                if (line.endMs > line.timeMs && line.endMs < next - 50L) line.endMs else guess
+            }
+        }
+        busyUntil = max(busyUntil, end)
+    }
+    return if (positionMs >= busyUntil && next - busyUntil >= IDLE_MIN_MS) LyricIdle(busyUntil, next) else null
+}
+
 /**
  * Motor procedural dos efeitos visuais de letra, compartilhado pelo Now Playing (Compose, via
  * nativeCanvas), pelo popup simples e pelas Letras Expressivas (Views). Assim {ble}, {bur} e os
@@ -109,6 +153,180 @@ class LyricFxPainter {
         return k * k * (3f - 2f * k)
     }
 
+    private var blastShaders: Array<android.graphics.RadialGradient>? = null
+
+    /** Gradientes de raio 1 (branco quente, fogo, brasa, fumaça), criados uma vez e escalados no canvas. */
+    private fun blast(): Array<android.graphics.RadialGradient> = blastShaders ?: arrayOf(
+        intArrayOf(0xFFFFFFFF.toInt(), 0xF0FFF3B0.toInt(), 0x00FFC040),
+        intArrayOf(0xFFFFE070.toInt(), 0xE0FF7A10.toInt(), 0x00E03000),
+        intArrayOf(0xFFFF6A18.toInt(), 0xB0A81C04.toInt(), 0x00400000),
+        intArrayOf(0xD0504844.toInt(), 0x90383432.toInt(), 0x00282624)
+    ).map { colors ->
+        android.graphics.RadialGradient(0f, 0f, 1f, colors, floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+    }.toTypedArray().also { blastShaders = it }
+
+    private fun puff(c: Canvas, kind: Int, x: Float, y: Float, r: Float, alpha: Float) {
+        if (alpha <= 0.01f || r <= 0.5f) return
+        fill(rgba(0xFFFFFF, alpha))
+        p.shader = blast()[kind]
+        c.save()
+        c.translate(x, y)
+        c.scale(r, r)
+        c.drawCircle(0f, 0f, 1f, p)
+        c.restore()
+        p.shader = null
+    }
+
+    /**
+     * Explosão da palavra: clarão, bola de fogo que esfria, onda de choque, estilhaços e faíscas
+     * que caem com a gravidade e fumaça subindo.
+     */
+    fun drawWordBurst(c: Canvas, x: Float, y: Float, w: Float, h: Float, elapsedMs: Float, seed: Int, density: Float, alpha: Float) {
+        if (elapsedMs < 0f || elapsedMs >= BURST_MS || alpha <= 0.01f) return
+        val t = elapsedMs / BURST_MS
+        val cx = x + w * 0.5f
+        val cy = y + h * 0.52f
+        val unit = h.coerceAtLeast(12f * density)
+        val halfW = (w * 0.5f).coerceAtMost(unit * 2.5f)
+        val out = 1f - (1f - (t * 1.9f).coerceAtMost(1f)).let { it * it * it }
+
+        // Fumaça (atrás de tudo): aparece quando o fogo começa a apagar.
+        val smokeK = ((t - 0.16f) / 0.84f).coerceIn(0f, 1f)
+        if (smokeK > 0f) for (i in 0 until 11) {
+            val px = cx + (hash01(seed, i + 300) - 0.5f) * (halfW * 2f + unit) * (0.7f + 0.5f * smokeK)
+            val py = cy - unit * (0.1f + 1.5f * smokeK * (0.5f + hash01(seed, i + 320)))
+            puff(c, 3, px, py, unit * (0.35f + 0.65f * smokeK), alpha * 0.75f * (1f - smokeK) * (smokeK * 5f).coerceAtMost(1f))
+        }
+        // Bola de fogo.
+        val fire = (1f - t / 0.62f).coerceAtLeast(0f)
+        if (fire > 0f) for (i in 0 until 16) {
+            val angle = i * 2.3999632f + hash01(seed, i) * 0.7f
+            val dist = out * (0.25f + 0.75f * hash01(seed, i + 20))
+            val px = cx + cos(angle) * dist * (halfW + unit * 0.55f)
+            val py = cy + sin(angle) * dist * unit * 0.95f - unit * 0.35f * t
+            val kind = if (t < 0.16f && i % 3 == 0) 0 else if (t < 0.34f) 1 else 2
+            puff(c, kind, px, py, unit * (0.32f + 0.55f * hash01(seed, i + 40)) * (0.45f + out * 0.75f), alpha * fire)
+        }
+        // Clarão inicial.
+        val flash = (1f - elapsedMs / 150f).coerceAtLeast(0f)
+        puff(c, 0, cx, cy, unit * 1.3f + halfW, alpha * flash)
+        // Onda de choque.
+        val ring = (elapsedMs / 420f).coerceAtMost(1f)
+        if (ring < 1f) {
+            val rx = halfW + unit * 2.1f * (1f - (1f - ring) * (1f - ring))
+            stroke(rgba(0xFFF1D6, alpha * (1f - ring) * 0.85f), (5f * density) * (1f - ring) + density * 0.5f)
+            tmpRect.set(cx - rx, cy - rx * 0.55f, cx + rx, cy + rx * 0.55f)
+            c.drawOval(tmpRect, p)
+        }
+        // Faíscas riscando o ar.
+        val sec = elapsedMs / 1000f
+        for (i in 0 until 38) {
+            val life = 0.45f + hash01(seed, i + 60) * 0.55f
+            val k = t / life
+            if (k >= 1f) continue
+            val angle = hash01(seed, i + 80) * 6.2832f
+            val speed = unit * (2.8f + 4.6f * hash01(seed, i + 100))
+            val drag = (1f - kotlin.math.exp(-sec * 4f)) / 4f
+            val px = cx + cos(angle) * (speed * drag * 1.6f + halfW * out * 0.4f)
+            val py = cy + sin(angle) * speed * drag + unit * 1.9f * sec * sec
+            val tail = unit * 0.45f * (1f - k)
+            val color = if (k < 0.3f) 0xFFF6C8 else if (k < 0.65f) 0xFFA428 else 0xE8440C
+            stroke(rgba(color, alpha * (1f - k)), density * (2.2f - 1.4f * k))
+            c.drawLine(px, py, px - cos(angle) * tail, py - sin(angle) * tail + unit * 0.12f * k, p)
+        }
+        // Estilhaços girando.
+        for (i in 0 until 10) {
+            val angle = -3.1416f * hash01(seed, i + 200)
+            val speed = unit * (2.2f + 2.6f * hash01(seed, i + 210))
+            val px = cx + cos(angle) * speed * sec * 1.3f
+            val py = cy + sin(angle) * speed * sec + unit * 4.2f * sec * sec
+            val side = unit * (0.06f + 0.08f * hash01(seed, i + 220))
+            fill(rgba(if (i % 3 == 0) 0xFF8A20 else 0x2A2220, alpha * (1f - t)))
+            c.save()
+            c.rotate(sec * 720f * (hash01(seed, i + 230) - 0.5f), px, py)
+            c.drawRect(px - side, py - side * 0.6f, px + side, py + side * 0.6f, p)
+            c.restore()
+        }
+        p.shader = null
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Espera: trechos sem canto
+    // ---------------------------------------------------------------------------------------------
+
+    /** Versão contida (altura de uma linha): três pontos que se enchem e estouram na entrada da letra. */
+    fun drawIdleLine(c: Canvas, cx: Float, cy: Float, unit: Float, idle: LyricIdle, positionMs: Long, color: Int, alpha: Float = 1f) {
+        val inside = (positionMs - idle.startMs).toFloat()
+        val left = (idle.endMs - positionMs).toFloat()
+        if (inside < 0f || left <= 0f) return
+        val a = alpha * (inside / 400f).coerceIn(0f, 1f)
+        val progress = (inside / (idle.endMs - idle.startMs)).coerceIn(0f, 1f)
+        val close = (1f - left / IDLE_BURST_MS).coerceIn(0f, 1f)
+        val gap = unit * 0.85f * (1f - close)
+        for (i in 0 until 3) {
+            val k = (progress * 3f - i).coerceIn(0f, 1f)
+            val bounce = sin(positionMs / 260f - i * 0.9f)
+            val px = cx + (i - 1) * gap
+            val py = cy - bounce * unit * 0.12f * k * (1f - close)
+            fill(rgba(color, a * 0.25f))
+            c.drawCircle(px, py, unit * 0.2f, p)
+            fill(rgba(color, a * (0.35f + 0.65f * k)))
+            c.drawCircle(px, py, unit * 0.2f * (0.35f + 0.65f * k) * (1f + 0.12f * bounce), p)
+        }
+        if (close > 0f) {
+            drawWordBurst(c, cx - unit, cy - unit * 0.5f, unit * 2f, unit, close * 520f, idle.startMs.toInt(), unit / 22f, a * 0.85f)
+        }
+    }
+
+    /** Versão de tela cheia: ondas, anel de contagem, poeira luminosa e explosão na entrada da letra. */
+    fun drawIdleStage(c: Canvas, w: Float, h: Float, idle: LyricIdle, positionMs: Long, color: Int, density: Float, alpha: Float = 1f) {
+        val inside = (positionMs - idle.startMs).toFloat()
+        val left = (idle.endMs - positionMs).toFloat()
+        if (inside < 0f || left <= 0f || w <= 1f || h <= 1f) return
+        val a = alpha * (inside / 600f).coerceIn(0f, 1f)
+        val progress = (inside / (idle.endMs - idle.startMs)).coerceIn(0f, 1f)
+        val close = (1f - left / IDLE_BURST_MS).coerceIn(0f, 1f)
+        val cx = w / 2f
+        val cy = h / 2f
+        val base = min(w, h) * 0.24f * (1f - 0.55f * close)
+        val beat = 0.5f + 0.5f * sin(positionMs / 420f)
+        // Poeira subindo.
+        for (i in 0 until 46) {
+            val phase = (positionMs / (5200f + 4200f * hash01(i, 7)) + hash01(i, 11)) % 1f
+            val px = w * hash01(i, 13) + sin(positionMs / 900f + i) * 12f * density
+            fill(rgba(color, a * 0.55f * sin(phase * 3.1416f)))
+            c.drawCircle(px, h * (1f - phase), density * (1f + 2.4f * hash01(i, 17)), p)
+        }
+        // Ondas saindo do centro.
+        for (i in 0 until 4) {
+            val k = (positionMs / 2600f + i / 4f) % 1f
+            stroke(rgba(color, a * 0.3f * (1f - k)), density * 2f)
+            c.drawCircle(cx, cy, base + max(w, h) * 0.4f * k, p)
+        }
+        // Anel de contagem: os traços acendem até a próxima linha.
+        val ticks = 60
+        for (i in 0 until ticks) {
+            val angle = i * 6.2832f / ticks - 1.5708f
+            val lit = i < progress * ticks
+            val len = density * (7f + if (lit) 9f * (0.5f + 0.5f * sin(positionMs / 210f + i * 0.55f)) else 0f)
+            stroke(rgba(color, a * if (lit) 0.95f else 0.2f), density * 3f)
+            c.drawLine(cx + cos(angle) * base, cy + sin(angle) * base,
+                cx + cos(angle) * (base + len), cy + sin(angle) * (base + len), p)
+        }
+        fill(rgba(color, a * 0.1f))
+        c.drawCircle(cx, cy, base * (0.72f + 0.1f * beat), p)
+        for (i in 0 until 3) {
+            val bounce = sin(positionMs / 260f - i * 0.9f)
+            fill(rgba(color, a * (0.6f + 0.4f * bounce.coerceAtLeast(0f))))
+            c.drawCircle(cx + (i - 1) * base * 0.34f * (1f - close), cy - bounce * base * 0.08f, base * 0.085f, p)
+        }
+        if (close > 0f) {
+            val unit = min(w, h) * 0.2f
+            drawWordBurst(c, cx - unit, cy - unit * 0.5f, unit * 2f, unit, close * 800f, idle.startMs.toInt(), density * 1.6f, a)
+        }
+        p.shader = null
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Efeitos de LINHA INTEIRA
     // ---------------------------------------------------------------------------------------------
@@ -125,7 +343,8 @@ class LyricFxPainter {
         tMs: Long,
         seed: Int,
         density: Float,
-        alpha: Float = 1f
+        alpha: Float = 1f,
+        stageDurationMs: Long = 0L
     ) {
         if (w <= 1f || h <= 1f || alpha <= 0.01f) return
         val resolved = if (effect == LyricStageEffect.MIX) {
@@ -157,7 +376,7 @@ class LyricFxPainter {
             LyricStageEffect.CELESTIAL -> celestial(c, w, h, t, seed, density, a)
             LyricStageEffect.GLITCH -> glitch(c, w, h, t, seed, density, a)
             LyricStageEffect.BROKEN_GLITCH -> brokenGlitch(c, w, h, t, seed, density, a)
-            LyricStageEffect.DANDELION -> dandelions(c, w, h, t, seed, density, a)
+            LyricStageEffect.DANDELION -> dandelions(c, w, h, t, seed, density, a, stageDurationMs)
             else -> Unit
         }
         p.shader = null
@@ -683,6 +902,7 @@ class LyricFxPainter {
     // ---------------------------------------------------------------------------------------------
 
     companion object {
+        const val BURST_MS = 1300f
         const val BLEED_MS = 1800L
         const val BURN_MS = 1600L
         /** Tempo até a geada de {frz} assentar; depois a palavra fica congelada (quadro parado). */
@@ -1487,7 +1707,7 @@ class LyricFxPainter {
         c.drawCircle(x, y, 1.1f * s, p)
     }
 
-    private fun dandelions(c: Canvas, w: Float, h: Float, t: Float, seed: Int, d: Float, a: Float) {
+    private fun dandelions(c: Canvas, w: Float, h: Float, t: Float, seed: Int, d: Float, a: Float, stageDurationMs: Long) {
         // Em telas baixas as plantas encolhem para não passar de ~30% da altura.
         val dd = d * min(1f, h * 0.30f / (DND_STEM[0] * d))
         val baseY = h + 3f * d
@@ -1549,12 +1769,19 @@ class LyricFxPainter {
             c.rotate(dndTilt)
             var attached = 0
             for (i in 0 until DND_SPOKES) {
-                val off = hash01(sd, i * 7 + 1) * 3500f
-                val u = (t + off) % DND_CYCLE_MS
-                val rel = 500f + hash01(sd, i * 7 + 2) * DND_RELEASE_SPREAD_MS
+                val u: Float
+                val rel: Float
+                if (stageDurationMs > 0L) {
+                    u = t
+                    rel = stageDurationMs * (0.58f + hash01(sd, i * 7 + 2) * 0.30f)
+                } else {
+                    val off = hash01(sd, i * 7 + 1) * 3500f
+                    u = (t + off) % DND_CYCLE_MS
+                    rel = 500f + hash01(sd, i * 7 + 2) * DND_RELEASE_SPREAD_MS
+                }
                 if (u >= rel) continue
                 attached++
-                val grow = smooth(u / 500f)
+                val grow = smooth(if (stageDurationMs > 0L) (u / (stageDurationMs * 0.22f)).coerceIn(0f, 1f) else u / 500f)
                 val th = i * 2.3999632f + (hash01(sd, i * 7 + 3) - 0.5f) * 0.4f
                 val z = hash01(sd, i * 7 + 4) * 2f - 1f
                 val ln = r * (sqrt(1f - z * z) * 0.96f + 0.04f) * 0.95f * grow
@@ -1596,9 +1823,13 @@ class LyricFxPainter {
             val sd = seed + pl * 131
             for (i in 0 until DND_SPOKES) {
                 val off = hash01(sd, i * 7 + 1) * 3500f
-                val u = (t + off) % DND_CYCLE_MS
-                val rel = 500f + hash01(sd, i * 7 + 2) * DND_RELEASE_SPREAD_MS
-                val tauMs = u - rel
+                val rel = if (stageDurationMs > 0L) {
+                    stageDurationMs * (0.58f + hash01(sd, i * 7 + 2) * 0.30f)
+                } else {
+                    val u = (t + off) % DND_CYCLE_MS
+                    500f + hash01(sd, i * 7 + 2) * DND_RELEASE_SPREAD_MS + u * 0f
+                }
+                val tauMs = t - rel
                 if (tauMs < 0f || tauMs > DND_FLIGHT_MS) continue
                 val tau = tauMs / 1000f
                 val tr = t - tauMs

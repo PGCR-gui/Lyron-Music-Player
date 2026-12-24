@@ -1,5 +1,6 @@
 package com.tolete.player.ui
 
+import kotlinx.coroutines.flow.first
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -818,6 +819,19 @@ fun TolereApp(
         }
     ) {
         Box(Modifier.fillMaxSize()) {
+            // Telas totalmente cobertas deixam de ser desenhadas.
+            val npCovers = rememberSettled(
+                showNowPlaying && nowPlaying != null && !showShuffleFlyAnim && !(isIpod && !ipodClassicNowPlaying)
+            )
+            val lyricsCovers = rememberSettled(lyricsEditTrack != null)
+            val tagCovers = rememberSettled(tagEditTrack != null)
+            val settingsCovers = rememberSettled(settingsPage != SettingsPage.NONE)
+            val lastFmCovers = rememberSettled(showLastFm)
+            val tagLayerCovered = lyricsCovers || npCovers
+            val settingsLayerCovered = tagCovers || tagLayerCovered
+            val lastFmLayerCovered = settingsCovers || settingsLayerCovered
+            val mainCovered = lastFmCovers || lastFmLayerCovered
+
             // Fundo global (tema PHOTO): cobre listas, filtros, settings e overlays
             val globalBlurPath = when {
                 themeId != MusicViewModel.AppThemeId.PHOTO -> null
@@ -837,6 +851,7 @@ fun TolereApp(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
+                        .drawWithContent { if (!mainCovered) drawContent() }
                         .blur(blurDp, BlurredEdgeTreatment.Unbounded)
                 )
                 Box(
@@ -846,6 +861,7 @@ fun TolereApp(
                 )
             }
 
+            CoverableLayer(mainCovered) {
             // ---------- Conteúdo ----------
             Box(
                 Modifier
@@ -864,17 +880,13 @@ fun TolereApp(
                 Box(
                     Modifier
                         .fillMaxSize()
-                        // No tema PHOTO o fundo é a foto global; gradiente só nos outros temas
-                        .then(
-                            if (themeId == MusicViewModel.AppThemeId.PHOTO) {
-                                Modifier.background(Color.Transparent)
-                            } else {
-                                Modifier.background(rememberFloatingGradient(appColors))
-                            }
-                        )
                         .nestedScroll(navScrollConnection)
                 ) {
-                    if (floatingIconsEnabled && !showNowPlaying && !isPm) {
+                    // No tema PHOTO o fundo é a foto global; gradiente só nos outros temas
+                    if (themeId != MusicViewModel.AppThemeId.PHOTO) {
+                        FloatingGradientBackground(appColors, Modifier.matchParentSize())
+                    }
+                    if (floatingIconsEnabled && !isPm) {
                         if (isSearching) {
                             FloatingIconsBackground(kind = "search")
                         } else {
@@ -1673,6 +1685,7 @@ fun TolereApp(
                     containerColor = Color(0xFF1A1A22)
                 )
             }
+            }
 
             // ---------- Dashboard do Last.fm ----------
             AnimatedVisibility(
@@ -1680,6 +1693,7 @@ fun TolereApp(
                 enter = slideInHorizontally(tween(300)) { it } + fadeIn(tween(220)),
                 exit = slideOutHorizontally(tween(260)) { it } + fadeOut(tween(180))
             ) {
+CoverableLayer(lastFmLayerCovered) {
                 LastFmDashboardScreen(
                     tracks = tracks,
                     appColors = appColors,
@@ -1687,6 +1701,7 @@ fun TolereApp(
                     onAddFavorites = { ids -> vm.addFavorites(ids) }
                 )
             }
+}
 
             // ---------- Aviso importante (API do Last.fm) — só na primeira abertura ----------
             val noticePrefs = LocalContext.current.getSharedPreferences(LastFmNotice.PREFS, Context.MODE_PRIVATE)
@@ -1706,6 +1721,7 @@ fun TolereApp(
                 enter = slideInHorizontally(tween(300)) { it } + fadeIn(tween(220)),
                 exit = slideOutHorizontally(tween(260)) { it } + fadeOut(tween(180))
             ) {
+CoverableLayer(settingsLayerCovered) {
                 SettingsScreen(
                     page = settingsPage,
                     folders = sourceFolders,
@@ -1974,12 +1990,14 @@ fun TolereApp(
                     }
                 )
             }
+}
 
             AnimatedVisibility(
                 visible = tagEditTrack != null,
                 enter = slideInVertically(tween(300)) { it } + fadeIn(tween(220)),
                 exit = slideOutVertically(tween(260)) { it } + fadeOut(tween(180))
             ) {
+CoverableLayer(tagLayerCovered) {
                 tagEditTrack?.let { track ->
                     val editCtx = LocalContext.current
                     TagEditorScreen(
@@ -2002,6 +2020,7 @@ fun TolereApp(
                     )
                 }
             }
+}
 
             AnimatedVisibility(
                 visible = showBatchTagEdit && batchTagTracks.isNotEmpty(),
@@ -2105,6 +2124,7 @@ fun TolereApp(
                 enter = slideInVertically(tween(300)) { it } + fadeIn(tween(220)),
                 exit = slideOutVertically(tween(260)) { it } + fadeOut(tween(180))
             ) {
+CoverableLayer(npCovers) {
                 lyricsEditTrack?.let { track ->
                     val editCtx = LocalContext.current
                     val target = lyricsEditTarget
@@ -2151,6 +2171,7 @@ fun TolereApp(
                                     }
                                     android.widget.Toast.makeText(editCtx, msg, if (ok) android.widget.Toast.LENGTH_SHORT else android.widget.Toast.LENGTH_LONG).show()
                                     if (ok) {
+                                        com.tolete.player.data.LyricsAutoFetch.notifyChanged()
                                         lyricsEditTrack = null
                                     }
                                 },
@@ -2165,6 +2186,7 @@ fun TolereApp(
                     }
                 }
             }
+}
 
             // ---------- Tocando agora ----------
             if (showManageMilkPresets) {
@@ -7654,9 +7676,11 @@ internal fun FloatingIconsBackground(kind: String) {
 
     // Relógio em segundos. Lido só dentro do draw -> só redesenha, não recompõe.
     val timeSec = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val covered = LocalScreenCovered.current
     LaunchedEffect(Unit) {
         val start = androidx.compose.runtime.withFrameNanos { it }
         while (true) {
+            if (covered.value) androidx.compose.runtime.snapshotFlow { covered.value }.first { !it }
             androidx.compose.runtime.withFrameNanos { now ->
                 timeSec.floatValue = (now - start) / 1_000_000_000f
             }

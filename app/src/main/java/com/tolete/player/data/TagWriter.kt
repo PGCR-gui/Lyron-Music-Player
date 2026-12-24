@@ -324,7 +324,29 @@ object TagWriter {
         artwork.binaryData = bytes
         artwork.mimeType = mime
         artwork.pictureType = 3 // front cover
-        tag.setField(artwork)
+        tag.setField(withImageSize(artwork, bytes))
+    }
+
+    /**
+     * A versão Android do jaudiotagger lança UnsupportedOperationException em setImageFromData(),
+     * que FLAC/Vorbis chamam ao criar o campo da capa. Aqui as dimensões vêm do BitmapFactory;
+     * o resto é repassado ao objeto original.
+     */
+    private fun withImageSize(
+        real: org.jaudiotagger.tag.images.Artwork,
+        bytes: ByteArray
+    ): org.jaudiotagger.tag.images.Artwork {
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val type = org.jaudiotagger.tag.images.Artwork::class.java
+        return java.lang.reflect.Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->
+            when (method.name) {
+                "setImageFromData" -> bounds.outWidth > 0 && bounds.outHeight > 0
+                "getWidth" -> bounds.outWidth.coerceAtLeast(0)
+                "getHeight" -> bounds.outHeight.coerceAtLeast(0)
+                else -> method.invoke(real, *(args ?: emptyArray<Any>()))
+            }
+        } as org.jaudiotagger.tag.images.Artwork
     }
 
     /**
@@ -346,6 +368,7 @@ object TagWriter {
                 audio.commit()
                 return Result(true, okMsg(direct.name))
             } catch (e: Exception) {
+                android.util.Log.e("TagWriter", "Falha ao editar diretamente ${direct.absolutePath}", e)
                 directError = e.message?.take(160) ?: "Falha ao gravar"
             }
         }
@@ -363,16 +386,28 @@ object TagWriter {
                 val audio = AudioFileIO.read(tmp)
                 edit(audio)
                 audio.commit()
-                val out = cr.openOutputStream(track.uri, "wt")
-                    ?: return Result(false, "Sem permissão de escrita neste arquivo")
+                val out = cr.openOutputStream(track.uri, "wt") ?: run {
+                    android.util.Log.e("TagWriter", "openOutputStream retornou null (authority=${track.uri.authority}, uri=${track.uri})")
+                    return Result(false, "O provedor de arquivos não liberou escrita neste arquivo. Selecione a mídia por um local com permissão de edição.")
+                }
                 out.use { o -> tmp.inputStream().use { i -> i.copyTo(o) } }
                 return Result(true, okMsg(name))
             } catch (e: SecurityException) {
+                android.util.Log.e(
+                    "TagWriter",
+                    "Android negou escrita via content URI (authority=${track.uri.authority}, uri=${track.uri})",
+                    e
+                )
                 return Result(
                     false,
-                    "Sem permissão de escrita. Ative “Acesso a todos os arquivos” nas definições do sistema."
+                    "O Android recusou a escrita deste arquivo. Conceda permissão para editar a mídia/arquivo escolhido e tente novamente."
                 )
             } catch (e: Exception) {
+                android.util.Log.e(
+                    "TagWriter",
+                    "Falha no fallback SAF/MediaStore (authority=${track.uri.authority}, uri=${track.uri})",
+                    e
+                )
                 return Result(false, e.message?.take(160) ?: directError ?: "Falha ao gravar")
             } finally {
                 try { tmp?.delete() } catch (_: Exception) {}
@@ -381,7 +416,7 @@ object TagWriter {
         return Result(
             false,
             directError
-                ?: "Sem acesso de escrita ao arquivo. Ative “Acesso a todos os arquivos” nas definições do sistema."
+                ?: "Sem acesso de escrita ao arquivo. Escolha novamente o arquivo por um seletor que permita edição, ou conceda acesso a todos os arquivos nas definições do sistema."
         )
     }
 
