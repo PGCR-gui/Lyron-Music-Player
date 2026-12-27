@@ -664,6 +664,13 @@ class LyricsFrameRenderer(
                     fx.drawWordBurst(c, x + leadW, baseline + fm.ascent, wordW, fm.descent - fm.ascent,
                         elapsed, w.text.hashCode() + w.timeMs.toInt(), fontSize / 21f, drawAlpha)
                 }
+                anim == LyricAnimation.MELT -> {
+                    val fm = fillPaint.fontMetrics
+                    fx.drawMelted(c, x, baseline + fm.ascent, fillPaint.measureText(text.trimEnd()), fm.descent - fm.ascent,
+                        elapsed, w.text.hashCode() + w.timeMs.toInt(), drawAlpha, { lit }) {
+                        drawText(c, text, x, baseline, lit, drawAlpha)
+                    }
+                }
                 anim == LyricAnimation.LOV -> {
                     val base = if (lin >= 1f) lit else ColorUtils.blendARGB(localDim, lit, lin * lin * (3f - 2f * lin))
                     drawText(c, text, x, baseline, base, drawAlpha)

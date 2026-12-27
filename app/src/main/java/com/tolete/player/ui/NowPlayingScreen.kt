@@ -745,6 +745,7 @@ fun NowPlayingScreen(
     isFavoriteCheck: (String) -> Boolean = { false },
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: () -> Unit,
+    onAddTracksToPlaylist: (List<Track>) -> Unit = {},
     onEditTags: () -> Unit = {},
     onEditLyrics: () -> Unit = {},
     onAddToBlacklist: () -> Unit = {},
@@ -2730,6 +2731,7 @@ fun NowPlayingScreen(
                 onTogglePin = onTogglePinQueue,
                 stopAfterId = sleepState.stopAfterId,
                 onStopAfter = { t -> com.tolete.player.SleepTimer.toggleStopAfter(t.id) },
+                onAddToPlaylist = onAddTracksToPlaylist,
             )
         }
 
@@ -3607,6 +3609,17 @@ private fun SeekBar(
     val waveAmps = remember(peaks, waveCols, isWaveform) {
         if (isWaveform) buildSeekAmps(peaks, waveCols) else FloatArray(0)
     }
+    // RGB girando a cada 4 s; o líquido fixo também precisa de quadros para ondular.
+    val rgbPhase: androidx.compose.runtime.State<Float>? =
+        if (isWaveform && (waveformTheme.isRgb || waveformTheme == WaveformTheme.LIQUID)) {
+            rememberInfiniteTransition(label = "seekRgb").animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(tween(durationMillis = 4000, easing = LinearEasing)),
+                label = "seekRgbPhase"
+            )
+        } else null
+
     // Enquanto os picos carregam, a parte "ainda não tocada" respira suavemente.
     val loadPulse: androidx.compose.runtime.State<Float>? =
         if (isWaveform && peaks == null && !peaksFailed) {
@@ -3908,12 +3921,13 @@ private fun SeekBar(
                     // distribui as colunas por toda a largura: o fim da waveform coincide com o fim da barra
                     val gapPx = (size.width / cols - barW).coerceAtLeast(0.5f)
                     val pulse = loadPulse?.value ?: 1f
+                    val phase = rgbPhase?.value ?: 0f
                     drawWaveAmps(
                         theme = waveformTheme,
                         amps = waveAmps,
                         selL = 0f,
                         selR = progW,
-                        accent = accentColor,
+                        accent = if (waveformTheme.isRgb) rgbShift(accentColor, phase) else accentColor,
                         offColor = Color.White.copy(alpha = 0.28f * pulse),
                         barW = barW,
                         gap = gapPx,
@@ -4228,6 +4242,7 @@ internal fun QueueSheet(
     /** Música da fila depois da qual o player para (timer "parar após essa música"). */
     stopAfterId: String? = null,
     onStopAfter: (Track) -> Unit = {},
+    onAddToPlaylist: (List<Track>) -> Unit = {},
 ) {
     val queueHaptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -4719,6 +4734,14 @@ internal fun QueueSheet(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Reproduzir a seguir", color = MaterialTheme.colorScheme.onSurface) }
+                        TextButton(
+                            onClick = {
+                                showSelectionMenu = false
+                                selectedIds = emptySet()
+                                onAddToPlaylist(selectedTracks)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Adicionar a uma playlist", color = MaterialTheme.colorScheme.onSurface) }
                         TextButton(
                             onClick = {
                                 order.mapIndexedNotNull { i, t -> if (t.id in selectedIds) i else null }
@@ -5542,6 +5565,7 @@ internal fun lyricFxSettleMs(animation: LyricAnimation, textLen: Int): Long = wh
     LyricAnimation.BLE -> 1800L
     LyricAnimation.BUR -> 1600L
     LyricAnimation.BURST -> com.tolete.player.LyricFxPainter.BURST_MS.toLong()
+    LyricAnimation.MELT -> com.tolete.player.LyricFxPainter.MELT_MS.toLong() + 40L
     // {fal} {asc} {crc}: o tempo conta a partir do FIM da palavra e a palavra sai de cena.
     LyricAnimation.FAL, LyricAnimation.ASC, LyricAnimation.DIV, LyricAnimation.CRC -> LyricLeaveFx.settleMs(animation)
     // {frz}: a geada leva FREEZE_MS para assentar; depois o quadro fica parado (palavra congelada).
@@ -5598,6 +5622,7 @@ internal fun KaraokeWord(
     val isWat = animation == LyricAnimation.WAT && effectStarted
     val isLov = animation == LyricAnimation.LOV && effectStarted
     val isBurst = animation == LyricAnimation.BURST && effectStarted
+    val isMelt = animation == LyricAnimation.MELT && effectStarted
     // {fal} cai, {asc} sobe (ambos para fora da tela) e {crc} quebra no meio — sempre ao completar a palavra.
     val isFal = animation == LyricAnimation.FAL && effectStarted
     val isAsc = animation == LyricAnimation.ASC && effectStarted
@@ -5774,11 +5799,16 @@ internal fun KaraokeWord(
     }
     // Sangrar / queimar: desenhado por cima da palavra pelo motor compartilhado (LyricFxPainter), sem
     // mudar o layout (nada de Canvas com fillMaxWidth, que alargava a palavra e quebrava a linha).
-    val fxPainter = if (isBle || isBur || isFrz || isDiv || isBug || isWat || isLov || isBurst) remember { com.tolete.player.LyricFxPainter() } else null
+    val fxPainter = if (isBle || isBur || isFrz || isDiv || isBug || isWat || isLov || isBurst || isMelt) remember { com.tolete.player.LyricFxPainter() } else null
     val fxSeed = text.hashCode()
     val fxModifier = if (fxPainter != null) {
         Modifier.drawWithContent {
-            drawContent()
+            if (isMelt) {
+                drawIntoCanvas { cv ->
+                    fxPainter.drawMelted(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dedAlpha,
+                        { primary.toArgb() }) { this@drawWithContent.drawContent() }
+                }
+            } else drawContent()
             drawIntoCanvas { cv ->
                 when {
                     isBle -> fxPainter.drawBleed(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dp, dedAlpha)

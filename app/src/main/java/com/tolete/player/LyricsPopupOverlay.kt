@@ -1538,17 +1538,25 @@ internal object LyricsPopupOverlay {
                         canvas.restore()
                     }
                     fx.drawCrackLine(canvas, 0f, tTop, tBot, amp, crackPose[4], 2f * d)
-                } else if (syllableFill) {
-                    val top = baseline + fm.ascent - size
-                    val bottom = baseline + fm.descent + size
-                    for (sg in segs) {
-                        canvas.save()
-                        canvas.clipRect(left + sg[0], top, left + sg[1], bottom)
-                        drawLayers(a2 * sg[2])
-                        canvas.restore()
-                    }
                 } else {
-                    drawLayers(a2)
+                    fun drawWordBody() {
+                        if (syllableFill) {
+                            val top = baseline + fm.ascent - size
+                            val bottom = baseline + fm.descent + size
+                            for (sg in segs) {
+                                canvas.save()
+                                canvas.clipRect(left + sg[0], top, left + sg[1], bottom)
+                                drawLayers(a2 * sg[2])
+                                canvas.restore()
+                            }
+                        } else {
+                            drawLayers(a2)
+                        }
+                    }
+                    if (anim == LyricAnimation.MELT && !pending) {
+                        fx.drawMelted(canvas, left, baseline + fm.ascent, fullW, fm.descent - fm.ascent, elapsed,
+                            w.text.hashCode() + w.startMs.toInt(), a2.coerceIn(0f, 1f), { color }) { drawWordBody() }
+                    } else drawWordBody()
                 }
                 paint.clearShadowLayer()
                 // {ble} / {bur}: gotas e chamas por cima da palavra (mesmo motor do Now Playing).
@@ -2028,6 +2036,13 @@ internal object LyricsPopupOverlay {
                                 canvas.restore()
                             }
                             fx.drawCrackLine(canvas, drawX, tTop, tBot, amp, crackPose[4], 2f * resources.displayMetrics.density)
+                        }
+                    } else if (started && word.animation == LyricAnimation.MELT) {
+                        val fmx = paint.fontMetrics
+                        val wordW = paint.measureText(drawStr)
+                        fx.drawMelted(canvas, drawX - wordW / 2f, drawY + fmx.ascent, wordW, fmx.descent - fmx.ascent,
+                            elapsed, word.text.hashCode() + word.timeMs.toInt(), alpha / 255f, { paint.color }) {
+                            drawBody(alpha)
                         }
                     } else {
                         drawBody(alpha)

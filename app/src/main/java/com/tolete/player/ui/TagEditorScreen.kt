@@ -974,15 +974,19 @@ fun TagEditorScreen(
                             val saved = withContext(Dispatchers.IO) {
                                 LyricsEmbedder.save(
                                     context, track, lines, saveTarget,
-                                    credit = watermarkBy?.trim()?.takeIf { it.isNotEmpty() }
-                                        ?.let { com.tolete.player.data.LyricsCredit.userCredit(it) },
+                                    credit = com.tolete.player.data.LyricsCredit.forEdit(context, track.id, watermarkBy),
                                     syncedInApp = true
                                 )
                             }
                             savingLyricsSync = false
                             if (saved) {
                                 com.tolete.player.data.LyricsAutoFetch.notifyChanged()
-                                lyrics = lyricLinesToTagText(lines)
+                                // Mantém o cabeçalho do crédito caso as tags sejam salvas de novo.
+                                lyrics = listOfNotNull(
+                                    com.tolete.player.data.LyricsCredit.raw(context, track.id)
+                                        ?.let { com.tolete.player.data.LyricsCredit.headerLine(it) },
+                                    lyricLinesToTagText(lines)
+                                ).joinToString("\n")
                                 originalLyrics = lyrics
                                 showLyricsSync = false
                                 Toast.makeText(context, "Sincronizações salvas no arquivo", Toast.LENGTH_SHORT).show()

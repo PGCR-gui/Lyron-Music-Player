@@ -303,6 +303,18 @@ internal fun AboutPage(onOpenChangelog: () -> Unit = {}, onOpenLicenses: () -> U
 
 internal val changelogEntries = listOf(
    ChangelogEntry(
+        code = "397",
+        version = "1.8.1",
+        changes = listOf(
+            "Adicionada a opção de adicionar a uma playlist no menu de seleção da fila de reprodução",
+            "Nova animação de letra: Derreter {mlt}",
+            "Editar uma letra não substitui mais a marca d'água; no máximo acrescenta \"Editado por\" com o seu nome",
+            "Nova waveform: Líquido, na cor do tema ou em RGB, na SeekBar do Now Playing e nas bordas da tela",
+            "As waveforms multicoloridas agora alternam as cores como um RGB de computador",
+            "A waveform das bordas da tela não aparece mais no Now Playing, para otimizar",
+        )
+    ),
+   ChangelogEntry(
         code = "396",
         version = "1.8",
         changes = listOf(

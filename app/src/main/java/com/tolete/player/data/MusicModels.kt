@@ -132,7 +132,9 @@ enum class LyricAnimation {
     /** Corações flutuantes que sobem a partir da palavra. */
     LOV,
     /** Explosão contida de partículas quando a palavra surge. */
-    BURST
+    BURST,
+    /** A palavra derrete: o topo afunda, escorre em gotas e forma uma poça. */
+    MELT
 }
 
 /**

@@ -2365,7 +2365,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         /** Nome para a marca d'água "Letra sincronizada por {nome} no Lyron."; null = sem marca. */
         watermarkBy: String? = null
     ): Boolean {
-        val credit = watermarkBy?.trim()?.takeIf { it.isNotEmpty() }?.let { LyricsCredit.userCredit(it) }
+        val credit = LyricsCredit.forEdit(getApplication(), track.id, watermarkBy)
         return LyricsEmbedder.save(getApplication(), track, lines, target, credit = credit, syncedInApp = true)
     }
 

@@ -153,6 +153,61 @@ class LyricFxPainter {
         return k * k * (3f - 2f * k)
     }
 
+    /**
+     * {mlt}: desenha o texto em fatias que afundam em ritmos diferentes, com gotas escorrendo e uma
+     * poça embaixo. [drawText] desenha a palavra normal; [color] é lido depois dele.
+     * Passado [MELT_MS] o quadro fica parado, derretido.
+     */
+    fun drawMelted(
+        c: Canvas, x: Float, y: Float, w: Float, h: Float, elapsedMs: Float, seed: Int,
+        alpha: Float, color: () -> Int, drawText: () -> Unit
+    ) {
+        val t = (elapsedMs / MELT_MS).coerceIn(0f, 1f)
+        if (t <= 0f || w <= 1f || h <= 1f) { drawText(); return }
+        val melt = t * t * (3f - 2f * t)
+        val base = y + h * 0.8f
+        val strips = (w / (h * 0.11f).coerceAtLeast(3f)).toInt().coerceIn(6, 90)
+        val step = w / strips
+        for (i in 0 until strips) {
+            // Ruído suave: fatias vizinhas derretem em alturas parecidas.
+            val n = 0.5f + 0.28f * sin(i * 0.55f + seed % 7) + 0.22f * sin(i * 0.23f + seed % 11)
+            val left = if (i == 0) x - h else x + i * step
+            val right = if (i == strips - 1) x + w + h else x + (i + 1) * step + 0.6f
+            c.save()
+            c.clipRect(left, y - h, right, y + h * 3f)
+            c.translate(sin(i * 0.8f + elapsedMs / 230f) * h * 0.025f * melt * (1f - t), h * 0.14f * melt * n)
+            c.scale(1f, 1f - 0.62f * melt * n.coerceIn(0f, 1f), x, base)
+            drawText()
+            c.restore()
+        }
+        val rgb = color() and 0xFFFFFF
+        // Poça.
+        fill(rgba(rgb, alpha * 0.85f * melt))
+        val half = w * (0.3f + 0.28f * melt)
+        tmpRect.set(x + w / 2f - half, base + h * (0.16f - 0.08f * melt), x + w / 2f + half, base + h * (0.16f + 0.1f * melt))
+        c.drawOval(tmpRect, p)
+        // Gotas escorrendo, cada uma no seu tempo.
+        val drips = (w / (h * 0.45f)).toInt().coerceIn(3, 12)
+        for (i in 0 until drips) {
+            val k = ((t - hash01(seed, i + 400) * 0.45f) / 0.55f).coerceIn(0f, 1f)
+            if (k <= 0f) continue
+            val px = x + w * (i + 0.2f + 0.6f * hash01(seed, i + 420)) / drips
+            val len = h * (0.2f + 0.75f * hash01(seed, i + 440)) * k * k
+            val r = h * (0.035f + 0.035f * hash01(seed, i + 460))
+            val from = base - h * 0.08f
+            stroke(rgba(rgb, alpha), r * 1.3f)
+            c.drawLine(px, from, px, from + len, p)
+            fill(rgba(rgb, alpha))
+            c.drawCircle(px, from + len, r * 1.15f, p)
+            // Pingo que se solta e cai.
+            if (i % 2 == 0 && k > 0.6f && t < 1f) {
+                val fall = (k - 0.6f) / 0.4f
+                fill(rgba(rgb, alpha * (1f - fall)))
+                c.drawCircle(px, from + len + h * 0.9f * fall * fall, r, p)
+            }
+        }
+    }
+
     private var blastShaders: Array<android.graphics.RadialGradient>? = null
 
     /** Gradientes de raio 1 (branco quente, fogo, brasa, fumaça), criados uma vez e escalados no canvas. */
@@ -903,6 +958,7 @@ class LyricFxPainter {
 
     companion object {
         const val BURST_MS = 1300f
+        const val MELT_MS = 2800f
         const val BLEED_MS = 1800L
         const val BURN_MS = 1600L
         /** Tempo até a geada de {frz} assentar; depois a palavra fica congelada (quadro parado). */

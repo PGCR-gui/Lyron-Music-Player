@@ -141,6 +141,9 @@ fun LyricsEditorScreen(
                     .ifBlank { appPrefs.getString("lyrics_watermark_name", "").orEmpty() }
             )
         }
+        val hasCredit = remember(track.id) {
+            com.tolete.player.data.LyricsCredit.raw(editorContext, track.id) != null
+        }
         // Usa o diálogo padrão do app (Colorido / Simples / Vidro configurável).
         AppAlertDialog(
             onDismissRequest = { pendingSave = null },
@@ -148,13 +151,15 @@ fun LyricsEditorScreen(
             text = {
                 Column {
                     Text(
-                        "Mostrar \"Letra sincronizada por ${wmName.trim().ifBlank { "{nome}" }} no Lyron.\" no final da letra, " +
+                        if (hasCredit) "Esta letra já tem marca d'água e ela será mantida. Acrescentar " +
+                            "\"Editado por ${wmName.trim().ifBlank { "{nome}" }}\"?"
+                        else "Mostrar \"Letra sincronizada por ${wmName.trim().ifBlank { "{nome}" }} no Lyron.\" no final da letra, " +
                             "como nas letras das fontes online?",
                         fontSize = 14.sp
                     )
                     Spacer(Modifier.height(12.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Adicionar marca d'água", modifier = Modifier.weight(1f))
+                        Text(if (hasCredit) "Adicionar \"Editado por\"" else "Adicionar marca d'água", modifier = Modifier.weight(1f))
                         androidx.compose.material3.Switch(checked = wmEnabled, onCheckedChange = { wmEnabled = it })
                     }
                     if (wmEnabled) {
@@ -2422,6 +2427,7 @@ fun LyricsEditorScreen(
                         Triple(LyricAnimation.WAT, "Água", "{wat}"),
                         Triple(LyricAnimation.LOV, "Corações flutuantes", "{lov}"),
                         Triple(LyricAnimation.BURST, "Explosão", "{bst}"),
+                        Triple(LyricAnimation.MELT, "Derreter", "{mlt}"),
                         Triple(LyricAnimation.NONE, "Remover", "—")
                     )
                     Column(
@@ -3164,6 +3170,7 @@ private fun WordLineBox(
                             LyricAnimation.WAT -> "wat"
                             LyricAnimation.LOV -> "lov"
                             LyricAnimation.BURST -> "bst"
+                            LyricAnimation.MELT -> "mlt"
                             LyricAnimation.NONE -> "FX"
                         },
                         color = if (word.animation == LyricAnimation.NONE) settingsTextColor(0.45f) else accent,
@@ -3328,6 +3335,7 @@ private fun animationMarker(animation: LyricAnimation): String = when (animation
     LyricAnimation.WAT -> "{wat}"
     LyricAnimation.LOV -> "{lov}"
     LyricAnimation.BURST -> "{bst}"
+    LyricAnimation.MELT -> "{mlt}"
     LyricAnimation.NONE -> ""
 }
 

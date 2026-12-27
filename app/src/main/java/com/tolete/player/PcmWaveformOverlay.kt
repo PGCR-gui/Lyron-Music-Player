@@ -63,6 +63,12 @@ object PcmWaveformOverlay {
 
     val hasAccent: Boolean get() = themeAccent != null
 
+    /** Com o Now Playing na frente o waveform das bordas não aparece (e não gasta desenho). */
+    val suppressed: Boolean
+        get() = LyricsPopupOverlay.nowPlayingOpen && !LyricsPopupOverlay.fullscreenVisualizerOpen &&
+            androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState
+                .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+
     /**
      * Cor de destaque do tema escolhido, como no app (rememberAppColors): nos temas Dinâmico e Foto
      * vem da capa enquanto toca. [artPath] deve ser null quando nada está tocando.
@@ -154,6 +160,7 @@ object PcmWaveformOverlay {
     @Suppress("DEPRECATION")
     fun show(context: Context) {
         if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(context)) return
+        if (suppressed) { removeViews(); return }
         val app = context.applicationContext
         val wm = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val prefs = app.getSharedPreferences("tolete", Context.MODE_PRIVATE)
@@ -288,6 +295,8 @@ object PcmWaveformOverlay {
         val peak = FloatArray(BANDS)
         var lastStep = 0L
         var edges: List<List<Slot>> = emptyList()
+        /** Contorno único no formato "em volta", para o líquido não quebrar nos cantos. */
+        var ring: List<Slot> = emptyList()
 
         fun reset() {
             target = FloatArray(BANDS)
@@ -353,6 +362,10 @@ object PcmWaveformOverlay {
                 corner(radius, height - radius, Math.PI * 0.5)
             }
             edges = result
+            ring = if (around && result.size == 8) {
+                result[0] + result[5] + result[3] + result[6] + result[1].asReversed() +
+                    result[7] + result[2].asReversed() + result[4]
+            } else emptyList()
         }
     }
 
@@ -386,17 +399,106 @@ object PcmWaveformOverlay {
         private fun value(levels: FloatArray, t: Float): Float =
             levels[(t * (BANDS - 1)).toInt().coerceIn(0, BANDS - 1)] * (1f - 0.85f * t * t)
 
+        private fun drawLiquid(canvas: Canvas, d: Float, rgbPhase: Float?, accent: Int) {
+            val closed = state.ring.isNotEmpty()
+            val contours = if (closed) listOf(state.ring) else state.edges
+            val time = (android.os.SystemClock.uptimeMillis() % 1_000_000L) / 1000f
+            val shader = rgbPhase?.let { phase ->
+                val colors = IntArray(7) { Color.HSVToColor(floatArrayOf((it % 6) * 60f, 0.85f, 1f)) }
+                android.graphics.SweepGradient(state.width / 2f, state.height / 2f, colors, null).apply {
+                    setLocalMatrix(android.graphics.Matrix().apply {
+                        setRotate(phase, state.width / 2f, state.height / 2f)
+                    })
+                }
+            }
+            fun tint(alpha: Int) {
+                paint.shader = shader
+                paint.color = if (shader == null) alpha(accent, alpha) else Color.argb(alpha, 255, 255, 255)
+            }
+            for (edge in contours) {
+                val n = edge.size
+                if (n < 2) continue
+                val raw = FloatArray(n) { value(state.level, edge[it].t) }
+                val smooth = FloatArray(n) { i ->
+                    val a = raw[if (i > 0) i - 1 else if (closed) n - 1 else 0]
+                    val b = raw[if (i < n - 1) i + 1 else if (closed) 0 else n - 1]
+                    (a + 2f * raw[i] + b) / 4f
+                }
+                fun length(i: Int, scale: Float, shift: Float): Float =
+                    (2.5f * d + smooth[i] * 30f * d * scale +
+                        sin(i * 0.55f - time * 4f + shift) * 1.8f * d * (0.35f + smooth[i])).coerceIn(d, 35f * d)
+                /** Superfície suave passando pelos meios entre pontos vizinhos. */
+                fun surface(scale: Float, shift: Float) {
+                    path.reset()
+                    for (i in 0 until n) {
+                        val s = edge[i]
+                        val len = length(i, scale, shift)
+                        val x = s.x + s.nx * len
+                        val y = s.y + s.ny * len
+                        if (i == 0) path.moveTo(x, y) else {
+                            val p = edge[i - 1]
+                            val pl = length(i - 1, scale, shift)
+                            val px = p.x + p.nx * pl
+                            val py = p.y + p.ny * pl
+                            path.quadTo(px, py, (px + x) / 2f, (py + y) / 2f)
+                        }
+                    }
+                    val last = edge[n - 1]
+                    val len = length(n - 1, scale, shift)
+                    path.lineTo(last.x + last.nx * len, last.y + last.ny * len)
+                }
+                fun body(scale: Float, shift: Float, alpha: Int) {
+                    surface(scale, shift)
+                    if (closed) {
+                        path.close()
+                        path.moveTo(edge[0].x, edge[0].y)
+                        for (i in 1 until n) path.lineTo(edge[i].x, edge[i].y)
+                        path.fillType = Path.FillType.EVEN_ODD
+                    } else {
+                        for (i in n - 1 downTo 0) path.lineTo(edge[i].x, edge[i].y)
+                        path.fillType = Path.FillType.WINDING
+                    }
+                    path.close()
+                    paint.style = Paint.Style.FILL
+                    tint(alpha)
+                    canvas.drawPath(path, paint)
+                }
+                body(1.12f, 2.4f, 95)
+                body(0.82f, 0f, 210)
+                surface(0.66f, 0f)
+                paint.shader = null
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1.2f * d
+                paint.color = Color.argb(140, 255, 255, 255)
+                canvas.drawPath(path, paint)
+                paint.style = Paint.Style.FILL
+                for (i in 1 until n - 1) {
+                    if (smooth[i] > 0.45f && smooth[i] > smooth[i - 1] && smooth[i] >= smooth[i + 1]) {
+                        val lift = (time * 1.4f + i * 0.17f) % 1f
+                        val s = edge[i]
+                        val at = (length(i, 1.12f, 2.4f) + 6f * d * lift).coerceAtMost(36f * d)
+                        tint(230)
+                        canvas.drawCircle(s.x + s.nx * at, s.y + s.ny * at, 2.2f * d * (1f - lift), paint)
+                    }
+                }
+                paint.shader = null
+            }
+        }
+
         private fun draw(canvas: Canvas, theme: String, d: Float) {
             val accent = state.accent
+            // Uma volta completa de cores a cada 4 s nos temas multicoloridos.
+            val rgbPhase = (android.os.SystemClock.uptimeMillis() % 4000L) * 0.09f
             val palette = IntArray(9) { i ->
                 val hsv = FloatArray(3)
                 Color.colorToHSV(accent, hsv)
-                hsv[0] = (hsv[0] + i * 38f) % 360f
+                hsv[0] = (hsv[0] + i * 38f + rgbPhase) % 360f
                 hsv[1] = max(0.58f, hsv[1])
                 hsv[2] = max(0.88f, hsv[2])
                 Color.HSVToColor(Color.alpha(accent), hsv)
             }
-            val multi = theme == "MULTICOLOR" || theme == "IMPACT_CAPS" || theme == "DOT_MATRIX" || theme == "AURORA"
+            val multi = theme == "MULTICOLOR" || theme == "IMPACT_CAPS" || theme == "DOT_MATRIX" || theme == "AURORA" ||
+                theme == "NEON" || theme == "LIQUID_RGB"
             val maxLen = 34f * d
             val stroke = 2.4f * d
 
@@ -426,6 +528,11 @@ object PcmWaveformOverlay {
                 paint.style = Paint.Style.FILL
                 paint.color = c
                 canvas.drawPath(path, paint)
+            }
+
+            if (theme == "LIQUID" || theme == "LIQUID_RGB") {
+                drawLiquid(canvas, d, if (multi) rgbPhase else null, accent)
+                return
             }
 
             for (edge in state.edges) {

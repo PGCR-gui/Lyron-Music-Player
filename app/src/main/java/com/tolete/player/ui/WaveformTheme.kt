@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.abs
@@ -52,7 +53,14 @@ enum class WaveformTheme(val label: String, val description: String) {
     STRIPES("Listras", "Listras verticais em camadas translúcidas, na cor do tema."),
     AURORA("Aurora", "Ondas preenchidas em camadas e gradiente derivado da cor do tema."),
     DOT_MATRIX("Matriz de pontos", "Pontos espelhados com cores derivadas da cor do tema."),
-    NEON("Neon", "Picos luminosos em degradê baseado na cor de destaque do tema.");
+    NEON("Neon", "Picos luminosos em degradê baseado na cor de destaque do tema."),
+    LIQUID("Líquido", "Superfície líquida com ondas e gotas, na cor de destaque do tema."),
+    LIQUID_RGB("Líquido RGB", "Superfície líquida com as cores em movimento.");
+
+    /** Temas multicoloridos: as cores ficam girando, como um RGB de computador. */
+    val isRgb: Boolean
+        get() = this == MULTICOLOR || this == IMPACT_CAPS || this == DOT_MATRIX || this == AURORA ||
+            this == NEON || this == LIQUID_RGB
 
     companion object {
         fun fromName(name: String?): WaveformTheme =
@@ -113,6 +121,8 @@ internal fun DrawScope.drawWaveAmps(
         WaveformTheme.AURORA -> drawAuroraTheme(amps, selL, selR, accent, offColor)
         WaveformTheme.DOT_MATRIX -> drawDotMatrixTheme(amps, selL, selR, accent, offColor)
         WaveformTheme.NEON -> drawNeonTheme(amps, selL, selR, accent, offColor, barW, gap, minH)
+        WaveformTheme.LIQUID -> drawLiquidTheme(amps, selL, selR, accent, offColor, rgb = false)
+        WaveformTheme.LIQUID_RGB -> drawLiquidTheme(amps, selL, selR, accent, offColor, rgb = true)
     }
 }
 
@@ -140,6 +150,76 @@ private fun themeGradient(accent: Color, alpha: Float = 1f) =
     androidx.compose.ui.graphics.Brush.horizontalGradient(
         colors = List(7) { i -> themeColorAt(accent, i / 6f).copy(alpha = alpha) }
     )
+
+/** Gira o matiz do accent; a saturação mínima garante cor mesmo com accent branco ou cinza. */
+internal fun rgbShift(accent: Color, degrees: Float): Color {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(accent.toArgb(), hsv)
+    return Color.hsv((hsv[0] + degrees) % 360f, max(0.7f, hsv[1]), max(0.9f, hsv[2]), accent.alpha)
+}
+
+/** Líquido: duas camadas com superfície ondulando no tempo, brilho e gotas nos picos. */
+private fun DrawScope.drawLiquidTheme(
+    amps: FloatArray, selL: Float, selR: Float, accent: Color, off: Color, rgb: Boolean
+) {
+    val sm = smoothAmps(amps, 3)
+    val n = sm.size
+    if (n < 2) return
+    val time = (android.os.SystemClock.uptimeMillis() % 1_000_000L) / 1000f
+    val mid = size.height / 2f
+    val step = size.width / (n - 1)
+    fun half(i: Int, scale: Float, phase: Float): Float =
+        (1.5.dp.toPx() + sm[i] * size.height * AMP_SCALE * 0.46f * scale +
+            sin(i * 0.33f - time * 4f + phase) * size.height * 0.035f).coerceIn(1f, mid)
+    fun surface(path: Path, scale: Float, phase: Float, sign: Float, reverse: Boolean) {
+        val order = if (reverse) (n - 1) downTo 0 else 0 until n
+        var px = 0f
+        var py = 0f
+        var first = true
+        for (i in order) {
+            val x = i * step
+            val y = mid + sign * half(i, scale, phase)
+            if (first) {
+                if (reverse) path.lineTo(x, y) else path.moveTo(x, y)
+                first = false
+            } else path.quadraticBezierTo(px, py, (px + x) / 2f, (py + y) / 2f)
+            px = x
+            py = y
+        }
+        path.lineTo(px, py)
+    }
+    fun body(scale: Float, phase: Float) = Path().apply {
+        surface(this, scale, phase, -1f, false)
+        surface(this, scale, phase + 1.7f, 1f, true)
+        close()
+    }
+    fun brush(alpha: Float) =
+        if (rgb) themeGradient(accent, alpha) else androidx.compose.ui.graphics.SolidColor(accent.copy(alpha = alpha))
+    val back = body(1.12f, 2.4f)
+    val front = body(0.82f, 0f)
+    val shine = Path().apply { surface(this, 0.62f, 0f, -1f, false) }
+    splitBySelection(selL, selR,
+        drawIn = {
+            drawPath(back, brush(0.45f))
+            drawPath(front, brush(0.95f))
+            drawPath(shine, Color.White.copy(alpha = 0.55f), style = Stroke(1.dp.toPx(), cap = StrokeCap.Round))
+            for (i in 1 until n - 1) {
+                if (sm[i] > 0.45f && sm[i] > sm[i - 1] && sm[i] >= sm[i + 1]) {
+                    val lift = (time * 1.4f + i * 0.17f) % 1f
+                    drawCircle(
+                        if (rgb) themeColorAt(accent, i / (n - 1f)) else accent,
+                        1.6.dp.toPx() * (1f - lift),
+                        Offset(i * step, (mid - half(i, 1.12f, 2.4f) - lift * 6.dp.toPx()).coerceAtLeast(2f))
+                    )
+                }
+            }
+        },
+        drawOut = {
+            drawPath(back, off.copy(alpha = off.alpha * 0.5f))
+            drawPath(front, off)
+        }
+    )
+}
 
 /** Forma cheia em camadas, com brilho cromático variando pelo tema. */
 private fun DrawScope.drawAuroraTheme(amps: FloatArray, selL: Float, selR: Float, accent: Color, off: Color) {

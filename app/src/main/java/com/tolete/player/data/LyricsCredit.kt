@@ -37,6 +37,23 @@ object LyricsCredit {
     fun userCredit(name: String, url: String? = null): String =
         textCredit("Letra sincronizada por ${name.trim()} no Lyron.", url)
 
+    private const val EDITED_BY = " · Editado por "
+
+    /**
+     * Crédito a gravar depois de editar no app. A marca d'água que a letra já tem nunca é trocada:
+     * com um nome, só acrescenta (ou atualiza) "Editado por {nome}". Letra sem marca ganha a do usuário.
+     */
+    fun forEdit(context: Context, trackId: String, editorName: String?): String? {
+        val name = editorName?.trim().orEmpty()
+        val existing = raw(context, trackId)
+        val credit = existing?.let { parse(it) } ?: return name.takeIf { it.isNotEmpty() }?.let { userCredit(it) }
+        if (name.isEmpty()) return existing
+        val base = credit.label.substringBefore(EDITED_BY)
+        // A própria pessoa que sincronizou não precisa aparecer duas vezes.
+        if (base.equals("$USER_CREDIT_START $name no Lyron.", ignoreCase = true)) return existing
+        return textCredit(base + EDITED_BY + name, credit.url)
+    }
+
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -91,7 +108,7 @@ object LyricsCredit {
             val url = urlRegex.find(body)?.value?.replace("%5D", "]")
             val label = body.replace(urlRegex, "").trim().trim('-', '—', ' ').trim()
             return when {
-                label.startsWith(USER_CREDIT_START, ignoreCase = true) -> textCredit(label, url)
+                label.startsWith(USER_CREDIT_START, ignoreCase = true) || EDITED_BY in label -> textCredit(label, url)
                 url != null -> url
                 else -> null
             }

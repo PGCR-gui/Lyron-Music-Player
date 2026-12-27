@@ -2369,6 +2369,7 @@ CoverableLayer(npCovers) {
                         isFavoriteCheck = { id -> vm.isFavorite(id) },
                         onToggleFavorite = { vm.toggleFavorite(current.id) },
                         onAddToPlaylist = { openAddToPlaylist(listOf(current)) },
+                        onAddTracksToPlaylist = { list -> openAddToPlaylist(list) },
                         onAddToBlacklist = {
                             vm.addToTrackBlacklist(current)
                         },

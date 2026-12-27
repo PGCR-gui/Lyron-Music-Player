@@ -1219,7 +1219,7 @@ class PlaybackService : MediaSessionService() {
                     Settings.canDrawOverlays(this@PlaybackService)
                 val external = (prefs.getString("pcm_wave_source", "PLAYER") ?: "PLAYER") != "PLAYER"
                 val active = prefs.getBoolean("pcm_wave_popup_enabled", false) && permitted &&
-                    (external || player.isPlaying)
+                    (external || player.isPlaying) && !PcmWaveformOverlay.suppressed
                 if (active) {
                     if (!tapHeld) { com.tolete.player.visualizer.AudioTap.acquire(); tapHeld = true }
                     PcmWaveformOverlay.show(applicationContext)
