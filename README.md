@@ -4,7 +4,6 @@ A evolução do Tolete Music Mobile
 **Aviso:** isso aqui é puro AI Slop então se tu é contra vibe coding só passa longe blz
 
 
-
 # Beleza, mas o que é?
  Como eu gosto de resumir, é um player de música rico em funções e milionário em bugs.
 
