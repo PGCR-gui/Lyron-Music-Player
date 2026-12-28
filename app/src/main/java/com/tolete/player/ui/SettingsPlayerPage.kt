@@ -349,18 +349,27 @@ internal fun PlayerPage(
             var showPcmThemeMenu by remember { mutableStateOf(false) }
             var showPcmLayoutMenu by remember { mutableStateOf(false) }
             var pcmLayout by remember { mutableStateOf(pcmPrefs.getString(PcmWaveformOverlay.KEY_LAYOUT, "AROUND") ?: "AROUND") }
-            val pcmAccent = LocalAppColors.current.accent
+            val pcmColor = WaveColors.get(context, WaveColors.PCM)
+            val pcmAccent = WaveColors.solid(pcmColor, LocalAppColors.current.accent)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Waveform do popup", Modifier.weight(1f), fontSize = 14.sp)
                 Box {
                     androidx.compose.material3.TextButton(onClick = { showPcmThemeMenu = true }) { Text(pcmTheme.label) }
-                    DropdownMenu(expanded = showPcmThemeMenu, onDismissRequest = { showPcmThemeMenu = false }) {
+                    DropdownMenu(
+                        expanded = showPcmThemeMenu,
+                        onDismissRequest = { showPcmThemeMenu = false },
+                        // Com altura limitada a lista rola e a última opção não fica fora da tela.
+                        modifier = Modifier.heightIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.55f).dp)
+                    ) {
                         WaveformTheme.values().forEach { theme ->
                             DropdownMenuItem(
                                 text = {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(theme.label, Modifier.weight(1f), fontSize = 13.sp)
-                                        WaveformThemePreview(theme, pcmAccent, Modifier.width(72.dp).height(26.dp))
+                                        WaveformThemePreview(
+                                            theme, pcmAccent, Modifier.width(72.dp).height(26.dp),
+                                            multi = pcmColor == WaveColors.MULTI
+                                        )
                                     }
                                 },
                                 onClick = {
@@ -373,6 +382,7 @@ internal fun PlayerPage(
                     }
                 }
             }
+            WaveColorSelector(WaveColors.PCM, LocalAppColors.current.accent)
             val layouts = listOf("AROUND" to "Em volta da tela", "SIDES" to "Barras laterais", "FLAT" to "Em cima e embaixo")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Posição da waveform", Modifier.weight(1f), fontSize = 14.sp)
@@ -649,13 +659,15 @@ internal fun PlayerPage(
                     "Modo ao vivo: barras fixas reagem às frequências do áudio atual, com graves no centro e agudos nas extremidades. " +
                         "Usa o mesmo áudio do visualizer milk."
                 else
-                    "Usa a cor de destaque do tema (exceto Multicolor). A forma de onda de cada música é calculada " +
+                    "A forma de onda de cada música é calculada " +
                         "uma vez, em segundo plano, e fica guardada para as próximas vezes.",
                 fontSize = 12.sp,
                 color = settingsTextColor(0.45f),
                 modifier = Modifier.padding(bottom = 8.dp)
             )
-            val seekWaveAccent = LocalAppColors.current.accent
+            WaveColorSelector(WaveColors.SEEK, LocalAppColors.current.accent)
+            val seekColor = WaveColors.get(LocalContext.current, WaveColors.SEEK)
+            val seekWaveAccent = WaveColors.solid(seekColor, LocalAppColors.current.accent)
             WaveformTheme.values().forEach { option ->
                 val optionSelected = seekBarWaveformTheme == option
                 Row(
@@ -683,6 +695,7 @@ internal fun PlayerPage(
                     WaveformThemePreview(
                         theme = option,
                         accent = seekWaveAccent,
+                        multi = seekColor == WaveColors.MULTI,
                         modifier = Modifier
                             .width(110.dp)
                             .height(36.dp)

@@ -54,8 +54,38 @@ private val DND_TUFT_COS = FloatArray(6) { cos((-60f + it * 24f) * 0.017453292f)
 /** Trecho sem canto entre [startMs] e [endMs] (início da próxima linha). */
 data class LyricIdle(val startMs: Long, val endMs: Long)
 
+/**
+ * Índice do backing vocal que deve aparecer SOZINHO em [positionMs]: ele tem tempo próprio e não há
+ * linha normal ainda, ou o tempo dela já acabou. -1 = nenhum (se os tempos se cruzam, as duas
+ * continuam aparecendo juntas pela regra normal).
+ */
+fun backingSoloAt(lines: List<com.tolete.player.data.LyricLine>, positionMs: Long): Int {
+    var backing = -1
+    for (i in lines.indices) {
+        val l = lines[i]
+        if (!l.isBackground || l.isTranslation || l.text.isBlank() || l.timeMs < 0L || l.timeMs > positionMs) continue
+        val lastWord = l.words.maxOfOrNull { it.timeMs } ?: -1L
+        val end = if (l.endMs > l.timeMs) l.endMs else maxOf(lastWord, l.timeMs) + 1_500L
+        backing = if (positionMs <= end) i else -1
+    }
+    if (backing < 0) return -1
+    for (l in lines) {
+        if (l.isBackground || l.isTranslation || l.timeMs < 0L || l.timeMs > positionMs || l.text.isBlank()) continue
+        val timed = l.words.filter { it.timeMs >= 0L }
+        val last = timed.maxByOrNull { it.timeMs }
+        val end = when {
+            // Palavra por palavra: a linha acaba quando a última palavra acaba.
+            last != null && timed.size >= 2 && last.endMs > last.timeMs -> last.endMs
+            l.endMs > l.timeMs -> l.endMs
+            else -> Long.MAX_VALUE
+        }
+        if (positionMs < end) return -1
+    }
+    return backing
+}
+
 private const val IDLE_MIN_MS = 5_000L
-private const val IDLE_BURST_MS = 700f
+private const val IDLE_EXIT_MS = 700f
 
 /**
  * Devolve o trecho de espera em [positionMs], se ele tiver mais de 5 s: introdução ou intervalo entre
@@ -309,14 +339,15 @@ class LyricFxPainter {
     // Espera: trechos sem canto
     // ---------------------------------------------------------------------------------------------
 
-    /** Versão contida (altura de uma linha): três pontos que se enchem e estouram na entrada da letra. */
+    /** Versão contida (altura de uma linha): três pontos que se enchem e somem na entrada da letra. */
     fun drawIdleLine(c: Canvas, cx: Float, cy: Float, unit: Float, idle: LyricIdle, positionMs: Long, color: Int, alpha: Float = 1f) {
         val inside = (positionMs - idle.startMs).toFloat()
         val left = (idle.endMs - positionMs).toFloat()
         if (inside < 0f || left <= 0f) return
-        val a = alpha * (inside / 400f).coerceIn(0f, 1f)
+        val fadeOut = (left / IDLE_EXIT_MS).coerceIn(0f, 1f)
+        val a = alpha * (inside / 400f).coerceIn(0f, 1f) * fadeOut
         val progress = (inside / (idle.endMs - idle.startMs)).coerceIn(0f, 1f)
-        val close = (1f - left / IDLE_BURST_MS).coerceIn(0f, 1f)
+        val close = 1f - fadeOut
         val gap = unit * 0.85f * (1f - close)
         for (i in 0 until 3) {
             val k = (progress * 3f - i).coerceIn(0f, 1f)
@@ -328,19 +359,17 @@ class LyricFxPainter {
             fill(rgba(color, a * (0.35f + 0.65f * k)))
             c.drawCircle(px, py, unit * 0.2f * (0.35f + 0.65f * k) * (1f + 0.12f * bounce), p)
         }
-        if (close > 0f) {
-            drawWordBurst(c, cx - unit, cy - unit * 0.5f, unit * 2f, unit, close * 520f, idle.startMs.toInt(), unit / 22f, a * 0.85f)
-        }
     }
 
-    /** Versão de tela cheia: ondas, anel de contagem, poeira luminosa e explosão na entrada da letra. */
+    /** Versão de tela cheia: ondas, anel de contagem, poeira luminosa, que esmaecem na entrada da letra. */
     fun drawIdleStage(c: Canvas, w: Float, h: Float, idle: LyricIdle, positionMs: Long, color: Int, density: Float, alpha: Float = 1f) {
         val inside = (positionMs - idle.startMs).toFloat()
         val left = (idle.endMs - positionMs).toFloat()
         if (inside < 0f || left <= 0f || w <= 1f || h <= 1f) return
-        val a = alpha * (inside / 600f).coerceIn(0f, 1f)
+        val fadeOut = (left / IDLE_EXIT_MS).coerceIn(0f, 1f)
+        val a = alpha * (inside / 600f).coerceIn(0f, 1f) * fadeOut
         val progress = (inside / (idle.endMs - idle.startMs)).coerceIn(0f, 1f)
-        val close = (1f - left / IDLE_BURST_MS).coerceIn(0f, 1f)
+        val close = 1f - fadeOut
         val cx = w / 2f
         val cy = h / 2f
         val base = min(w, h) * 0.24f * (1f - 0.55f * close)
@@ -374,10 +403,6 @@ class LyricFxPainter {
             val bounce = sin(positionMs / 260f - i * 0.9f)
             fill(rgba(color, a * (0.6f + 0.4f * bounce.coerceAtLeast(0f))))
             c.drawCircle(cx + (i - 1) * base * 0.34f * (1f - close), cy - bounce * base * 0.08f, base * 0.085f, p)
-        }
-        if (close > 0f) {
-            val unit = min(w, h) * 0.2f
-            drawWordBurst(c, cx - unit, cy - unit * 0.5f, unit * 2f, unit, close * 800f, idle.startMs.toInt(), density * 1.6f, a)
         }
         p.shader = null
     }

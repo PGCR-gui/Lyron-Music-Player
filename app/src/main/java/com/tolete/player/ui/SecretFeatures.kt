@@ -53,6 +53,12 @@ internal fun animatedCoverPreferenceKey(track: Track): String {
     return "secret_animated_cover_album_$hex"
 }
 
+internal const val TRACK_COVER_PREFIX = "secret_cover_track_"
+internal const val TRACK_COVER_ORIGINAL = "ORIGINAL"
+
+/** Escolha de capa de uma única música, por cima da capa animada do álbum. */
+internal fun animatedCoverTrackPreferenceKey(track: Track): String = TRACK_COVER_PREFIX + track.id
+
 internal fun releaseAnimatedCoverPermissionIfUnused(context: Context, uri: Uri) {
     val prefs = context.getSharedPreferences("tolete", Context.MODE_PRIVATE)
     val uriText = uri.toString()
@@ -122,7 +128,17 @@ internal fun AnimatedCoverMedia(uri: Uri, isPlaying: Boolean, modifier: Modifier
         context.contentResolver.getType(uri)?.equals("image/gif", ignoreCase = true) == true ||
             uri.lastPathSegment?.substringBefore('?')?.endsWith(".gif", ignoreCase = true) == true
     }
-    if (isGif) {
+    val isStillImage = remember(uri) {
+        !isGif && context.contentResolver.getType(uri)?.startsWith("image/", ignoreCase = true) == true
+    }
+    if (isStillImage) {
+        coil.compose.AsyncImage(
+            model = uri,
+            contentDescription = null,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            modifier = modifier.fillMaxSize()
+        )
+    } else if (isGif) {
         AndroidView(
             factory = { viewContext -> LoopingGifView(viewContext, uri, isPlaying) },
             update = { view -> view.setPlaying(isPlaying) },

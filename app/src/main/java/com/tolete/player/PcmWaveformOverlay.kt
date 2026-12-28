@@ -167,6 +167,7 @@ object PcmWaveformOverlay {
         val layout = prefs.getString(KEY_LAYOUT, "AROUND") ?: "AROUND"
         state.theme = prefs.getString("pcm_waveform_theme", "BARS") ?: "BARS"
 
+        state.color = com.tolete.player.ui.WaveColors.get(app, com.tolete.player.ui.WaveColors.PCM)
         val display = wm.defaultDisplay
         val metrics = DisplayMetrics().also { display.getRealMetrics(it) }
         val d = app.resources.displayMetrics.density
@@ -285,6 +286,8 @@ object PcmWaveformOverlay {
     private class State {
         var layout = "AROUND"
         var theme = "BARS"
+        var color = "DEFAULT"
+        val caps = LedCaps()
         var accent = 0xFF009889.toInt()
         var width = 0f
         var height = 0f
@@ -316,6 +319,10 @@ object PcmWaveformOverlay {
                 }
             }
             for (i in 0 until BANDS) if (i < target.size && abs(target[i] - level[i]) > 0.005f) moving = true
+            if (caps.step(BANDS, now) { b ->
+                    val t = b / (BANDS - 1f)
+                    level[b] * (1f - 0.85f * t * t)
+                }) moving = true
             return moving
         }
 
@@ -486,19 +493,20 @@ object PcmWaveformOverlay {
         }
 
         private fun draw(canvas: Canvas, theme: String, d: Float) {
-            val accent = state.accent
+            val multi = state.color == "MULTI"
+            val accent = if (multi) Color.WHITE
+                else com.tolete.player.ui.WaveColors.customArgb(state.color) ?: state.accent
             // Uma volta completa de cores a cada 4 s nos temas multicoloridos.
             val rgbPhase = (android.os.SystemClock.uptimeMillis() % 4000L) * 0.09f
-            val palette = IntArray(9) { i ->
-                val hsv = FloatArray(3)
-                Color.colorToHSV(accent, hsv)
-                hsv[0] = (hsv[0] + i * 38f + rgbPhase) % 360f
-                hsv[1] = max(0.58f, hsv[1])
-                hsv[2] = max(0.88f, hsv[2])
-                Color.HSVToColor(Color.alpha(accent), hsv)
-            }
-            val multi = theme == "MULTICOLOR" || theme == "IMPACT_CAPS" || theme == "DOT_MATRIX" || theme == "AURORA" ||
-                theme == "NEON" || theme == "LIQUID_RGB"
+            // No multicolor um degradê circular girando tinge tudo o que for desenhado.
+            paint.shader = if (multi) android.graphics.SweepGradient(
+                state.width / 2f, state.height / 2f,
+                IntArray(7) { Color.HSVToColor(floatArrayOf((it % 6) * 60f, 0.82f, 1f)) }, null
+            ).apply {
+                setLocalMatrix(android.graphics.Matrix().apply {
+                    setRotate(rgbPhase, state.width / 2f, state.height / 2f)
+                })
+            } else null
             val maxLen = 34f * d
             val stroke = 2.4f * d
 
@@ -530,7 +538,7 @@ object PcmWaveformOverlay {
                 canvas.drawPath(path, paint)
             }
 
-            if (theme == "LIQUID" || theme == "LIQUID_RGB") {
+            if (theme.startsWith("LIQUID")) {
                 drawLiquid(canvas, d, if (multi) rgbPhase else null, accent)
                 return
             }
@@ -540,9 +548,9 @@ object PcmWaveformOverlay {
                 var previousLen = 0f
                 when (theme) {
                     "SILHOUETTE", "AURORA" -> {
-                        filled(edge, 1f, alpha(if (theme == "AURORA") palette[1] else accent, 70), false)
-                        filled(edge, 0.72f, alpha(if (theme == "AURORA") palette[3] else accent, 110), false)
-                        filled(edge, 0.46f, alpha(if (theme == "AURORA") palette[5] else accent, 220), false)
+                        filled(edge, 1f, alpha(accent, 70), false)
+                        filled(edge, 0.72f, alpha(accent, 110), false)
+                        filled(edge, 0.46f, alpha(accent, 220), false)
                     }
                     "STUDIO" -> filled(edge, 1f, alpha(accent, 220), true)
                     "HILLS" -> {
@@ -551,24 +559,28 @@ object PcmWaveformOverlay {
                     }
                 }
                 edge.forEachIndexed { index, s ->
-                    val c = if (multi) palette[(s.t * (palette.size - 1)).toInt().coerceIn(0, palette.lastIndex)] else accent
+                    val c = accent
                     val v = value(state.level, s.t)
                     val len = v * maxLen
                     // Ponto de repouso, como no vídeo de referência.
                     dot(s, 0f, c, 1.2f * d)
+                    if (theme == "EQUALIZER" || theme == "IMPACT_CAPS") {
+                        val band = (s.t * (BANDS - 1)).toInt().coerceIn(0, BANDS - 1)
+                        val cap = state.caps.pos.getOrNull(band) ?: 0f
+                        if (cap > 0.04f) {
+                            val at = (cap * maxLen + 2.5f * d).coerceAtMost(35f * d)
+                            line(s, at, at + 2.2f * d, c, stroke * 1.4f, Paint.Cap.BUTT)
+                        }
+                    }
                     if (len >= d) when (theme) {
                         "SILHOUETTE", "AURORA", "STUDIO", "HILLS" -> Unit
-                        "EQUALIZER" -> {
+                        "EQUALIZER", "IMPACT_CAPS" -> {
                             var at = 0f
                             while (at < len) { line(s, at, min(at + 3f * d, len), c, stroke * 1.4f, Paint.Cap.BUTT); at += 4.5f * d }
                         }
                         "DOT_MATRIX" -> {
                             var at = 4f * d
                             while (at <= len) { dot(s, at, c, 1.4f * d); at += 4f * d }
-                        }
-                        "IMPACT_CAPS" -> {
-                            line(s, 0f, len, c, stroke * 1.4f)
-                            dot(s, value(state.peak, s.t) * maxLen + 3f * d, Color.WHITE, 1.6f * d)
                         }
                         "NEON" -> {
                             line(s, 0f, len, alpha(c, 65), stroke * 2.8f)
@@ -584,15 +596,15 @@ object PcmWaveformOverlay {
                             line(s, 0f, len * 0.55f, c, stroke)
                         }
                         "WAVE_LINE" -> Unit
-                        "MESH" -> line(s, 0f, len, c, stroke * 0.5f)
+                        "MESH", "MESH_RGB" -> line(s, 0f, len, c, stroke * 0.5f)
                         else -> line(s, 0f, len, c, stroke)
                     }
                     val p = previous
-                    if (p != null && (theme == "WAVE_LINE" || theme == "MESH")) {
+                    if (p != null && (theme == "WAVE_LINE" || theme.startsWith("MESH"))) {
                         val tip = if (theme == "WAVE_LINE" && index % 2 == 0) len * 0.35f else len
                         paint.style = Paint.Style.STROKE
-                        paint.strokeWidth = if (theme == "MESH") d else 2f * d
-                        paint.color = if (theme == "MESH") alpha(c, 130) else c
+                        paint.strokeWidth = if (theme.startsWith("MESH")) d else 2f * d
+                        paint.color = if (theme.startsWith("MESH")) alpha(c, 130) else c
                         canvas.drawLine(p.x + p.nx * previousLen, p.y + p.ny * previousLen, s.x + s.nx * tip, s.y + s.ny * tip, paint)
                         previousLen = tip
                     } else previousLen = len

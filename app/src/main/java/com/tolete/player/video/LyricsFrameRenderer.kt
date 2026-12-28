@@ -237,7 +237,16 @@ class LyricsFrameRenderer(
         canvas.save()
         canvas.scale(scale, scale)
         val idle = com.tolete.player.lyricIdleAt(idleSource, tMs)
-        if (idle == null) drawLyrics(canvas, tMs)
+        val solo = com.tolete.player.backingSoloAt(idleSource, tMs)
+        if (solo >= 0) {
+            setPaintStyle(lyricTypeface, 46f)
+            val text = idleSource[solo].text
+            val wide = fillPaint.measureText(text)
+            val max = (areaCx * 2f) * 0.86f
+            if (wide > max) setPaintStyle(lyricTypeface, 46f * max / wide)
+            strokePaint.strokeWidth = style.borderWidth * 2f * borderScale
+            drawText(canvas, text, areaCx - fillPaint.measureText(text) / 2f, areaCy, primary, 0.9f)
+        } else if (idle == null) drawLyrics(canvas, tMs)
         else fx.drawIdleLine(canvas, width / scale / 2f, areaCy, 48f, idle, tMs, android.graphics.Color.WHITE)
         drawProgress(canvas, tMs)
         canvas.restore()

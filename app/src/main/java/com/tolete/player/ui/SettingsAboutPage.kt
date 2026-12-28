@@ -303,6 +303,19 @@ internal fun AboutPage(onOpenChangelog: () -> Unit = {}, onOpenLicenses: () -> U
 
 internal val changelogEntries = listOf(
    ChangelogEntry(
+        code = "398",
+        version = "1.8.2",
+        changes = listOf(
+            "Backing vocals agora aparecem sozinhos quando ainda não há linha normal ou quando ela já terminou",
+            "Corrigido o parser que encerrava a linha normal assim que o backing vocal entrava",
+            "Equalizador da SeekBar e das bordas com blocos que saltam e caem",
+            "Cada waveform agora pode usar a cor do tema, uma cor escolhida ou o modo multicolorido, sem estilos duplicados",
+            "Removida a explosão do final da animação de intervalo sem letra",
+            "Corrigidas músicas que tocavam por milissegundos, paravam e voltavam ao começar",
+            "Corrigido o menu de waveform do pop-up, que não deixava escolher as últimas opções",
+        )
+    ),
+   ChangelogEntry(
         code = "397",
         version = "1.8.1",
         changes = listOf(

@@ -45,10 +45,15 @@ internal object LyricsSubtitleExporter {
 
     /**
      * Gera ASS com cores, tamanho e contorno configurados no app. As palavras sincronizadas mantêm
-     * o efeito karaoke \kf; os efeitos exclusivos do player (animações e stage effects) não são
+     * o efeito karaoke (\k ou \kf); os efeitos exclusivos do player (animações e stage effects) não são
      * reproduzíveis como estilos de legenda e são omitidos.
      */
-    fun toAss(lines: List<LyricLine>, style: LyricsSubtitleStyle = LyricsSubtitleStyle()): String {
+    fun toAss(
+        lines: List<LyricLine>,
+        style: LyricsSubtitleStyle = LyricsSubtitleStyle(),
+        /** true = \kf (preenchimento progressivo); false = \k (acende a sílaba de uma vez). */
+        progressiveFill: Boolean = true
+    ): String {
         val timed = timedLines(lines)
         if (timed.isEmpty()) return ""
         val fontName = style.fontName.substringAfterLast('/').substringAfterLast(':')
@@ -79,13 +84,13 @@ internal object LyricsSubtitleExporter {
             timed.forEachIndexed { index, event ->
                 val endMs = eventEndMs(timed, index)
                 val hasKaraoke = event.line.words.any { it.timeMs >= 0L && it.text.isNotBlank() }
-                val text = if (hasKaraoke) renderKaraokeText(event.line, endMs) else escapeAssText(displayText(event.line))
+                val text = if (hasKaraoke) renderKaraokeText(event.line, endMs, if (progressiveFill) "kf" else "k") else escapeAssText(displayText(event.line))
                 if (text.isNotBlank()) {
                     append("Dialogue: 0,")
                     append(formatAssTime(event.startMs))
                     append(',')
                     append(formatAssTime(endMs))
-                    append(",Default,,0,0,0,,")
+                    append(",Default,").append(if (event.line.isBackground) "bg" else "").append(",0,0,0,,")
                     appendLine(text)
                 }
             }
@@ -121,7 +126,7 @@ internal object LyricsSubtitleExporter {
         return (naturalEnd ?: nextLineStart ?: (start + 2_500L)).coerceAtLeast(start + 10L)
     }
 
-    private fun renderKaraokeText(line: LyricLine, eventEndMs: Long): String = buildString {
+    private fun renderKaraokeText(line: LyricLine, eventEndMs: Long, tag: String): String = buildString {
         val words = line.words.filter { it.text.isNotBlank() }
         words.forEachIndexed { index, word ->
             val text = escapeAssText(stripLyronTags(word.text))
@@ -131,7 +136,7 @@ internal object LyricsSubtitleExporter {
                 val nextTimedStart = words.drop(index + 1).firstOrNull { it.timeMs > word.timeMs }?.timeMs
                 val end = nextTimedStart ?: word.endMs.takeIf { it > word.timeMs } ?: eventEndMs
                 val durationCs = (toCentiseconds(end) - toCentiseconds(word.timeMs)).coerceAtLeast(0L)
-                append("{\\kf").append(durationCs).append('}')
+                append("{\\").append(tag).append(durationCs).append('}')
             }
             append(text)
         }

@@ -643,13 +643,14 @@ internal fun AppearancePage(
                 modifier = Modifier.padding(bottom = 6.dp)
             )
             Text(
-                "Estilo da waveform no editor de trecho dos vídeos (Retrospectiva e letra em vídeo). " +
-                    "Todos os estilos, exceto Multicolor, usam a cor dominante do tema atual.",
+                "Estilo da waveform no editor de trecho dos vídeos (Retrospectiva e letra em vídeo).",
                 fontSize = 12.sp,
                 color = settingsTextColor(0.45f),
                 modifier = Modifier.padding(bottom = 8.dp)
             )
-            val waveAccent = LocalAppColors.current.accent
+            WaveColorSelector(WaveColors.CLIP, LocalAppColors.current.accent)
+            val clipColor = WaveColors.get(androidx.compose.ui.platform.LocalContext.current, WaveColors.CLIP)
+            val waveAccent = WaveColors.solid(clipColor, LocalAppColors.current.accent)
             WaveformTheme.values().forEach { option ->
                 val selected = waveformTheme == option
                 Row(
@@ -674,6 +675,7 @@ internal fun AppearancePage(
                     WaveformThemePreview(
                         theme = option,
                         accent = waveAccent,
+                        multi = clipColor == WaveColors.MULTI,
                         modifier = Modifier
                             .padding(start = 10.dp)
                             .width(92.dp)

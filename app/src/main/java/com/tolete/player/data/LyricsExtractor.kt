@@ -564,7 +564,9 @@ object LyricsExtractor {
         var nextBackgroundTime: Long? = null
         for (j in index + 1 until lines.size) {
             val other = lines[j]
-            if (nextLineTime == null && other.timeMs > line.timeMs) nextLineTime = other.timeMs
+            if (nextLineTime == null && other.timeMs > line.timeMs && (line.isBackground || !other.isBackground)) {
+                nextLineTime = other.timeMs
+            }
             if (line.isBackground && nextBackgroundTime == null && other.isBackground && other.timeMs > line.timeMs) {
                 nextBackgroundTime = other.timeMs
             }
@@ -572,7 +574,9 @@ object LyricsExtractor {
         }
         if (line.isBackground) {
             val lastTimedWord = line.words.mapNotNull { it.timeMs.takeIf { time -> time >= 0 } }.maxOrNull()
-            val fallbackEnd = ((lastTimedWord ?: line.timeMs).coerceAtLeast(0L)) + 1_500L
+            // Sem tempo por palavra, o backing fica o bastante para ser lido, mesmo sozinho.
+            val fallbackEnd = if (lastTimedWord != null) lastTimedWord + 1_500L
+                else line.timeMs.coerceAtLeast(0L) + (1_500L + line.text.length * 110L).coerceIn(2_500L, 6_000L)
             val inferredEnd = nextBackgroundTime?.let { minOf(fallbackEnd, it) } ?: fallbackEnd
             line.copy(endMs = inferredEnd)
         } else if (line.endMs <= line.timeMs && nextLineTime != null) {
@@ -790,7 +794,9 @@ object LyricsExtractor {
         }
         val ordered = lines.sortedWith(compareBy({ it.timeMs }, { if (it.isBackground) 1 else 0 }))
         return ordered.mapIndexed { index, line ->
-            val nextLineTime = ordered.drop(index + 1).firstOrNull { it.timeMs > line.timeMs }?.timeMs
+            val nextLineTime = ordered.drop(index + 1).firstOrNull {
+                it.timeMs > line.timeMs && (line.isBackground || !it.isBackground)
+            }?.timeMs
             val nextBackgroundTime = if (line.isBackground) {
                 ordered.drop(index + 1).firstOrNull { it.isBackground }?.timeMs
             } else null
@@ -800,7 +806,8 @@ object LyricsExtractor {
             } else null
             val inferredEnd = when {
                 line.isBackground -> {
-                    val desiredEnd = bgFallback ?: line.timeMs + 1_500L
+                    // O fim escrito na própria linha (TTML) vale mais que a estimativa.
+                    val desiredEnd = if (line.endMs > line.timeMs) line.endMs else bgFallback ?: (line.timeMs + 1_500L)
                     nextBackgroundTime?.let { minOf(desiredEnd, it) } ?: desiredEnd
                 }
                 line.endMs > line.timeMs -> line.endMs

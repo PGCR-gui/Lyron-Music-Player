@@ -1050,6 +1050,14 @@ class PlaybackService : MediaSessionService() {
                     super.play()
                     return
                 }
+                // Ao escolher outra música tocando, o áudio novo já começa antes deste comando chegar:
+                // zerar o volume aqui cortava o som depois de alguns milissegundos. Continua do
+                // volume atual (isso também desfaz um fade de pausa em andamento).
+                if (player.playWhenReady) {
+                    super.play()
+                    rampVolume(player, player.volume, 1f, ms)
+                    return
+                }
                 player.volume = 0f
                 super.play()
                 rampVolume(player, 0f, 1f, ms)
@@ -1387,8 +1395,10 @@ class PlaybackService : MediaSessionService() {
                                     .takeIf { it >= 0 }
                             val mainLine = mainIdx?.let { cachedLines[it] }
                             val idle = lyricIdleAt(cachedLines, position)
+                            val solo = backingSoloAt(cachedLines, position) >= 0
+                            val hideMain = idle != null || solo
                             // Letra sem sincronização (nenhuma linha com timestamp): o popup não aparece, nem o expressivo.
-                            if (mainLine == null || (idle == null && mainLine.text.isBlank() && mainLine.stageEffect == com.tolete.player.data.LyricStageEffect.NONE) || cachedLines.none { it.timeMs >= 0L }) {
+                            if ((!solo && (mainLine == null || (idle == null && mainLine.text.isBlank() && mainLine.stageEffect == com.tolete.player.data.LyricStageEffect.NONE))) || cachedLines.none { it.timeMs >= 0L }) {
                                 LyricsPopupOverlay.hide()
                             } else if (
                                 prefs.getBoolean(LyricsPopupOverlay.KEY_EXPRESSIVE, false) &&
@@ -1432,7 +1442,7 @@ class PlaybackService : MediaSessionService() {
                                 LyricsPopupOverlay.updateExpressive(
                                     LyricsPopupOverlay.ExpressiveFrame(
                                         trackKey = id ?: "",
-                                        main = mainLine.takeIf { idle == null },
+                                        main = mainLine.takeIf { !hideMain },
                                         backing = cachedLines.lastOrNull {
                                             it.isBackground && !it.isTranslation && it.timeMs >= 0L && it.timeMs <= position &&
                                                 (it.endMs < 0L || position <= it.endMs + 800L)
@@ -1452,12 +1462,12 @@ class PlaybackService : MediaSessionService() {
                                         borderWidthDp = mainBorderWidth,
                                         backingBorderColor = (coverOv?.first ?: prefs.getInt("lyrics_backing_border_color", mainBorderColor)),
                                         backingBorderWidthDp = (coverOv?.second ?: prefs.getFloat("lyrics_backing_border_width", mainBorderWidth)),
-                                        translation = trLine.takeIf { idle == null && prefs.getBoolean("lyrics_expressive_translation", true) },
+                                        translation = trLine.takeIf { !hideMain && prefs.getBoolean("lyrics_expressive_translation", true) },
                                         translationColor = if (isDyn) prefs.getInt("lyrics_translation_color", 0xFFB0BEC5.toInt()) else themeColors.third,
                                         translationTypeface = LyricsPopupOverlay.resolveTypeface(applicationContext, prefs.getString("lyrics_translation_font_path", null)) ?: mainTf,
                                         translationBorderColor = (coverOv?.first ?: prefs.getInt("lyrics_translation_border_color", mainBorderColor)),
                                         translationBorderWidthDp = (coverOv?.second ?: prefs.getFloat("lyrics_translation_border_width", mainBorderWidth)),
-                                        extraMains = if (idle == null) extraMains else emptyList(),
+                                        extraMains = if (!hideMain) extraMains else emptyList(),
                                         idle = idle
                                     )
                                 )
@@ -1493,7 +1503,7 @@ class PlaybackService : MediaSessionService() {
                             val mainBorderWidth = coverOv?.second ?: prefs.getFloat("lyrics_border_width", 0f)
                             // Efeito de linha inteira em tela cheia atrás da caixa do popup.
                             run {
-                                val sl = mainLine?.takeIf { idle == null && it.stageEffect != com.tolete.player.data.LyricStageEffect.NONE }
+                                val sl = mainLine?.takeIf { !hideMain && it.stageEffect != com.tolete.player.data.LyricStageEffect.NONE }
                                 if (sl != null) {
                                     LyricsPopupOverlay.updateStageFx(
                                         applicationContext, sl.stageEffect, "${sl.timeMs}|${sl.text}",
@@ -1507,9 +1517,9 @@ class PlaybackService : MediaSessionService() {
                             LyricsPopupOverlay.applyChrome(applicationContext)
                             LyricsPopupOverlay.updateFrame(
                                 LyricsPopupOverlay.PopupFrame(
-                                    main = mainLine.takeIf { idle == null },
+                                    main = mainLine.takeIf { !hideMain },
                                     translation = run {
-                                        if (mainIdx == null || idle != null) return@run null
+                                        if (mainIdx == null || hideMain) return@run null
                                         var j = mainIdx + 1
                                         while (j < cachedLines.size && cachedLines[j].isBackground && !cachedLines[j].isTranslation) j++
                                         if (j < cachedLines.size && cachedLines[j].isTranslation) cachedLines[j] else null

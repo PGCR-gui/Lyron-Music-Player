@@ -159,6 +159,7 @@ private fun ClipEditorBody(
     val context = LocalContext.current
     val colors = LocalAppColors.current
     val waveTheme = LocalWaveformTheme.current
+    androidx.compose.runtime.LaunchedEffect(Unit) { WaveColors.load(context, WaveColors.CLIP) }
     val accent = colors.accent
     val onBg = if (colors.isLight) Color(0xFF1B1B1F) else Color.White
     val onAccent = if (accent.luminance() > 0.5f) Color.Black else Color.White
@@ -1078,7 +1079,11 @@ private fun DrawScope.drawWave(
     }
     val selL = (selStart - fromMs).toFloat() / spanMs * size.width
     val selR = (selEnd - fromMs).toFloat() / spanMs * size.width
-    drawWaveAmps(theme, amps, selL, selR, accent, offColor, barW, gap, minH)
+    val waveColor = WaveColors.cached(WaveColors.CLIP)
+    drawWaveAmps(
+        theme, amps, selL, selR, WaveColors.solid(waveColor, accent), offColor, barW, gap, minH,
+        multi = waveColor == WaveColors.MULTI
+    )
 }
 
 private val RULER_STEPS_MS = longArrayOf(250L, 500L, 1_000L, 2_000L, 5_000L, 10_000L, 15_000L, 30_000L, 60_000L)

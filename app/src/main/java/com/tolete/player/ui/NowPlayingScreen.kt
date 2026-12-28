@@ -558,6 +558,8 @@ private fun isMainLineVisible(line: LyricLine, positionMs: Long): Boolean {
 
 private fun computeActiveLineIndices(synced: List<LyricLine>, pos: Long): ActiveLineSet {
     if (synced.isEmpty()) return ActiveLineSet(emptyList(), -1, -1)
+    val solo = com.tolete.player.backingSoloAt(synced, pos)
+    if (solo >= 0) return ActiveLineSet(emptyList(), solo, -1)
     val mains = mutableListOf<Int>()
     var lastBgIdx = -1
     var lastStartedMain = -1
@@ -935,7 +937,33 @@ fun NowPlayingScreen(
             }
         }
     }
-    fun startSubtitleExport(asAss: Boolean) {
+    var pendingAssImport by remember { mutableStateOf<Pair<Track, List<LyricLine>>?>(null) }
+    val assImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        // A faixa é fixada aqui: se a música trocar antes de confirmar, a letra não vai para a errada.
+        val target = track
+        if (uri != null) scope.launch {
+            val lines = withContext(Dispatchers.IO) {
+                try {
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    val utf16 = bytes != null && bytes.size > 1 &&
+                        (bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() ||
+                            bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte())
+                    bytes?.let {
+                        com.tolete.player.data.LyricsAssImporter.parse(
+                            String(it, if (utf16) Charsets.UTF_16 else Charsets.UTF_8)
+                        )
+                    }.orEmpty()
+                } catch (e: Exception) {
+                    Log.e("SubtitleImport", "Falha ao ler o ASS", e)
+                    emptyList()
+                }
+            }
+            if (lines.isEmpty()) {
+                Toast.makeText(context, "Nenhuma fala encontrada nesse arquivo ASS", Toast.LENGTH_LONG).show()
+            } else pendingAssImport = target to lines
+        }
+    }
+    fun startSubtitleExport(asAss: Boolean, progressiveFill: Boolean = true) {
         showSubtitleFormatDialog = false
         scope.launch {
             val extension = if (asAss) "ass" else "srt"
@@ -965,7 +993,7 @@ fun NowPlayingScreen(
                     outlineWidthDp = lyricsBorderWidth
                 )
                 val content = withContext(Dispatchers.Default) {
-                    if (asAss) LyricsSubtitleExporter.toAss(sourceLines, style)
+                    if (asAss) LyricsSubtitleExporter.toAss(sourceLines, style, progressiveFill)
                     else LyricsSubtitleExporter.toSrt(sourceLines, style)
                 }
                 if (content.isBlank()) {
@@ -997,6 +1025,25 @@ fun NowPlayingScreen(
         mutableStateOf(secretPrefs.getString(animatedCoverPrefKey, null))
     }
     var pendingAnimatedCoverPrefKey by remember { mutableStateOf<String?>(null) }
+    // Escolha só desta música: null = segue o álbum; ORIGINAL = capa própria parada; senão, um Uri.
+    val trackCoverPrefKey = remember(track.id) { animatedCoverTrackPreferenceKey(track) }
+    var trackCoverChoice by remember(trackCoverPrefKey) {
+        mutableStateOf(secretPrefs.getString(trackCoverPrefKey, null))
+    }
+    var showAnimatedCoverDialog by remember { mutableStateOf(false) }
+    val effectiveCoverUriText = when (trackCoverChoice) {
+        null -> animatedCoverUriText
+        TRACK_COVER_ORIGINAL -> null
+        else -> trackCoverChoice
+    }
+    fun setTrackCover(value: String?) {
+        val previous = trackCoverChoice?.takeIf { it != TRACK_COVER_ORIGINAL }
+        secretPrefs.edit().apply {
+            if (value == null) remove(trackCoverPrefKey) else putString(trackCoverPrefKey, value)
+        }.apply()
+        trackCoverChoice = value
+        previous?.let { releaseAnimatedCoverPermissionIfUnused(context, Uri.parse(it)) }
+    }
     LaunchedEffect(animatedCoverPrefKey) {
         if (!secretPrefs.contains(animatedCoverPrefKey)) {
             val legacyUri = secretPrefs.getString("secret_animated_cover_uri", null)
@@ -1012,7 +1059,13 @@ fun NowPlayingScreen(
             pendingAnimatedCoverPrefKey = null
         } else scope.launch {
             val targetPrefKey = pendingAnimatedCoverPrefKey ?: animatedCoverPrefKey
-            val validationError = withContext(Dispatchers.IO) { validateAnimatedCover(context, uri) }
+            // A capa de single (só desta música) também pode ser uma imagem parada.
+            val forTrack = targetPrefKey.startsWith(TRACK_COVER_PREFIX)
+            val validationError = withContext(Dispatchers.IO) {
+                val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
+                if (forTrack && mime.startsWith("image/") && mime != "image/gif") null
+                else validateAnimatedCover(context, uri)
+            }
             if (validationError != null) {
                 Toast.makeText(context, validationError, Toast.LENGTH_LONG).show()
                 pendingAnimatedCoverPrefKey = null
@@ -1023,6 +1076,7 @@ fun NowPlayingScreen(
                 } catch (_: Exception) { }
                 secretPrefs.edit().putString(targetPrefKey, uri.toString()).apply()
                 if (targetPrefKey == animatedCoverPrefKey) animatedCoverUriText = uri.toString()
+                if (targetPrefKey == trackCoverPrefKey) trackCoverChoice = uri.toString()
                 pendingAnimatedCoverPrefKey = null
                 if (previousUri != null && previousUri != uri) {
                     releaseAnimatedCoverPermissionIfUnused(context, previousUri)
@@ -1300,9 +1354,10 @@ fun NowPlayingScreen(
     }
     // Se o player ainda estiver antes do primeiro timestamp (ou só houver backing/tradução
     // ativa), não deixe o painel parecer sem letra: mostre a próxima linha principal disponível.
-    val visibleMainLines = remember(activeMainLines, synced) {
+    val visibleMainLines = remember(activeMainLines, synced, activeSet) {
         activeMainLines.ifEmpty {
-            listOfNotNull(synced.firstOrNull {
+            // Backing sozinho: não puxa a próxima linha principal para a tela.
+            if (activeSet.bgIdx >= 0) emptyList() else listOfNotNull(synced.firstOrNull {
                 !it.isBackground && !it.isTranslation && it.text.isNotBlank()
             })
         }
@@ -1455,16 +1510,10 @@ fun NowPlayingScreen(
                         SecretFeatureRegistry.unlocked(context).forEach { feature ->
                             when (feature) {
                                 SecretFeature.ANIMATED_COVER -> LensMenuItem(
-                                    text = {
-                                        Text(
-                                            if (animatedCoverUriText == null) feature.menuLabel else "Trocar capa animada",
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    },
+                                    text = { Text(feature.menuLabel, color = MaterialTheme.colorScheme.onSurface) },
                                     onClick = {
                                         showMenu = false
-                                        pendingAnimatedCoverPrefKey = animatedCoverPrefKey
-                                        animatedCoverPicker.launch(arrayOf("video/*", "image/gif"))
+                                        showAnimatedCoverDialog = true
                                     }
                                 )
                                 SecretFeature.LRC_TO_ASS -> LensMenuItem(
@@ -1475,18 +1524,6 @@ fun NowPlayingScreen(
                                     }
                                 )
                             }
-                        }
-                        if (animatedCoverUriText != null) {
-                            LensMenuItem(
-                                text = { Text("Remover capa animada", color = MaterialTheme.colorScheme.onSurface) },
-                                onClick = {
-                                    showMenu = false
-                                    val previousUri = animatedCoverUriText?.let(Uri::parse)
-                                    secretPrefs.edit().remove(animatedCoverPrefKey).apply()
-                                    animatedCoverUriText = null
-                                    if (previousUri != null) releaseAnimatedCoverPermissionIfUnused(context, previousUri)
-                                }
-                            )
                         }
                         LensMenuItem(
                             text = { Text("Compartilhar música", color = MaterialTheme.colorScheme.onSurface) },
@@ -1915,7 +1952,7 @@ fun NowPlayingScreen(
                                 modifier = Modifier.shadow(24.dp, RoundedCornerShape(20.dp))
                             )
                         }
-                        animatedCoverUriText?.let { uriText ->
+                        effectiveCoverUriText?.let { uriText ->
                             AnimatedCoverMedia(
                                 uri = Uri.parse(uriText),
                                 isPlaying = isPlaying,
@@ -2286,6 +2323,7 @@ fun NowPlayingScreen(
                 style = seekBarStyle,
                 isPlaying = isPlaying,
                 peaks = effectivePeaks,
+                peaksAreLive = liveWaveActive,
                 peaksFailed = effectivePeaksFailed,
                 waveformTheme = seekWaveformTheme,
                 durationMs = duration,
@@ -2866,7 +2904,7 @@ fun NowPlayingScreen(
         if (showSubtitleFormatDialog) {
             AppAlertDialog(
                 onDismissRequest = { showSubtitleFormatDialog = false },
-                title = { Text("Exportar letra como legenda de vídeo") },
+                title = { Text("Legenda de vídeo") },
                 text = {
                     Text(
                         "SRT: legenda simples por linha, com a cor principal configurada quando o player aceitar marcação de cor.\n\n" +
@@ -2876,12 +2914,112 @@ fun NowPlayingScreen(
                 confirmButton = {
                     Column {
                         TextButton(onClick = { startSubtitleExport(asAss = false) }) { Text("Exportar SRT") }
-                        TextButton(onClick = { startSubtitleExport(asAss = true) }) { Text("Exportar ASS com karaoke") }
+                        TextButton(onClick = { startSubtitleExport(asAss = true, progressiveFill = false) }) {
+                            Text("Exportar ASS com \\k (sílaba acende de uma vez)")
+                        }
+                        TextButton(onClick = { startSubtitleExport(asAss = true, progressiveFill = true) }) {
+                            Text("Exportar ASS com \\kf (preenchimento gradual)")
+                        }
+                        TextButton(onClick = {
+                            showSubtitleFormatDialog = false
+                            assImportLauncher.launch(arrayOf("*/*"))
+                        }) { Text("Importar ASS como letra") }
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { showSubtitleFormatDialog = false }) { Text("Cancelar") }
                 }
+            )
+        }
+
+        if (showAnimatedCoverDialog) {
+            fun pick(key: String, types: Array<String>) {
+                showAnimatedCoverDialog = false
+                pendingAnimatedCoverPrefKey = key
+                animatedCoverPicker.launch(types)
+            }
+            AppAlertDialog(
+                onDismissRequest = { showAnimatedCoverDialog = false },
+                title = { Text("Capa animada") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Text("Álbum (padrão das músicas)", fontWeight = FontWeight.SemiBold)
+                        TextButton(onClick = { pick(animatedCoverPrefKey, arrayOf("video/*", "image/gif")) }) {
+                            Text(if (animatedCoverUriText == null) "Escolher vídeo ou GIF" else "Trocar vídeo ou GIF")
+                        }
+                        if (animatedCoverUriText != null) {
+                            TextButton(onClick = {
+                                showAnimatedCoverDialog = false
+                                val previous = animatedCoverUriText
+                                secretPrefs.edit().remove(animatedCoverPrefKey).apply()
+                                animatedCoverUriText = null
+                                previous?.let { releaseAnimatedCoverPermissionIfUnused(context, Uri.parse(it)) }
+                            }) { Text("Remover a capa animada do álbum") }
+                        }
+                        Text(
+                            "Só esta música: " + when (trackCoverChoice) {
+                                null -> "segue o álbum"
+                                TRACK_COVER_ORIGINAL -> "capa original, sem animação"
+                                else -> "capa de single própria"
+                            },
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 10.dp)
+                        )
+                        TextButton(onClick = { pick(trackCoverPrefKey, arrayOf("image/*", "video/*")) }) {
+                            Text("Escolher capa de single (imagem, GIF ou vídeo)")
+                        }
+                        if (trackCoverChoice != TRACK_COVER_ORIGINAL) {
+                            TextButton(onClick = {
+                                showAnimatedCoverDialog = false
+                                setTrackCover(TRACK_COVER_ORIGINAL)
+                            }) { Text("Usar a capa original desta música") }
+                        }
+                        if (trackCoverChoice != null) {
+                            TextButton(onClick = {
+                                showAnimatedCoverDialog = false
+                                setTrackCover(null)
+                            }) { Text("Voltar a seguir o álbum") }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = { TextButton(onClick = { showAnimatedCoverDialog = false }) { Text("Fechar") } }
+            )
+        }
+
+        pendingAssImport?.let { (target, lines) ->
+            AppAlertDialog(
+                onDismissRequest = { pendingAssImport = null },
+                title = { Text("Importar letra do ASS") },
+                text = {
+                    Text(
+                        "${lines.size} linhas encontradas. Elas substituem a letra salva de " +
+                            "\"${target.title}\"."
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        pendingAssImport = null
+                        scope.launch {
+                            val saved = withContext(Dispatchers.IO) {
+                                // Mantém a marca d'água que a letra já tinha.
+                                val credit = com.tolete.player.data.LyricsCredit.forEdit(context, target.id, null)
+                                LyricsEmbedder.save(
+                                    context, target, lines, LyricsEmbedder.Target.LRC_FILE, credit = credit
+                                ) || LyricsEmbedder.save(
+                                    context, target, lines, LyricsEmbedder.Target.EMBEDDED, credit = credit
+                                )
+                            }
+                            Toast.makeText(
+                                context,
+                                if (saved) "Letra importada"
+                                else "Não foi possível salvar: ${LyricsEmbedder.lastError ?: "erro desconhecido"}",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }) { Text("Substituir") }
+                },
+                dismissButton = { TextButton(onClick = { pendingAssImport = null }) { Text("Cancelar") } }
             )
         }
 
@@ -3532,6 +3670,7 @@ private fun SeekBar(
     peaks: FloatArray? = null,
     peaksFailed: Boolean = false,
     waveformTheme: WaveformTheme = WaveformTheme.BARS,
+    peaksAreLive: Boolean = false,
     durationMs: Long = 0L,
     onRequestExactJump: () -> Unit = {},
     onDrag: (Float) -> Unit,
@@ -3609,14 +3748,19 @@ private fun SeekBar(
     val waveAmps = remember(peaks, waveCols, isWaveform) {
         if (isWaveform) buildSeekAmps(peaks, waveCols) else FloatArray(0)
     }
-    // RGB girando a cada 4 s; o líquido fixo também precisa de quadros para ondular.
-    val rgbPhase: androidx.compose.runtime.State<Float>? =
-        if (isWaveform && (waveformTheme.isRgb || waveformTheme == WaveformTheme.LIQUID)) {
-            rememberInfiniteTransition(label = "seekRgb").animateFloat(
+    val waveContext = LocalContext.current
+    val waveColor = if (isWaveform) WaveColors.get(waveContext, WaveColors.SEEK) else WaveColors.DEFAULT
+    val waveMulti = waveColor == WaveColors.MULTI
+    val waveCaps = remember { com.tolete.player.LedCaps() }
+    // Quadros contínuos para o que se mexe sozinho: multicolor, líquido e as peças do equalizador.
+    val waveTick: androidx.compose.runtime.State<Float>? =
+        if (isWaveform && (waveMulti || waveformTheme == WaveformTheme.LIQUID ||
+                waveformTheme == WaveformTheme.EQUALIZER)) {
+            rememberInfiniteTransition(label = "seekWave").animateFloat(
                 initialValue = 0f,
-                targetValue = 360f,
+                targetValue = 1f,
                 animationSpec = infiniteRepeatable(tween(durationMillis = 4000, easing = LinearEasing)),
-                label = "seekRgbPhase"
+                label = "seekWaveTick"
             )
         } else null
 
@@ -3921,13 +4065,22 @@ private fun SeekBar(
                     // distribui as colunas por toda a largura: o fim da waveform coincide com o fim da barra
                     val gapPx = (size.width / cols - barW).coerceAtLeast(0.5f)
                     val pulse = loadPulse?.value ?: 1f
-                    val phase = rgbPhase?.value ?: 0f
+                    waveTick?.value // lido aqui para redesenhar a cada quadro
+                    if (waveformTheme == WaveformTheme.EQUALIZER) {
+                        val colW = barW + gapPx
+                        waveCaps.step(waveAmps.size, android.os.SystemClock.uptimeMillis()) { i ->
+                            // Faixa estática: a barra "sobe" quando a reprodução passa por ela.
+                            if (peaksAreLive || i * colW + barW / 2f <= progW) waveAmps[i] else 0f
+                        }
+                    }
                     drawWaveAmps(
                         theme = waveformTheme,
                         amps = waveAmps,
                         selL = 0f,
                         selR = progW,
-                        accent = if (waveformTheme.isRgb) rgbShift(accentColor, phase) else accentColor,
+                        accent = WaveColors.solid(waveColor, accentColor),
+                        multi = waveMulti,
+                        caps = if (waveformTheme == WaveformTheme.EQUALIZER) waveCaps else null,
                         offColor = Color.White.copy(alpha = 0.28f * pulse),
                         barW = barW,
                         gap = gapPx,
@@ -5206,7 +5359,9 @@ internal fun FullscreenLyrics(
                 it >= 0 && isBackingLineVisible(lyrics[it], position) && overlapsMain(it)
             } ?: -1
             val tr = if (main >= 0) pairedTranslationIndex(lyrics, main) else -1
-            Triple(main, bg, tr)
+            val solo = com.tolete.player.backingSoloAt(lyrics, position)
+            // Sozinho, o backing vira a linha em destaque (e a lista rola até ele).
+            if (solo >= 0) Triple(solo, solo, -1) else Triple(main, bg, tr)
         }
     }
     val idlePainter = remember { com.tolete.player.LyricFxPainter() }

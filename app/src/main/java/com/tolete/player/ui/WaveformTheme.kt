@@ -41,8 +41,7 @@ import kotlin.math.sin
 enum class WaveformTheme(val label: String, val description: String) {
     BARS("Barras", "Barras na cor de destaque do tema (padrão)."),
     EQUALIZER("Equalizador", "Blocos empilhados estilo analisador de espectro (LED), na cor do tema."),
-    IMPACT_CAPS("Impacto multicolorido", "Barras altas em cores derivadas do tema, com marcadores retangulares de pico."),
-    MULTICOLOR("Multicolor", "Linhas finas em degradê derivado da cor de destaque do tema."),
+    MULTICOLOR("Linhas finas", "Linhas finas arredondadas com brilho suave."),
     SILHOUETTE("Silhueta", "Silhueta suave em camadas, na cor dominante do tema."),
     MESH("Malha", "Fitas entrelaçadas de linhas finas, na cor dominante do tema."),
     SPIKES("Pulso", "Linhas verticais finas e densas, com núcleo mais claro, na cor do tema."),
@@ -54,17 +53,18 @@ enum class WaveformTheme(val label: String, val description: String) {
     AURORA("Aurora", "Ondas preenchidas em camadas e gradiente derivado da cor do tema."),
     DOT_MATRIX("Matriz de pontos", "Pontos espelhados com cores derivadas da cor do tema."),
     NEON("Neon", "Picos luminosos em degradê baseado na cor de destaque do tema."),
-    LIQUID("Líquido", "Superfície líquida com ondas e gotas, na cor de destaque do tema."),
-    LIQUID_RGB("Líquido RGB", "Superfície líquida com as cores em movimento.");
+    LIQUID("Líquido", "Superfície líquida com ondas e gotas, na cor de destaque do tema.");
 
-    /** Temas multicoloridos: as cores ficam girando, como um RGB de computador. */
-    val isRgb: Boolean
-        get() = this == MULTICOLOR || this == IMPACT_CAPS || this == DOT_MATRIX || this == AURORA ||
-            this == NEON || this == LIQUID_RGB
 
     companion object {
         fun fromName(name: String?): WaveformTheme =
-            values().firstOrNull { it.name == name } ?: BARS
+            when (name) {
+                // Antigas variantes coloridas: agora a cor é escolhida à parte.
+                "IMPACT_CAPS" -> EQUALIZER
+                "MESH_RGB" -> MESH
+                "LIQUID_RGB" -> LIQUID
+                else -> values().firstOrNull { it.name == name } ?: BARS
+            }
     }
 }
 
@@ -102,13 +102,58 @@ internal fun DrawScope.drawWaveAmps(
     offColor: Color,
     barW: Float,
     gap: Float,
-    minH: Float
+    minH: Float,
+    multi: Boolean = false,
+    caps: com.tolete.player.LedCaps? = null
 ) {
     if (amps.isEmpty()) return
+    if (!multi) {
+        drawWaveShape(theme, amps, selL, selR, accent, offColor, barW, gap, minH, caps)
+        return
+    }
+    // Multicolor: a parte selecionada é desenhada em branco numa camada e tingida com o arco-íris
+    // em movimento; o resto sai como sempre.
+    val top = -size.height
+    val bottom = size.height * 2f
+    val from = selL.coerceIn(0f, size.width)
+    val to = selR.coerceIn(from, size.width)
+    fun shape(color: Color) = drawWaveShape(theme, amps, selL, selR, color, offColor, barW, gap, minH, caps)
+    if (from > 0f) clipRect(-size.width, top, from, bottom) { shape(accent) }
+    if (to < size.width) clipRect(to, top, size.width * 2f, bottom) { shape(accent) }
+    if (to <= from) return
+    val phase = (android.os.SystemClock.uptimeMillis() % 4000L) * 0.09f
+    val rainbow = androidx.compose.ui.graphics.Brush.horizontalGradient(
+        List(7) { Color.hsv((it * 60f + phase) % 360f, 0.82f, 1f) }, startX = 0f, endX = size.width
+    )
+    clipRect(from, top, to, bottom) {
+        val canvas = drawContext.canvas
+        canvas.saveLayer(
+            androidx.compose.ui.geometry.Rect(0f, top, size.width, bottom), androidx.compose.ui.graphics.Paint()
+        )
+        shape(Color.White)
+        drawRect(
+            rainbow, topLeft = Offset(0f, top), size = Size(size.width, bottom - top),
+            blendMode = androidx.compose.ui.graphics.BlendMode.SrcIn
+        )
+        canvas.restore()
+    }
+}
+
+private fun DrawScope.drawWaveShape(
+    theme: WaveformTheme,
+    amps: FloatArray,
+    selL: Float,
+    selR: Float,
+    accent: Color,
+    offColor: Color,
+    barW: Float,
+    gap: Float,
+    minH: Float,
+    caps: com.tolete.player.LedCaps?
+) {
     when (theme) {
         WaveformTheme.BARS -> drawBarsTheme(amps, selL, selR, accent, offColor, barW, gap, minH)
-        WaveformTheme.EQUALIZER -> drawEqualizerTheme(amps, selL, selR, accent, offColor, barW, gap, minH)
-        WaveformTheme.IMPACT_CAPS -> drawImpactCapsTheme(amps, selL, selR, accent, offColor, barW, gap, minH)
+        WaveformTheme.EQUALIZER -> drawEqualizerTheme(amps, selL, selR, accent, offColor, barW, gap, minH, caps)
         WaveformTheme.MULTICOLOR -> drawMulticolorTheme(amps, selL, selR, accent, offColor, barW, gap, minH)
         WaveformTheme.SILHOUETTE -> drawSilhouetteTheme(amps, selL, selR, accent, offColor)
         WaveformTheme.MESH -> drawMeshTheme(amps, selL, selR, accent, offColor)
@@ -122,41 +167,16 @@ internal fun DrawScope.drawWaveAmps(
         WaveformTheme.DOT_MATRIX -> drawDotMatrixTheme(amps, selL, selR, accent, offColor)
         WaveformTheme.NEON -> drawNeonTheme(amps, selL, selR, accent, offColor, barW, gap, minH)
         WaveformTheme.LIQUID -> drawLiquidTheme(amps, selL, selR, accent, offColor, rgb = false)
-        WaveformTheme.LIQUID_RGB -> drawLiquidTheme(amps, selL, selR, accent, offColor, rgb = true)
     }
 }
 
-/** Paleta análoga/triádica que conserva a identidade cromática do accent atual. */
-private fun themeColorAt(accent: Color, t: Float): Color {
-    val r = accent.red
-    val g = accent.green
-    val b = accent.blue
-    val hi = max(r, max(g, b))
-    val lo = min(r, min(g, b))
-    val d = hi - lo
-    var hue = when {
-        d <= 0.0001f -> 0f
-        hi == r -> 60f * (((g - b) / d) % 6f)
-        hi == g -> 60f * ((b - r) / d + 2f)
-        else -> 60f * ((r - g) / d + 4f)
-    }
-    if (hue < 0f) hue += 360f
-    val saturation = (if (hi <= 0.0001f) 0.72f else d / hi).coerceIn(0.58f, 0.92f)
-    val value = max(hi, 0.88f)
-    return Color.hsv((hue + 300f * t.coerceIn(0f, 1f)) % 360f, saturation, value, accent.alpha)
-}
+/** Cada estilo desenha numa cor só; o multicolor é aplicado por cima, em [drawWaveAmps]. */
+private fun themeColorAt(accent: Color, @Suppress("UNUSED_PARAMETER") t: Float): Color = accent
 
 private fun themeGradient(accent: Color, alpha: Float = 1f) =
     androidx.compose.ui.graphics.Brush.horizontalGradient(
         colors = List(7) { i -> themeColorAt(accent, i / 6f).copy(alpha = alpha) }
     )
-
-/** Gira o matiz do accent; a saturação mínima garante cor mesmo com accent branco ou cinza. */
-internal fun rgbShift(accent: Color, degrees: Float): Color {
-    val hsv = FloatArray(3)
-    android.graphics.Color.colorToHSV(accent.toArgb(), hsv)
-    return Color.hsv((hsv[0] + degrees) % 360f, max(0.7f, hsv[1]), max(0.9f, hsv[2]), accent.alpha)
-}
 
 /** Líquido: duas camadas com superfície ondulando no tempo, brilho e gotas nos picos. */
 private fun DrawScope.drawLiquidTheme(
@@ -286,22 +306,6 @@ private fun DrawScope.drawNeonTheme(
     }
 }
 
-private fun DrawScope.drawImpactCapsTheme(amps: FloatArray, selL: Float, selR: Float, accent: Color, off: Color, barW: Float, gap: Float, minH: Float) {
-    val mid = size.height * 0.78f
-    val step = barW + gap
-    for (i in amps.indices) {
-        val x = i * step
-        val a = amps[i].coerceIn(0f, 1f)
-        val h = max(minH, a * size.height * 1.05f)
-        val color = if (x in selL..selR) themeColorAt(accent, i.toFloat() / amps.size.coerceAtLeast(1)) else off
-        drawRoundRect(color, topLeft = Offset(x, mid - h), size = Size(barW, h), cornerRadius = CornerRadius(barW * .45f))
-        val capH = max(2.dp.toPx(), barW * .8f)
-        drawRoundRect(color.copy(alpha = if (x in selL..selR) 1f else 0.55f),
-            topLeft = Offset(x - barW * .08f, mid - h - capH * 0.65f),
-            size = Size(barW * 1.16f, capH), cornerRadius = CornerRadius(capH * .15f))
-    }
-}
-
 private fun DrawScope.drawBarsTheme(
     amps: FloatArray, selL: Float, selR: Float, accent: Color, off: Color,
     barW: Float, gap: Float, minH: Float
@@ -326,7 +330,7 @@ private fun DrawScope.drawBarsTheme(
  */
 private fun DrawScope.drawEqualizerTheme(
     amps: FloatArray, selL: Float, selR: Float, accent: Color, off: Color,
-    barW: Float, gap: Float, minH: Float
+    barW: Float, gap: Float, minH: Float, caps: com.tolete.player.LedCaps? = null
 ) {
     val colW = barW + gap
     val hMax = size.height * AMP_SCALE
@@ -359,6 +363,17 @@ private fun DrawScope.drawEqualizerTheme(
             )
             remaining -= step
             y -= step
+        }
+        // Peça jogada para cima quando a barra sobe.
+        val cap = caps?.pos?.getOrNull(i) ?: 0f
+        if (cap > 0.03f) {
+            val capH = (block * 0.6f).coerceAtLeast(2.dp.toPx())
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(x, size.height - cap * hMax - capH - 2.dp.toPx()),
+                size = Size(block, capH),
+                cornerRadius = CornerRadius(block * 0.18f)
+            )
         }
     }
 }
@@ -458,7 +473,7 @@ private fun DrawScope.drawSilhouetteTheme(
 }
 
 private fun DrawScope.drawMeshTheme(
-    amps: FloatArray, selL: Float, selR: Float, accent: Color, off: Color
+    amps: FloatArray, selL: Float, selR: Float, accent: Color, off: Color, rgb: Boolean = false
 ) {
     val w = size.width
     val h = size.height
@@ -501,9 +516,11 @@ private fun DrawScope.drawMeshTheme(
     splitBySelection(
         selL, selR,
         drawIn = {
-            for (r in ribbons) drawPath(r, lineColor.copy(alpha = 0.50f), style = Stroke(width = thin))
-            drawPath(top, lineColor.copy(alpha = 0.95f), style = Stroke(width = rim))
-            drawPath(bottom, lineColor.copy(alpha = 0.95f), style = Stroke(width = rim))
+            fun brush(alpha: Float) =
+                if (rgb) themeGradient(accent, alpha) else androidx.compose.ui.graphics.SolidColor(lineColor.copy(alpha = alpha))
+            for (r in ribbons) drawPath(r, brush(if (rgb) 0.65f else 0.50f), style = Stroke(width = thin))
+            drawPath(top, brush(0.95f), style = Stroke(width = rim))
+            drawPath(bottom, brush(0.95f), style = Stroke(width = rim))
         },
         drawOut = {
             val a = off.alpha.coerceIn(0f, 1f)
@@ -856,7 +873,9 @@ private fun sampleAmps(count: Int): FloatArray = FloatArray(count) { i ->
 
 /** Prévia pequena do estilo [theme] (toda a região "selecionada"), para a tela de aparência. */
 @Composable
-internal fun WaveformThemePreview(theme: WaveformTheme, accent: Color, modifier: Modifier = Modifier) {
+internal fun WaveformThemePreview(
+    theme: WaveformTheme, accent: Color, modifier: Modifier = Modifier, multi: Boolean = false
+) {
     Box(modifier) {
         Canvas(Modifier.fillMaxSize()) {
             val barW = 2.dp.toPx()
@@ -872,7 +891,8 @@ internal fun WaveformThemePreview(theme: WaveformTheme, accent: Color, modifier:
                 offColor = Color.White.copy(alpha = 0.3f),
                 barW = barW,
                 gap = gap,
-                minH = 2.dp.toPx()
+                minH = 2.dp.toPx(),
+                multi = multi
             )
         }
     }
