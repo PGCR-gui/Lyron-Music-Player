@@ -74,6 +74,13 @@ object MenuVisualConfig {
 
 val LocalMenuVisualStyle = compositionLocalOf { MenuVisualConfig.style }
 val LocalGlassBackdrop = compositionLocalOf<GraphicsLayer?> { null }
+
+/** Captura de uma tela para os menus de vidro abertos sobre ela; só grava enquanto há menu. */
+internal class MenuCapture(val layer: GraphicsLayer) {
+    var origin by androidx.compose.runtime.mutableStateOf(Offset.Zero)
+    var active by androidx.compose.runtime.mutableStateOf(false)
+}
+internal val LocalMenuCapture = compositionLocalOf<MenuCapture?> { null }
 val LocalGlassBackdropOrigin = compositionLocalOf { Offset.Zero }
 
 /**

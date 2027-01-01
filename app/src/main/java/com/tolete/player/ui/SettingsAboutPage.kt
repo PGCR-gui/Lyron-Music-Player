@@ -303,6 +303,26 @@ internal fun AboutPage(onOpenChangelog: () -> Unit = {}, onOpenLicenses: () -> U
 
 internal val changelogEntries = listOf(
    ChangelogEntry(
+        code = "400",
+        version = "2.0",
+        changes = listOf(
+            "Agora dá para transmitir para Chromecast enviando o arquivo original; DSF e áudio acima de 96 kHz são convertidos para até 96 kHz/24 bits",
+            "Corrigido o botão de correção automática de tempos do editor, que deslocava linhas para o lugar errado",
+            "O ajuste global de tempo do editor agora move também os tempos finais de linhas e palavras",
+            "Corrigidas linhas de tradução que perdiam o tempo ao salvar no editor",
+            "Corrigidas músicas duplicadas na biblioteca e registros de arquivos movidos",
+            "Música aberta por fora do app agora é reconhecida na biblioteca, com o caminho real do arquivo",
+            "Nova animação de letra: Balão {bal}",
+            "A TV mostra o nome do app e os dados técnicos da música no Chromecast, e a letra com o receptor próprio",
+            "Novo app Lyron TV para Android TV e Google TV, com capa, dados técnicos, karaokê, backing vocals, tempo da música e controle remoto, sem cadastro no Google",
+            "O gerenciador de arquivos agora acessa cartões SD e armazenamentos USB",
+            "Corrigida a linha anterior que reaparecia por um instante depois do backing vocal",
+            "Os menus de waveform do pop-up agora seguem o visual de vidro do app",
+            "Função de download de capas animadas",
+            "Novo app: Lyron Toolbox, focado em converter músicas e baixar capas animadas (ainda em desenvolvimento)",
+        )
+    ),
+   ChangelogEntry(
         code = "398",
         version = "1.8.2",
         changes = listOf(

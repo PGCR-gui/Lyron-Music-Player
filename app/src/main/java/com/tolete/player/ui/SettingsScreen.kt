@@ -1,5 +1,9 @@
 package com.tolete.player.ui
 
+import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.draw.drawWithContent
 import kotlin.math.roundToInt
 import android.content.Intent
 import android.content.Context
@@ -318,7 +322,22 @@ fun SettingsScreen(
         appSkin == MusicViewModel.AppSkin.NYXT ||
         appSkin == MusicViewModel.AppSkin.IPOD
     val pm = LocalPm.current
-    Box(Modifier.fillMaxSize().background(if (usesFlatSkinSettings) pm.bg else Color.Transparent)) {
+    // Fundo que os menus de vidro desta tela enxergam (a tela inicial fica pausada por baixo).
+    val menuLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
+    val menuCapture = remember(menuLayer) { MenuCapture(menuLayer) }
+    androidx.compose.runtime.CompositionLocalProvider(LocalMenuCapture provides menuCapture) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { menuCapture.origin = it.positionOnScreen() }
+            .drawWithContent {
+                if (menuCapture.active) {
+                    menuCapture.layer.record { this@drawWithContent.drawContent() }
+                    drawLayer(menuCapture.layer)
+                } else drawContent()
+            }
+            .background(if (usesFlatSkinSettings) pm.bg else Color.Transparent)
+    ) {
         // As skins Play Música, Maçã de Newton e NyxT usam superfícies planas com as próprias paletas.
         if (usesFlatSkinSettings) {
             Box(Modifier.fillMaxSize().background(pm.bg))
@@ -649,6 +668,7 @@ fun SettingsScreen(
         }
         } // AnimatedContent
         } // Column
+    }
     } // outer Box
 }
 

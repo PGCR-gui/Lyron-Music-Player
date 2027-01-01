@@ -224,9 +224,10 @@ fun LyricsEditorScreen(
                 add(EditableLine(timeMs = -1L, text = ""))
             } else {
                 // Agrupa traduções: linhas isTranslation ficam como translationText da linha principal anterior
+                val ordered = placeTranslationsAfterTheirLines(normalizedInitialLines)
                 var i = 0
-                while (i < normalizedInitialLines.size) {
-                    val src = normalizedInitialLines[i]
+                while (i < ordered.size) {
+                    val src = ordered[i]
                     if (src.isTranslation) {
                         // Tradução solta — trata como linha normal marcada
                         val words = src.words.map {
@@ -250,9 +251,9 @@ fun LyricsEditorScreen(
                     }
                     var trText = ""
                     var trWords = emptyList<EditableWord>()
-                    if (i + 1 < normalizedInitialLines.size && normalizedInitialLines[i + 1].isTranslation) {
-                        trText = normalizedInitialLines[i + 1].text
-                        trWords = normalizedInitialLines[i + 1].words.map {
+                    if (i + 1 < ordered.size && ordered[i + 1].isTranslation) {
+                        trText = ordered[i + 1].text
+                        trWords = ordered[i + 1].words.map {
                             EditableWord(timeMs = it.timeMs, text = it.text, isSyllable = it.isSyllable, animation = it.animation, endMs = it.endMs)
                         }
                         i++ // consome a tradução
@@ -762,6 +763,7 @@ fun LyricsEditorScreen(
         }
         val aligned = alignLinesByText(oldMain.map { it.text.trim() }, newMainTexts.map { it.trim() })
         val usedOld = aligned.filter { it >= 0 }.toMutableSet()
+        val translated = HashSet<Long>()
         parts.forEach { rawPart ->
             var sourcePart = rawPart.trimStart()
             var startsWithTranslation = false
@@ -792,7 +794,7 @@ fun LyricsEditorScreen(
             val (part, parsedWords) = decodeTaggedText(sourcePart)
             if (startsWithTranslation) {
                 val previous = rebuilt.lastOrNull()
-                if (previous != null && !previous.isTranslation) {
+                if (previous != null && !previous.isTranslation && translated.add(previous.id)) {
                     val words = if (parsedWords.isNotEmpty()) mergeWordAnnotations(parsedWords, previous.translationWords)
                     else previous.translationWords.map { it.copy(animation = LyricAnimation.NONE) }
                     rebuilt[rebuilt.lastIndex] = previous.copy(
@@ -800,9 +802,11 @@ fun LyricsEditorScreen(
                         translationWords = words
                     )
                 } else {
+                    // Segunda tradução (ex.: romaji) ou tradução solta: herda o tempo da linha dela.
+                    val owner = rebuilt.lastOrNull { !it.isTranslation }
                     rebuilt.add(
                         EditableLine(
-                            timeMs = -1L,
+                            timeMs = owner?.startMs() ?: -1L,
                             text = part.trim(),
                             words = parsedWords,
                             isTranslation = true,
@@ -1099,8 +1103,15 @@ fun LyricsEditorScreen(
                             val text = adjusted.text.trim().ifBlank {
                                 words.joinToString("") { w -> if (w.isSyllable) w.text else " " + w.text }.trim()
                             }
+                            // Tradução solta sem tempo herda o da linha anterior.
+                            val lineTime = if (adjusted.isTranslation && adjusted.timeMs < 0L) {
+                                out.lastOrNull { !it.isTranslation }?.let { main ->
+                                    if (main.timeMs >= 0L) main.timeMs
+                                    else main.words.firstOrNull { it.timeMs >= 0L }?.timeMs
+                                } ?: -1L
+                            } else adjusted.timeMs
                             out += LyricLine(
-                                timeMs = adjusted.timeMs,
+                                timeMs = lineTime,
                                 text = text,
                                 words = words,
                                 endMs = adjusted.endMs,
@@ -1131,7 +1142,8 @@ fun LyricsEditorScreen(
                                         .trim()
                                 }
                                 out += LyricLine(
-                                    timeMs = adjusted.timeMs,
+                                    // Linha com tempo só nas palavras também passa o início à tradução.
+                                    timeMs = adjusted.startMs(),
                                     text = trText,
                                     words = translationWords,
                                     isTranslation = true
@@ -1281,14 +1293,18 @@ fun LyricsEditorScreen(
                         onClick = {
                             val delta = offsetMs.toLongOrNull() ?: 0L
                             if (delta == 0L) return@IconButton
+                            // Desloca começos E fins (linhas, palavras e traduções); -1 = sem tempo.
+                            fun shift(time: Long) = if (time >= 0L) (time + delta).coerceAtLeast(0L) else time
+                            fun shiftWords(words: List<EditableWord>) =
+                                words.map { it.copy(timeMs = shift(it.timeMs), endMs = shift(it.endMs)) }
                             for (i in lines.indices) {
                                 val el = lines[i]
-                                val newLineTime = if (el.timeMs >= 0) (el.timeMs + delta).coerceAtLeast(0L) else el.timeMs
-                                val newWords = el.words.map { w ->
-                                    if (w.timeMs >= 0) w.copy(timeMs = (w.timeMs + delta).coerceAtLeast(0L))
-                                    else w
-                                }
-                                lines[i] = el.copy(timeMs = newLineTime, words = newWords)
+                                lines[i] = el.copy(
+                                    timeMs = shift(el.timeMs),
+                                    endMs = shift(el.endMs),
+                                    words = shiftWords(el.words),
+                                    translationWords = shiftWords(el.translationWords)
+                                )
                             }
                         },
                         modifier = Modifier
@@ -2428,6 +2444,7 @@ fun LyricsEditorScreen(
                         Triple(LyricAnimation.LOV, "Corações flutuantes", "{lov}"),
                         Triple(LyricAnimation.BURST, "Explosão", "{bst}"),
                         Triple(LyricAnimation.MELT, "Derreter", "{mlt}"),
+                        Triple(LyricAnimation.BALLOON, "Balão", "{bal}"),
                         Triple(LyricAnimation.NONE, "Remover", "—")
                     )
                     Column(
@@ -3171,6 +3188,7 @@ private fun WordLineBox(
                             LyricAnimation.LOV -> "lov"
                             LyricAnimation.BURST -> "bst"
                             LyricAnimation.MELT -> "mlt"
+                            LyricAnimation.BALLOON -> "bal"
                             LyricAnimation.NONE -> "FX"
                         },
                         color = if (word.animation == LyricAnimation.NONE) settingsTextColor(0.45f) else accent,
@@ -3336,6 +3354,7 @@ private fun animationMarker(animation: LyricAnimation): String = when (animation
     LyricAnimation.LOV -> "{lov}"
     LyricAnimation.BURST -> "{bst}"
     LyricAnimation.MELT -> "{mlt}"
+    LyricAnimation.BALLOON -> "{bal}"
     LyricAnimation.NONE -> ""
 }
 
@@ -3444,14 +3463,20 @@ private fun addAnimationMarker(text: String, startOffset: Int, endOffset: Int, a
     return text.substring(0, start) + text.substring(start, end) + animationMarker(animation) + text.substring(suffixEnd)
 }
 
+/**
+ * Até quando a linha é cantada. Com palavras sincronizadas, só elas valem: o [EditableLine.endMs]
+ * pode ter sobrado de uma sincronização antiga e apontar minutos à frente.
+ */
+private fun sungEndMs(line: EditableLine): Long {
+    val fromWords = line.words.filter { it.timeMs >= 0L }.maxOfOrNull { maxOf(it.endMs, it.timeMs) }
+    if (fromWords != null) return fromWords
+    if (line.timeMs < 0L) return -1L
+    return if (line.endMs > line.timeMs) line.endMs else line.timeMs
+}
+
 private fun editorTimingWarning(line: EditableLine, previous: EditableLine?): Int {
     if (line.isBackground || line.isTranslation || line.timeMs < 0L) return 0
-    val previousEnd = previous?.let { p ->
-        p.endMs.takeIf { it > p.timeMs }
-            ?: p.words.mapNotNull { w -> w.endMs.takeIf { e -> e > w.timeMs } }.maxOrNull()
-            ?: p.words.mapNotNull { it.timeMs.takeIf { t -> t >= 0L } }.maxOrNull()
-            ?: p.timeMs
-    } ?: -1L
+    val previousEnd = previous?.let { sungEndMs(it) } ?: -1L
     if (previousEnd >= 0L && line.timeMs < previousEnd) return 1
     val firstWord = line.words.firstOrNull { it.timeMs >= 0L }?.timeMs
     if (firstWord != null && (line.timeMs > firstWord || firstWord - line.timeMs > 50L)) return 2
@@ -3499,74 +3524,78 @@ private fun timestampLabelColor(accent: Color, warning: Int): Color = when (warn
     }
 }
 
+/** A linha fica 20 ms antes da primeira palavra quando está depois dela ou longe demais. */
+private fun lineStartFor(current: Long, firstWord: Long?): Long = when {
+    firstWord == null -> current
+    current > firstWord || firstWord - current > 50L -> (firstWord - 20L).coerceAtLeast(0L)
+    else -> current
+}
+
+/**
+ * Corrige sem mover palavras e sem empurrar linhas para a frente: o início encosta na primeira
+ * palavra e, numa sobreposição, quem encurta é o final da linha anterior.
+ */
 private fun normalizeEditableTiming(lines: MutableList<EditableLine>) {
-    val mainIndices = lines.indices.filter { !lines[it].isBackground && !lines[it].isTranslation && lines[it].timeMs >= 0L }
-    for (order in mainIndices.indices) {
-        val idx = mainIndices[order]
+    val mains = lines.indices.filter { !lines[it].isBackground && !lines[it].isTranslation && lines[it].timeMs >= 0L }
+    for (idx in mains) {
         val line = lines[idx]
         val firstWord = line.words.firstOrNull { it.timeMs >= 0L }?.timeMs
-        var start = line.timeMs
-        if (firstWord != null) start = start.coerceIn((firstWord - 50L).coerceAtLeast(0L), firstWord)
-        if (order > 0) {
-            val previous = lines[mainIndices[order - 1]]
-            val prevEnd = previous.endMs.takeIf { it > previous.timeMs }
-                ?: previous.words.mapNotNull { w -> w.endMs.takeIf { e -> e > w.timeMs } }.maxOrNull()
-                ?: previous.words.mapNotNull { it.timeMs.takeIf { t -> t >= 0L } }.maxOrNull()
-                ?: previous.timeMs
-            if (prevEnd >= 0L) start = maxOf(start, prevEnd + 20L)
-        }
-        lines[idx] = line.copy(timeMs = start)
+        lines[idx] = line.copy(timeMs = lineStartFor(line.timeMs, firstWord))
     }
-    for (order in mainIndices.indices) {
-        val idx = mainIndices[order]
-        val line = lines[idx]
-        val endMin = line.timeMs + 20L
-        val nextStart = mainIndices.getOrNull(order + 1)?.let { lines[it].timeMs }
-        val maxEnd = nextStart?.minus(20L)
-        val oldEnd = line.endMs.takeIf { it >= 0L } ?: line.words.mapNotNull { it.endMs.takeIf { e -> e >= 0L } }.maxOrNull()
-        val end = when {
-            oldEnd == null -> maxEnd?.coerceAtLeast(endMin) ?: endMin
-            maxEnd != null && oldEnd > maxEnd -> maxEnd.coerceAtLeast(endMin)
-            oldEnd < endMin -> endMin
-            else -> oldEnd
+    for (order in mains.indices) {
+        val idx = mains[order]
+        var line = lines[idx]
+        val nextStart = mains.getOrNull(order + 1)?.let { lines[it].timeMs }
+        // Linha seguinte fora de ordem não serve de limite.
+        val limit = nextStart?.takeIf { it > line.timeMs }?.minus(20L)
+        if (limit != null) {
+            line = line.copy(words = line.words.map { w ->
+                if (w.endMs > limit && w.timeMs in 0L..limit) w.copy(endMs = limit) else w
+            })
+        }
+        val wordsEnd = line.words.filter { it.timeMs >= 0L }.maxOfOrNull { maxOf(it.endMs, it.timeMs) }
+        var end = line.endMs
+        if (end >= 0L) {
+            // Um final antigo, anterior às próprias palavras, é refeito a partir delas.
+            if (wordsEnd != null && end < wordsEnd) end = wordsEnd
+            if (limit != null && end > limit) end = maxOf(limit, wordsEnd ?: limit)
+            end = maxOf(end, line.timeMs + 20L)
         }
         lines[idx] = line.copy(endMs = end)
     }
 }
 
+/** A mesma regra, aplicada às linhas prontas para salvar. */
 private fun normalizeEditorLineTiming(input: List<LyricLine>): List<LyricLine> {
     val result = input.toMutableList()
     val mains = result.indices.filter { !result[it].isBackground && !result[it].isTranslation && result[it].timeMs >= 0L }
-    for (order in mains.indices) {
-        val index = mains[order]
+    for (index in mains) {
         val line = result[index]
-        val firstWord = line.words.firstOrNull { it.timeMs >= 0L }?.timeMs
-        var start = line.timeMs
-        if (firstWord != null) start = start.coerceIn((firstWord - 50L).coerceAtLeast(0L), firstWord)
-        if (order > 0) {
-            val prev = result[mains[order - 1]]
-            val prevEnd = prev.endMs.takeIf { it > prev.timeMs }
-                ?: prev.words.mapNotNull { w -> w.endMs.takeIf { e -> e > w.timeMs } }.maxOrNull()
-                ?: prev.words.mapNotNull { it.timeMs.takeIf { t -> t >= 0L } }.maxOrNull()
-                ?: prev.timeMs
-            if (prevEnd >= 0L) start = maxOf(start, prevEnd + 20L)
-        }
+        val start = lineStartFor(line.timeMs, line.words.firstOrNull { it.timeMs >= 0L }?.timeMs)
+        if (start == line.timeMs) continue
         result[index] = line.copy(timeMs = start)
+        // As traduções logo abaixo acompanham a linha.
+        var t = index + 1
+        while (t < result.size && result[t].isTranslation) {
+            if (result[t].timeMs == line.timeMs) result[t] = result[t].copy(timeMs = start)
+            t++
+        }
     }
     for (order in mains.indices) {
         val index = mains[order]
-        val line = result[index]
-        val minimumEnd = line.timeMs + 20L
+        var line = result[index]
         val nextStart = mains.getOrNull(order + 1)?.let { result[it].timeMs }
-        val maxEnd = nextStart?.minus(20L)
-        val candidate = line.endMs.takeIf { it >= 0L } ?: line.words.mapNotNull { it.endMs.takeIf { e -> e >= 0L } }.maxOrNull()
-        val safeEnd = when {
-            candidate == null -> maxEnd?.coerceAtLeast(minimumEnd) ?: minimumEnd
-            maxEnd != null && candidate > maxEnd -> maxEnd.coerceAtLeast(minimumEnd)
-            candidate < minimumEnd -> minimumEnd
-            else -> candidate
+        val limit = nextStart?.takeIf { it > line.timeMs }?.minus(20L)
+        if (limit != null) {
+            line = line.copy(words = line.words.map { w ->
+                if (w.endMs > limit && w.timeMs in 0L..limit) w.copy(endMs = limit) else w
+            })
         }
-        result[index] = line.copy(endMs = safeEnd)
+        val wordsEnd = line.words.filter { it.timeMs >= 0L }.maxOfOrNull { maxOf(it.endMs, it.timeMs) }
+        var end = if (line.endMs >= 0L) line.endMs else wordsEnd ?: limit ?: (line.timeMs + 20L)
+        if (wordsEnd != null && end < wordsEnd) end = wordsEnd
+        if (limit != null && end > limit) end = maxOf(limit, wordsEnd ?: limit)
+        result[index] = line.copy(endMs = maxOf(end, line.timeMs + 20L))
     }
     return result
 }
@@ -3618,6 +3647,9 @@ private data class EditableLine(
      * Assim o usuário pode manter um início de linha anterior ao da 1ª palavra
      * (ex.: intro instrumental) sem ser sobrescrito ao sincronizar a palavra.
      */
+    /** Início da linha: o próprio tempo ou, sem ele, o da primeira palavra sincronizada. */
+    fun startMs(): Long = if (timeMs >= 0L) timeMs else words.firstOrNull { it.timeMs >= 0L }?.timeMs ?: -1L
+
     fun autoAdjustLineTime(): EditableLine {
         val firstWordTime = words.firstOrNull { it.timeMs >= 0 }?.timeMs ?: return this
         if (timeMs > firstWordTime) {
@@ -3625,6 +3657,30 @@ private data class EditableLine(
         }
         return this
     }
+}
+
+/**
+ * Arquivos com duas linhas no mesmo tempo (dueto, ou todas as originais antes das traduções) deixam a
+ * tradução longe da linha dela. Aqui cada uma vai para logo depois da linha de mesmo tempo ainda sem par.
+ */
+private fun placeTranslationsAfterTheirLines(lines: List<LyricLine>): List<LyricLine> {
+    val paired = HashMap<Int, Int>()
+    val used = HashSet<Int>()
+    lines.indices.filter { lines[it].isTranslation && lines[it].timeMs >= 0L }.forEach { t ->
+        val owner = lines.indices.filter {
+            !lines[it].isTranslation && it !in paired && lines[it].timeMs == lines[t].timeMs
+        }.minByOrNull { if (lines[it].isBackground == lines[t].isBackground) 0 else 1 }
+        if (owner != null) {
+            paired[owner] = t
+            used.add(t)
+        }
+    }
+    val result = ArrayList<LyricLine>(lines.size)
+    lines.indices.filter { it !in used }.forEach { i ->
+        result.add(lines[i])
+        paired[i]?.let { result.add(lines[it]) }
+    }
+    return result
 }
 
 /** Converte linhas em texto LRC / eLRC (com tags de palavra quando houver). */

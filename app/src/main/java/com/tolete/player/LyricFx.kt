@@ -61,14 +61,18 @@ data class LyricIdle(val startMs: Long, val endMs: Long)
  */
 fun backingSoloAt(lines: List<com.tolete.player.data.LyricLine>, positionMs: Long): Int {
     var backing = -1
+    var backingEnd = -1L
     for (i in lines.indices) {
         val l = lines[i]
         if (!l.isBackground || l.isTranslation || l.text.isBlank() || l.timeMs < 0L || l.timeMs > positionMs) continue
+        if (backing >= 0 && l.timeMs < lines[backing].timeMs) continue
         val lastWord = l.words.maxOfOrNull { it.timeMs } ?: -1L
-        val end = if (l.endMs > l.timeMs) l.endMs else maxOf(lastWord, l.timeMs) + 1_500L
-        backing = if (positionMs <= end) i else -1
+        backing = i
+        backingEnd = if (l.endMs > l.timeMs) l.endMs else maxOf(lastWord, l.timeMs) + 1_500L
     }
     if (backing < 0) return -1
+    var mainStart = -1L
+    var mainEnd = -1L
     for (l in lines) {
         if (l.isBackground || l.isTranslation || l.timeMs < 0L || l.timeMs > positionMs || l.text.isBlank()) continue
         val timed = l.words.filter { it.timeMs >= 0L }
@@ -80,8 +84,13 @@ fun backingSoloAt(lines: List<com.tolete.player.data.LyricLine>, positionMs: Lon
             else -> Long.MAX_VALUE
         }
         if (positionMs < end) return -1
+        mainStart = maxOf(mainStart, l.timeMs)
+        mainEnd = maxOf(mainEnd, end)
     }
-    return backing
+    if (positionMs <= backingEnd) return backing
+    // O backing acabou e a próxima linha ainda não começou: se ele já tinha "passado à frente" da
+    // linha anterior, fica na tela em vez de ela voltar por um instante.
+    return if (mainStart >= 0L && lines[backing].timeMs > mainStart && backingEnd >= mainEnd) backing else -1
 }
 
 private const val IDLE_MIN_MS = 5_000L
@@ -236,6 +245,93 @@ class LyricFxPainter {
                 c.drawCircle(px, from + len + h * 0.9f * fall * fall, r, p)
             }
         }
+    }
+
+    /**
+     * {bal}: a palavra infla como um balão, flutua com uma cordinha e estoura; depois do estouro ela
+     * some. Mesmos parâmetros de [drawMelted].
+     */
+    fun drawBalloon(
+        c: Canvas, x: Float, y: Float, w: Float, h: Float, elapsedMs: Float, seed: Int,
+        alpha: Float, color: () -> Int, drawText: () -> Unit
+    ) {
+        if (elapsedMs <= 0f || w <= 1f || h <= 1f) { drawText(); return }
+        val popAt = BALLOON_MS * 0.78f
+        val inflate = (elapsedMs / 900f).coerceIn(0f, 1f)
+        // Passa um pouco do tamanho e volta, como borracha.
+        val grow = 1f - (1f - inflate) * (1f - inflate) + 0.12f * sin(inflate * 3.1416f)
+        val float = ((elapsedMs - 500f) / (popAt - 500f)).coerceIn(0f, 1f)
+        val at = elapsedMs.coerceAtMost(popAt)
+        val sway = sin(at / 310f + seed % 5) * h * 0.14f * float
+        val cx = x + w / 2f + sway
+        val cy = y + h * 0.52f - h * 0.75f * (float * (2f - float))
+        val rx = w / 2f + h * (0.12f + 0.34f * grow)
+        val ry = h * (0.42f + 0.38f * grow)
+
+        fun string(topX: Float, topY: Float, a: Float) {
+            path.reset()
+            path.moveTo(topX, topY)
+            val length = h * 1.25f * inflate
+            for (i in 1..10) {
+                val k = i / 10f
+                path.lineTo(topX + sin(k * 7f - elapsedMs / 170f) * h * 0.09f * k - sway * k * 0.6f, topY + length * k)
+            }
+            stroke(rgba(0xFFFFFF, a), (h * 0.025f).coerceAtLeast(1.5f))
+            c.drawPath(path, p)
+        }
+
+        if (elapsedMs < popAt) {
+            c.save()
+            c.translate(cx - (x + w / 2f), cy - (y + h * 0.52f))
+            c.scale(1f + 0.14f * grow, 1f + 0.14f * grow, x + w / 2f, y + h * 0.52f)
+            drawText()
+            c.restore()
+            val rgb = color() and 0xFFFFFF
+            val a = alpha * inflate
+            tmpRect.set(cx - rx, cy - ry, cx + rx, cy + ry)
+            fill(rgba(rgb, a * 0.26f))
+            c.drawOval(tmpRect, p)
+            stroke(rgba(rgb, a * 0.95f), (h * 0.04f).coerceAtLeast(2f))
+            c.drawOval(tmpRect, p)
+            // Brilho.
+            stroke(rgba(0xFFFFFF, a * 0.75f), (h * 0.055f).coerceAtLeast(2f))
+            tmpRect.set(cx - rx * 0.82f, cy - ry * 0.78f, cx + rx * 0.82f, cy + ry * 0.78f)
+            c.drawArc(tmpRect, 198f, 42f, false, p)
+            // Nó e cordinha.
+            val knot = h * 0.09f
+            path.reset()
+            path.moveTo(cx, cy + ry - 1f)
+            path.lineTo(cx - knot, cy + ry + knot * 1.3f)
+            path.lineTo(cx + knot, cy + ry + knot * 1.3f)
+            path.close()
+            fill(rgba(rgb, a))
+            c.drawPath(path, p)
+            string(cx, cy + ry + knot * 1.3f, a * 0.85f)
+            return
+        }
+        // Estouro: pedaços de borracha voam e a cordinha cai.
+        val k = ((elapsedMs - popAt) / (BALLOON_MS - popAt)).coerceIn(0f, 1f)
+        if (k >= 1f) return
+        val rgb = color() and 0xFFFFFF
+        val out = 1f - (1f - k) * (1f - k)
+        for (i in 0 until 18) {
+            val angle = i * 6.2832f / 18f + hash01(seed, i + 500)
+            val reach = 1f + out * (0.5f + 0.9f * hash01(seed, i + 520))
+            val px = cx + cos(angle) * rx * reach
+            val py = cy + sin(angle) * ry * reach + h * 0.9f * k * k
+            val side = h * (0.07f + 0.07f * hash01(seed, i + 540)) * (1f - k * 0.6f)
+            stroke(rgba(rgb, alpha * (1f - k)), side)
+            c.drawLine(px, py, px + cos(angle + 1.9f + k * 4f) * side * 2f, py + sin(angle + 1.9f + k * 4f) * side * 2f, p)
+        }
+        if (k < 0.35f) {
+            stroke(rgba(0xFFFFFF, alpha * (1f - k / 0.35f)), h * 0.05f)
+            tmpRect.set(cx - rx * (1f + k), cy - ry * (1f + k), cx + rx * (1f + k), cy + ry * (1f + k))
+            c.drawOval(tmpRect, p)
+        }
+        c.save()
+        c.translate(0f, h * 1.6f * k * k)
+        string(cx, cy + ry, alpha * (1f - k))
+        c.restore()
     }
 
     private var blastShaders: Array<android.graphics.RadialGradient>? = null
@@ -984,6 +1080,7 @@ class LyricFxPainter {
     companion object {
         const val BURST_MS = 1300f
         const val MELT_MS = 2800f
+        const val BALLOON_MS = 3200f
         const val BLEED_MS = 1800L
         const val BURN_MS = 1600L
         /** Tempo até a geada de {frz} assentar; depois a palavra fica congelada (quadro parado). */

@@ -481,6 +481,9 @@ internal object LyricsPopupOverlay {
         val translationTypeface: Typeface? = null,
         val translationBorderColor: Int = borderColor,
         val translationBorderWidthDp: Float = borderWidthDp,
+        /** Trecho do efeito de linha de [main]: linhas seguidas com o mesmo efeito. */
+        val stageStartMs: Long = -1L,
+        val stageDurationMs: Long = 0L,
         /** Linhas comuns adicionais ativas junto com [main] (mesmo tempo / sobreposição). */
         val extraMains: List<LyricLine> = emptyList(),
         /** Trecho sem canto: mostra a animação de espera de tela cheia. */
@@ -567,16 +570,16 @@ internal object LyricsPopupOverlay {
      * Efeito de linha inteira em TELA CHEIA para o popup simples (a caixa do popup é pequena demais).
      * Janela transparente e sem toque, posta ABAIXO da caixa do popup. [offsetMs] = quanto da linha já passou.
      */
-    fun updateStageFx(context: Context, effect: LyricStageEffect, key: String, offsetMs: Long) {
+    fun updateStageFx(context: Context, effect: LyricStageEffect, key: String, offsetMs: Long, durationMs: Long = 0L) {
         val existing = stageFxRoot
         if (existing != null) {
-            existing.setEffect(effect, key, offsetMs)
+            existing.setEffect(effect, key, offsetMs, durationMs)
             return
         }
         val appContext = context.applicationContext
         val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         val view = StageFxView(appContext)
-        view.setEffect(effect, key, offsetMs)
+        view.setEffect(effect, key, offsetMs, durationMs)
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         else
@@ -731,6 +734,8 @@ internal object LyricsPopupOverlay {
         var stageEffect: LyricStageEffect = LyricStageEffect.NONE
         var lineStartMs: Long = 0L
         var fxSeed: Int = 0
+        var fxStartMs: Long = -1L
+        var fxDurationMs: Long = 0L
         /** {ceu} seguido de outro {ceu}: o efeito continua na pilha nova, esta não o desenha mais. */
         var fxContinued = false
     }
@@ -750,7 +755,10 @@ internal object LyricsPopupOverlay {
         private var running = true
         private var fadeOutFrom = -1L
 
-        fun setEffect(e: LyricStageEffect, k: String, offsetMs: Long) {
+        private var stageDurationMs = 0L
+
+        fun setEffect(e: LyricStageEffect, k: String, offsetMs: Long, durationMs: Long) {
+            stageDurationMs = durationMs
             if (k != key || e != effect) {
                 key = k
                 effect = e
@@ -765,7 +773,7 @@ internal object LyricsPopupOverlay {
         override fun onDraw(canvas: Canvas) {
             if (effect != LyricStageEffect.NONE) {
                 val t = (SystemClock.uptimeMillis() - startUptime).coerceAtLeast(0L)
-                fx.drawStage(canvas, effect, width.toFloat(), height.toFloat(), t, seed, density, 1f)
+                fx.drawStage(canvas, effect, width.toFloat(), height.toFloat(), t, seed, density, 1f, stageDurationMs)
             }
             if (running) postInvalidateOnAnimation()
         }
@@ -863,6 +871,17 @@ internal object LyricsPopupOverlay {
             if (mainStage?.key != mKey) {
                 val prev = mainStage
                 val next = m?.let { buildStage(f, it, false, emptyList()) }
+                next?.let {
+                    it.fxStartMs = f.stageStartMs
+                    it.fxDurationMs = f.stageDurationMs
+                }
+                // Mesmo trecho de efeito: a animação segue, sem recomeçar nem desenhar em dobro.
+                if (prev != null && next != null && next.fxDurationMs > 0L &&
+                    prev.stageEffect == next.stageEffect && prev.fxStartMs == next.fxStartMs
+                ) {
+                    next.fxSeed = prev.fxSeed
+                    prev.fxContinued = true
+                }
                 // {ceu} em linhas seguidas: não reinicia (mesmo tempo-base e mesma semente), então
                 // os feixes e as nuvens seguem de onde estavam em vez de recomeçar do zero.
                 if (prev != null && next != null &&
@@ -1240,7 +1259,8 @@ internal object LyricsPopupOverlay {
             if (st.stageEffect == LyricStageEffect.NONE || alpha <= 0f || st.fxContinued) return
             fx.drawStage(
                 canvas, st.stageEffect, width.toFloat(), height.toFloat(),
-                (pos - st.lineStartMs).coerceAtLeast(0L), st.fxSeed, density, alpha
+                (pos - (if (st.fxStartMs >= 0L) st.fxStartMs else st.lineStartMs)).coerceAtLeast(0L),
+                st.fxSeed, density, alpha, st.fxDurationMs
             )
         }
 
@@ -1553,7 +1573,10 @@ internal object LyricsPopupOverlay {
                             drawLayers(a2)
                         }
                     }
-                    if (anim == LyricAnimation.MELT && !pending) {
+                    if (anim == LyricAnimation.BALLOON && !pending) {
+                        fx.drawBalloon(canvas, left, baseline + fm.ascent, fullW, fm.descent - fm.ascent, elapsed,
+                            w.text.hashCode() + w.startMs.toInt(), a2.coerceIn(0f, 1f), { color }) { drawWordBody() }
+                    } else if (anim == LyricAnimation.MELT && !pending) {
                         fx.drawMelted(canvas, left, baseline + fm.ascent, fullW, fm.descent - fm.ascent, elapsed,
                             w.text.hashCode() + w.startMs.toInt(), a2.coerceIn(0f, 1f), { color }) { drawWordBody() }
                     } else drawWordBody()
@@ -2036,6 +2059,13 @@ internal object LyricsPopupOverlay {
                                 canvas.restore()
                             }
                             fx.drawCrackLine(canvas, drawX, tTop, tBot, amp, crackPose[4], 2f * resources.displayMetrics.density)
+                        }
+                    } else if (started && word.animation == LyricAnimation.BALLOON) {
+                        val fmx = paint.fontMetrics
+                        val wordW = paint.measureText(drawStr)
+                        fx.drawBalloon(canvas, drawX - wordW / 2f, drawY + fmx.ascent, wordW, fmx.descent - fmx.ascent,
+                            elapsed, word.text.hashCode() + word.timeMs.toInt(), alpha / 255f, { paint.color }) {
+                            drawBody(alpha)
                         }
                     } else if (started && word.animation == LyricAnimation.MELT) {
                         val fmx = paint.fontMetrics

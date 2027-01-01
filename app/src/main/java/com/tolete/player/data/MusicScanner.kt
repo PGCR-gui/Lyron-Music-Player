@@ -63,6 +63,7 @@ class MusicScanner(private val context: Context) {
         scanUnindexedDsf: Boolean = sourceTree == "all_files"
     ): List<Track> = withContext(Dispatchers.IO) {
         val tracks = mutableListOf<Track>()
+        val stalePaths = mutableListOf<String>()
         val collection = if (Build.VERSION.SDK_INT >= 29) {
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         } else {
@@ -120,6 +121,12 @@ class MusicScanner(private val context: Context) {
                         cursor.getString(dataCol).orEmpty()
                     } else {
                         fileName
+                    }
+                    // Registro velho do Android: o arquivo foi movido ou apagado, mas a linha com o
+                    // caminho antigo continua lá. Fica fora, e o sistema é avisado para limpar.
+                    if (filePath.startsWith("/") && !File(filePath).exists()) {
+                        stalePaths += filePath
+                        continue
                     }
                     val albumId = if (albumIdCol >= 0 && !cursor.isNull(albumIdCol)) {
                         cursor.getLong(albumIdCol)
@@ -195,6 +202,11 @@ class MusicScanner(private val context: Context) {
                 }
             }
         } catch (_: Exception) { }
+        if (stalePaths.isNotEmpty()) {
+            try {
+                android.media.MediaScannerConnection.scanFile(context, stalePaths.toTypedArray(), null, null)
+            } catch (_: Exception) { }
+        }
         // Nem todo arquivo é indexado pelo MediaStore (DSF, ou FLAC/MP3 copiados/movidos e ainda
         // não escaneados pelo sistema). Com acesso total, localiza esses arquivos diretamente
         // nos volumes compartilhados, sem depender da indexação do sistema.

@@ -19,6 +19,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.tolete.player.data.Track
+import java.io.File
 import java.security.MessageDigest
 
 /** Central registry so additional secret features can be added without coupling unlock storage to UI. */
@@ -84,12 +85,11 @@ private fun validateGif(context: Context, uri: Uri): String? {
     return try {
         val movie = context.contentResolver.openInputStream(uri)?.use { stream -> Movie.decodeStream(stream) }
             ?: return "Não foi possível abrir o GIF"
-        if (movie.width() <= 0 || movie.height() <= 0 || movie.width() != movie.height()) {
-            return "O GIF precisa ter proporção 1:1"
+        if (movie.width() <= 0 || movie.height() <= 0) {
+            return "Não foi possível ler as dimensões do GIF"
         }
-        if (movie.duration() <= 0 || movie.duration() > 5_000) {
-            return "O GIF precisa durar no máximo 5 segundos"
-        }
+        // Proporção livre: a exibição centra e corta para 1:1.
+        // Duração livre: sem limite de 5 segundos.
         null
     } catch (_: Exception) {
         "Não foi possível ler esse GIF"
@@ -110,8 +110,10 @@ private fun validateVideo(context: Context, uri: Uri): String? {
             height = oldWidth
         }
         when {
-            width <= 0 || height <= 0 || width != height -> "O vídeo precisa ter proporção 1:1"
-            duration <= 0L || duration > 5_000L -> "O vídeo precisa durar no máximo 5 segundos"
+            width <= 0 || height <= 0 -> "Não foi possível ler as dimensões do vídeo"
+            duration <= 0L -> "Não foi possível ler a duração do vídeo"
+            // Proporção livre: a exibição centra e corta para 1:1.
+            // Duração livre: sem limite de 5 segundos.
             else -> null
         }
     } catch (_: Exception) {
@@ -231,3 +233,48 @@ private class LoopingGifView(
         if (playing && !released) postInvalidateOnAnimation()
     }
 }
+
+
+/** Pasta pública de capas animadas: Lyron/Animated Covers */
+internal fun animatedCoversDir(): File = com.tolete.player.data.LyronStorage.animatedCovers
+
+/**
+ * Procura um arquivo de capa animada na pasta Lyron/Animated Covers
+ * por nome de artista/álbum (vários padrões aceitos pelo baixador externo).
+ */
+internal fun findAnimatedCoverInFolder(track: com.tolete.player.data.Track): File? {
+    val dir = animatedCoversDir()
+    if (!dir.isDirectory) return null
+    val artist = track.albumArtist.trim().ifBlank { track.artist.trim() }
+    val album = track.album.trim()
+    val safeArtist = com.tolete.player.data.LyronStorage.sanitizeFileName(artist)
+    val safeAlbum = com.tolete.player.data.LyronStorage.sanitizeFileName(album)
+    val candidates = listOf(
+        "$safeArtist - $safeAlbum",
+        "$safeAlbum - $safeArtist",
+        safeAlbum,
+        "${safeArtist}_$safeAlbum",
+    )
+    val files = dir.listFiles() ?: return null
+    val media = files.filter {
+        it.isFile && it.extension.lowercase() in setOf("mp4", "webm", "gif", "mkv", "mov", "webp")
+    }
+    for (base in candidates) {
+        val hit = media.firstOrNull { f ->
+            val n = f.nameWithoutExtension
+            n.equals(base, ignoreCase = true) || n.startsWith(base, ignoreCase = true)
+        }
+        if (hit != null) return hit
+    }
+    // fallback: contém artista e álbum no nome
+    if (safeArtist.isNotBlank() && safeAlbum.isNotBlank()) {
+        return media.firstOrNull { f ->
+            val n = f.nameWithoutExtension.lowercase()
+            n.contains(safeArtist.lowercase()) && n.contains(safeAlbum.lowercase())
+        }
+    }
+    return null
+}
+
+/** Intent para o app baixador externo (FFmpegKit completo). */
+internal const val ACTION_FETCH_ANIMATED_COVER = "com.tolete.player.action.FETCH_ANIMATED_COVER"

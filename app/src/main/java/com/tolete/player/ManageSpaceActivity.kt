@@ -89,7 +89,7 @@ class ManageSpaceActivity : ComponentActivity() {
 }
 
 private enum class SpaceCategory {
-    CACHE, LIBRARY, PLAYLISTS, FONTS_VIZ, SETTINGS, EXPORTED_LYRICS, RETROSPECTIVES
+    CACHE, LIBRARY, ANIMATED_COVERS, PLAYLISTS, FONTS_VIZ, SETTINGS, EXPORTED_LYRICS, RETROSPECTIVES
 }
 
 private data class CategoryStat(
@@ -148,7 +148,7 @@ private fun ManageSpaceScreen(
         scope.launch {
             withContext(Dispatchers.IO) {
                 SpaceCategory.entries
-                    .filter { it != SpaceCategory.EXPORTED_LYRICS }
+                    .filter { it != SpaceCategory.EXPORTED_LYRICS && it != SpaceCategory.RETROSPECTIVES && it != SpaceCategory.ANIMATED_COVERS }
                     .forEach { performClear(context, it) }
             }
             onAfterClearLibrary()
@@ -315,6 +315,7 @@ private fun ManageSpaceScreen(
                         SpaceCategory.LIBRARY -> "Remove a lista de músicas e capas em cache do app. As faixas no armazenamento não são apagadas; a biblioteca será reescaneada."
                         SpaceCategory.EXPORTED_LYRICS -> "Apaga imagens e vídeos de letras que você gerou."
                         SpaceCategory.RETROSPECTIVES -> "Apaga a pasta de retrospectivas (cartões, fotos e vídeos gerados)."
+                        SpaceCategory.ANIMATED_COVERS -> "Apaga os arquivos da pasta Lyron/Animated Covers (MP4, WebM, GIF)."
                         SpaceCategory.SETTINGS -> "Remove preferências salvas (tema, equalizador, Last.fm local, etc.)."
                         else -> "Esta ação não pode ser desfeita."
                     }
@@ -339,7 +340,7 @@ private fun ManageSpaceScreen(
             text = {
                 Text(
                     "Cache, biblioteca em cache, playlists/histórico, fontes/presets e configurações serão apagados. " +
-                        "Músicas no armazenamento, letras exportadas e retrospectivas são preservadas."
+                        "Músicas no armazenamento, letras exportadas, retrospectivas e capas animadas são preservadas."
                 )
             },
             confirmButton = {
@@ -408,6 +409,10 @@ private fun spaceBrowseSpec(context: android.content.Context, category: SpaceCat
             files.absolutePath,
             listOf("library.json", "library.json.tmp", "art").map { File(files, it).absolutePath }
         )
+        SpaceCategory.ANIMATED_COVERS -> {
+            val target = LyronStorage.animatedCovers
+            SpaceBrowseSpec(lyron.absolutePath, listOf(target.absolutePath))
+        }
         SpaceCategory.PLAYLISTS -> SpaceBrowseSpec(
             lyron.absolutePath,
             listOf("playlists", "artist_photos", "artist_infos", "album_infos", "favorites.json", "playback history.csv")
@@ -446,6 +451,7 @@ private fun spaceBrowseSpec(context: android.content.Context, category: SpaceCat
 private fun spaceCategoryOf(kind: StorageManager.Kind): SpaceCategory = when (kind) {
     StorageManager.Kind.CACHE -> SpaceCategory.CACHE
     StorageManager.Kind.LIBRARY -> SpaceCategory.LIBRARY
+    StorageManager.Kind.ANIMATED_COVERS -> SpaceCategory.ANIMATED_COVERS
     StorageManager.Kind.LYRON_DATA -> SpaceCategory.PLAYLISTS
     StorageManager.Kind.FONTS_PRESETS -> SpaceCategory.FONTS_VIZ
     StorageManager.Kind.SETTINGS -> SpaceCategory.SETTINGS
@@ -465,6 +471,7 @@ private fun performClear(context: android.content.Context, cat: SpaceCategory) {
     val kind = when (cat) {
         SpaceCategory.CACHE -> StorageManager.Kind.CACHE
         SpaceCategory.LIBRARY -> StorageManager.Kind.LIBRARY
+        SpaceCategory.ANIMATED_COVERS -> StorageManager.Kind.ANIMATED_COVERS
         SpaceCategory.PLAYLISTS -> StorageManager.Kind.LYRON_DATA
         SpaceCategory.FONTS_VIZ -> StorageManager.Kind.FONTS_PRESETS
         SpaceCategory.SETTINGS -> StorageManager.Kind.SETTINGS

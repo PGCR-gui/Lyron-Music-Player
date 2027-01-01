@@ -115,8 +115,11 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Share
 import androidx.media3.common.Player
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.rememberCoroutineScope
 import com.tolete.player.data.LyricsSearchResult
@@ -603,14 +606,14 @@ private fun isBackingLineVisible(line: LyricLine, positionMs: Long): Boolean {
  * Para efeitos de tela cheia iguais em linhas consecutivas, devolve o início do bloco
  * (primeira linha do run) para manter a animação contínua sem reiniciar.
  */
-private data class ContinuousStageRun(
+internal data class ContinuousStageRun(
     val effect: LyricStageEffect,
     val startTimeMs: Long,
     val durationMs: Long,
     val key: String
 )
 
-private fun continuousStageRun(
+internal fun continuousStageRun(
     lines: List<LyricLine>,
     activeIndex: Int
 ): ContinuousStageRun? {
@@ -937,6 +940,7 @@ fun NowPlayingScreen(
             }
         }
     }
+    var showCastDialog by remember { mutableStateOf(false) }
     var pendingAssImport by remember { mutableStateOf<Pair<Track, List<LyricLine>>?>(null) }
     val assImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         // A faixa é fixada aqui: se a música trocar antes de confirmar, a letra não vai para a errada.
@@ -1081,6 +1085,34 @@ fun NowPlayingScreen(
                 if (previousUri != null && previousUri != uri) {
                     releaseAnimatedCoverPermissionIfUnused(context, previousUri)
                 }
+            }
+        }
+    }
+    // Retorno do app auxiliar (Lyron Toolbox): ao voltar com sucesso, grava a
+    // capa baixada e atualiza o Now Playing na hora, sem precisar reabrir o
+    // dialogo. Se vier RESULT_OK sem caminho (ou cancelado), procura o arquivo
+    // ja salvo na pasta Lyron/Animated Covers pelo nome do album.
+    val animatedCoverDownloaderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        scope.launch {
+            val found: java.io.File? = withContext(Dispatchers.IO) {
+                val outPath = if (result.resultCode == Activity.RESULT_OK) {
+                    result.data?.getStringExtra("output_path")
+                } else null
+                val fromExtra = outPath?.takeIf { it.isNotBlank() }?.let { path ->
+                    val f = java.io.File(path)
+                    if (f.isFile && f.length() > 0) f else null
+                }
+                fromExtra ?: findAnimatedCoverInFolder(track)
+            }
+            if (found != null) {
+                val uriText = found.toURI().toString()
+                secretPrefs.edit().putString(animatedCoverPrefKey, uriText).apply()
+                animatedCoverUriText = uriText
+                Toast.makeText(context, "Capa animada aplicada: ${found.name}", Toast.LENGTH_LONG).show()
+            } else if (result.resultCode == Activity.RESULT_OK) {
+                Toast.makeText(context, "Baixador concluiu, mas a capa nao foi encontrada na pasta Lyron/Animated Covers.", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -1507,15 +1539,17 @@ fun NowPlayingScreen(
                                 }
                             }
                         )
+                        // Capa animada agora é pública (não precisa mais desbloquear)
+                        LensMenuItem(
+                            text = { Text("Capa animada", color = MaterialTheme.colorScheme.onSurface) },
+                            onClick = {
+                                showMenu = false
+                                showAnimatedCoverDialog = true
+                            }
+                        )
                         SecretFeatureRegistry.unlocked(context).forEach { feature ->
                             when (feature) {
-                                SecretFeature.ANIMATED_COVER -> LensMenuItem(
-                                    text = { Text(feature.menuLabel, color = MaterialTheme.colorScheme.onSurface) },
-                                    onClick = {
-                                        showMenu = false
-                                        showAnimatedCoverDialog = true
-                                    }
-                                )
+                                SecretFeature.ANIMATED_COVER -> { /* já mostrado acima como item público */ }
                                 SecretFeature.LRC_TO_ASS -> LensMenuItem(
                                     text = { Text(feature.menuLabel, color = MaterialTheme.colorScheme.onSurface) },
                                     onClick = {
@@ -1525,6 +1559,13 @@ fun NowPlayingScreen(
                                 )
                             }
                         }
+                        LensMenuItem(
+                            text = { Text("Transmitir (Chromecast)", color = MaterialTheme.colorScheme.onSurface) },
+                            onClick = {
+                                showMenu = false
+                                showCastDialog = true
+                            }
+                        )
                         LensMenuItem(
                             text = { Text("Compartilhar música", color = MaterialTheme.colorScheme.onSurface) },
                             onClick = {
@@ -2773,6 +2814,8 @@ fun NowPlayingScreen(
             )
         }
 
+        if (showCastDialog) CastDialog(onDismiss = { showCastDialog = false })
+
         if (showShareAudioDialog) {
             AppAlertDialog(
                 onDismissRequest = { showShareAudioDialog = false },
@@ -2938,14 +2981,81 @@ fun NowPlayingScreen(
                 pendingAnimatedCoverPrefKey = key
                 animatedCoverPicker.launch(types)
             }
+            fun openDownloader() {
+                val outDir = animatedCoversDir()
+                val artist = track.albumArtist.ifBlank { track.artist }
+                val album = track.album
+                val intent = Intent(ACTION_FETCH_ANIMATED_COVER).apply {
+                    putExtra("artist", artist)
+                    putExtra("album", album)
+                    putExtra("title", track.title)
+                    putExtra("output_dir", outDir.absolutePath)
+                    putExtra("album_key", animatedCoverPrefKey)
+                    // Sem NEW_TASK aqui: o launcher precisa receber o retorno
+                    // (RESULT_OK + output_path) do app auxiliar.
+                }
+                try {
+                    animatedCoverDownloaderLauncher.launch(intent)
+                    showAnimatedCoverDialog = false
+                } catch (_: Exception) {
+                    // Fallback: tenta abrir qualquer app que declare a action via chooser
+                    try {
+                        context.startActivity(Intent.createChooser(intent, "Baixar capa animada"))
+                        showAnimatedCoverDialog = false
+                    } catch (e: Exception) {
+                        Toast.makeText(
+                            context,
+                            "Nenhum baixador de capas instalado. Instale o app auxiliar ou importe um vídeo/GIF da pasta Lyron/Animated Covers.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+            fun useFromFolder() {
+                val found = findAnimatedCoverInFolder(track)
+                if (found == null) {
+                    Toast.makeText(
+                        context,
+                        "Nada em Lyron/Animated Covers para este álbum. Use o baixador ou importe um arquivo.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return
+                }
+                secretPrefs.edit().putString(animatedCoverPrefKey, found.toURI().toString()).apply()
+                animatedCoverUriText = found.toURI().toString()
+                Toast.makeText(context, "Usando ${found.name}", Toast.LENGTH_SHORT).show()
+                showAnimatedCoverDialog = false
+            }
+            // Ao abrir o diálogo, tenta achar capa já baixada na pasta
+            LaunchedEffect(showAnimatedCoverDialog, track.id) {
+                if (showAnimatedCoverDialog && animatedCoverUriText == null) {
+                    findAnimatedCoverInFolder(track)?.let { f ->
+                        val uri = f.toURI().toString()
+                        secretPrefs.edit().putString(animatedCoverPrefKey, uri).apply()
+                        animatedCoverUriText = uri
+                    }
+                }
+            }
             AppAlertDialog(
                 onDismissRequest = { showAnimatedCoverDialog = false },
                 title = { Text("Capa animada") },
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Text(
+                            "Pasta: Lyron/Animated Covers",
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                            fontSize = 13.sp
+                        )
+                        Spacer(Modifier.height(8.dp))
                         Text("Álbum (padrão das músicas)", fontWeight = FontWeight.SemiBold)
                         TextButton(onClick = { pick(animatedCoverPrefKey, arrayOf("video/*", "image/gif")) }) {
                             Text(if (animatedCoverUriText == null) "Escolher vídeo ou GIF" else "Trocar vídeo ou GIF")
+                        }
+                        TextButton(onClick = { useFromFolder() }) {
+                            Text("Usar arquivo da pasta Animated Covers")
+                        }
+                        TextButton(onClick = { openDownloader() }) {
+                            Text("Abrir baixador de capas (app externo)")
                         }
                         if (animatedCoverUriText != null) {
                             TextButton(onClick = {
@@ -2953,7 +3063,9 @@ fun NowPlayingScreen(
                                 val previous = animatedCoverUriText
                                 secretPrefs.edit().remove(animatedCoverPrefKey).apply()
                                 animatedCoverUriText = null
-                                previous?.let { releaseAnimatedCoverPermissionIfUnused(context, Uri.parse(it)) }
+                                previous?.let {
+                                    try { releaseAnimatedCoverPermissionIfUnused(context, Uri.parse(it)) } catch (_: Exception) { }
+                                }
                             }) { Text("Remover a capa animada do álbum") }
                         }
                         Text(
@@ -5721,6 +5833,7 @@ internal fun lyricFxSettleMs(animation: LyricAnimation, textLen: Int): Long = wh
     LyricAnimation.BUR -> 1600L
     LyricAnimation.BURST -> com.tolete.player.LyricFxPainter.BURST_MS.toLong()
     LyricAnimation.MELT -> com.tolete.player.LyricFxPainter.MELT_MS.toLong() + 40L
+    LyricAnimation.BALLOON -> com.tolete.player.LyricFxPainter.BALLOON_MS.toLong() + 40L
     // {fal} {asc} {crc}: o tempo conta a partir do FIM da palavra e a palavra sai de cena.
     LyricAnimation.FAL, LyricAnimation.ASC, LyricAnimation.DIV, LyricAnimation.CRC -> LyricLeaveFx.settleMs(animation)
     // {frz}: a geada leva FREEZE_MS para assentar; depois o quadro fica parado (palavra congelada).
@@ -5777,6 +5890,7 @@ internal fun KaraokeWord(
     val isWat = animation == LyricAnimation.WAT && effectStarted
     val isLov = animation == LyricAnimation.LOV && effectStarted
     val isBurst = animation == LyricAnimation.BURST && effectStarted
+    val isBalloon = animation == LyricAnimation.BALLOON && effectStarted
     val isMelt = animation == LyricAnimation.MELT && effectStarted
     // {fal} cai, {asc} sobe (ambos para fora da tela) e {crc} quebra no meio — sempre ao completar a palavra.
     val isFal = animation == LyricAnimation.FAL && effectStarted
@@ -5954,13 +6068,18 @@ internal fun KaraokeWord(
     }
     // Sangrar / queimar: desenhado por cima da palavra pelo motor compartilhado (LyricFxPainter), sem
     // mudar o layout (nada de Canvas com fillMaxWidth, que alargava a palavra e quebrava a linha).
-    val fxPainter = if (isBle || isBur || isFrz || isDiv || isBug || isWat || isLov || isBurst || isMelt) remember { com.tolete.player.LyricFxPainter() } else null
+    val fxPainter = if (isBle || isBur || isFrz || isDiv || isBug || isWat || isLov || isBurst || isMelt || isBalloon) remember { com.tolete.player.LyricFxPainter() } else null
     val fxSeed = text.hashCode()
     val fxModifier = if (fxPainter != null) {
         Modifier.drawWithContent {
             if (isMelt) {
                 drawIntoCanvas { cv ->
                     fxPainter.drawMelted(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dedAlpha,
+                        { primary.toArgb() }) { this@drawWithContent.drawContent() }
+                }
+            } else if (isBalloon) {
+                drawIntoCanvas { cv ->
+                    fxPainter.drawBalloon(cv.nativeCanvas, 0f, 0f, size.width, size.height, elF, fxSeed, dedAlpha,
                         { primary.toArgb() }) { this@drawWithContent.drawContent() }
                 }
             } else drawContent()

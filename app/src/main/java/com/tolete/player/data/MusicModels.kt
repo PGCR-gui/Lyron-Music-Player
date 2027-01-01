@@ -134,7 +134,9 @@ enum class LyricAnimation {
     /** Explosão contida de partículas quando a palavra surge. */
     BURST,
     /** A palavra derrete: o topo afunda, escorre em gotas e forma uma poça. */
-    MELT
+    MELT,
+    /** A palavra infla como um balão, flutua com uma cordinha e estoura. */
+    BALLOON
 }
 
 /**

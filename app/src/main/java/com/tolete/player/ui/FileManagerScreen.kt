@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -77,8 +78,15 @@ fun FileManagerScreen(
     val menuVisualStyle = LocalMenuVisualStyle.current
     val scope = rememberCoroutineScope()
     val defaultRoot = Environment.getExternalStorageDirectory()?.absolutePath ?: "/storage/emulated/0"
-    val root = remember(browseRootPath, defaultRoot) {
-        browseRootPath?.let { File(it).absolutePath } ?: defaultRoot
+    // Memória interna, cartões SD e pendrives montados.
+    var volumes by remember { mutableStateOf(storageVolumes(context, defaultRoot)) }
+    var volumeRoot by remember {
+        mutableStateOf(
+            volumes.map { it.second }.firstOrNull { initialPath != null && isPathInside(initialPath, it) } ?: defaultRoot
+        )
+    }
+    val root = remember(browseRootPath, volumeRoot) {
+        browseRootPath?.let { File(it).absolutePath } ?: volumeRoot
     }
     val isRestrictedBrowser = browseRootPath != null
     var currentPath by remember(root, initialPath) {
@@ -106,6 +114,7 @@ fun FileManagerScreen(
     var showLyricsEditor by remember { mutableStateOf(false) }
     var lyricsEditFile by remember { mutableStateOf<File?>(null) }
     var lyricsEditText by remember { mutableStateOf("") }
+    var imageViewerPath by remember { mutableStateOf<String?>(null) }
 
     fun reload() {
         scope.launch {
@@ -286,7 +295,11 @@ fun FileManagerScreen(
                         Icon(Icons.Rounded.CreateNewFolder, null, tint = settingsTextColor())
                     }
                 }
-                IconButton(onClick = { reload() }) {
+                IconButton(onClick = {
+                    volumes = storageVolumes(context, defaultRoot)
+                    if (volumes.none { it.second == volumeRoot }) volumeRoot = defaultRoot
+                    reload()
+                }) {
                     Icon(Icons.Rounded.Refresh, null, tint = settingsTextColor())
                 }
                 if (mode == FileManagerMode.PICK_FOLDER) {
@@ -299,6 +312,27 @@ fun FileManagerScreen(
                             color = if (pmEnabled) pm.text else appColors.accent,
                             fontWeight = FontWeight.SemiBold
                         )
+                    }
+                }
+            }
+
+            if (!isRestrictedBrowser && volumes.size > 1) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp)
+                ) {
+                    volumes.forEach { (label, path) ->
+                        TextButton(onClick = { volumeRoot = path }) {
+                            Text(
+                                label,
+                                color = if (path == volumeRoot) {
+                                    if (pmEnabled) pm.text else appColors.accent
+                                } else settingsTextColor(0.55f),
+                                fontWeight = if (path == volumeRoot) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
                     }
                 }
             }
@@ -362,6 +396,8 @@ fun FileManagerScreen(
                                 } else if (mode == FileManagerMode.BROWSE && entry.isAudio && !isRestrictedBrowser) {
                                     // No navegador do Gerenciar espaço não há player: o áudio entra na seleção.
                                     openAudioFromFolder(entry.path)
+                                } else if (entry.kind == FileKind.IMAGE) {
+                                    imageViewerPath = entry.path
                                 } else {
                                     // Arquivos não reproduzíveis entram no modo de seleção.
                                     selected = setOf(entry.path)
@@ -534,6 +570,18 @@ fun FileManagerScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancelar") }
+            }
+        )
+    }
+
+
+    imageViewerPath?.let { path ->
+        SimpleImageViewerDialog(
+            path = path,
+            onDismiss = { imageViewerPath = null },
+            onOpenExternal = {
+                imageViewerPath = null
+                openExternal(File(path))
             }
         )
     }
@@ -825,6 +873,28 @@ private fun FileRow(
     }
 }
 
+/** (nome, pasta raiz) de cada armazenamento montado; o interno vem primeiro. */
+private fun storageVolumes(context: android.content.Context, internal: String): List<Pair<String, String>> {
+    val result = linkedMapOf(internal to "Interno")
+    val manager = context.getSystemService(android.content.Context.STORAGE_SERVICE) as android.os.storage.StorageManager
+    fun add(dir: File) {
+        if (dir.absolutePath in result) return
+        val volume = manager.getStorageVolume(dir)
+        if (volume?.isPrimary == true) return
+        result[dir.absolutePath] = volume?.getDescription(context) ?: dir.name
+    }
+    try {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            manager.storageVolumes.filter { it.state.startsWith("mounted") }.forEach { v -> v.directory?.let { add(it) } }
+        }
+        context.getExternalFilesDirs(null).filterNotNull().forEach { dir ->
+            val path = dir.absolutePath.substringBefore("/Android/", "")
+            if (path.isNotEmpty()) add(File(path))
+        }
+    } catch (_: Exception) { }
+    return result.map { it.value to it.key }
+}
+
 private fun normalizedPath(path: String): String {
     val absolute = File(path).absolutePath
     return if (absolute.length > 1) absolute.trimEnd(File.separatorChar) else absolute
@@ -961,4 +1031,66 @@ private fun renameEntry(entry: FileEntry, newName: String, updateTags: Boolean):
         }
     }
     return null
+}
+
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SimpleImageViewerDialog(
+    path: String,
+    onDismiss: () -> Unit,
+    onOpenExternal: () -> Unit
+) {
+    val file = remember(path) { File(path) }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true
+        )
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.94f))
+                .combinedClickable(onClick = onDismiss, onLongClick = {})
+        ) {
+            coil.compose.AsyncImage(
+                model = file,
+                contentDescription = file.name,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(12.dp)
+                    .align(Alignment.Center)
+            )
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                Text(
+                    file.name,
+                    color = Color.White,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    TextButton(onClick = onOpenExternal) {
+                        Text("Abrir fora")
+                    }
+                    TextButton(onClick = onDismiss) {
+                        Text("Fechar")
+                    }
+                }
+            }
+        }
+    }
 }

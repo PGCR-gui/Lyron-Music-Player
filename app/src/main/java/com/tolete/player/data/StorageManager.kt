@@ -30,7 +30,8 @@ object StorageManager {
         FONTS_PRESETS(false),
         SETTINGS(true),
         EXPORTS(false),
-        RETROSPECTIVES(false)
+        RETROSPECTIVES(false),
+        ANIMATED_COVERS(false)
     }
 
     data class Item(val kind: Kind, val label: String, val description: String, val bytes: Long)
@@ -108,10 +109,12 @@ object StorageManager {
         val lyronData = lyronDataFiles().sumOf { sizeOf(it) }
 
         val exports = exportDirs().sumOf { sizeOf(it) }
+        val animatedCoversBytes = sizeOf(LyronStorage.animatedCovers)
 
         return Usage(
             items = listOf(
                 Item(Kind.CACHE, "Cache", "Arquivos temporários (atualizações, edição de tags, vídeos)", cache),
+                Item(Kind.ANIMATED_COVERS, "Capas animadas", "Pasta Lyron/Animated Covers (MP4, WebM, GIF)", animatedCoversBytes),
                 Item(Kind.LIBRARY, "Biblioteca e capas", "Lista de músicas e capas salvas pelo app", library),
                 Item(Kind.LYRON_DATA, "Playlists, favoritos e histórico", "Pasta de dados do Lyron, fotos e infos de artistas", lyronData),
                 Item(Kind.FONTS_PRESETS, "Fontes e visualizador", "Fontes importadas e presets .milk", fontsPresets),
@@ -191,6 +194,18 @@ object StorageManager {
                 val dir = retrospectivesDir()
                 val paths = if (dir.exists()) dir.walkTopDown().filter { it.isFile }.map { it.absolutePath }.toList() else emptyList()
                 val failed = deleteContentsCount(dir)
+                if (paths.isNotEmpty()) {
+                    try { MediaScannerConnection.scanFile(app, paths.toTypedArray(), null, null) } catch (_: Exception) { }
+                }
+                failed
+            }
+
+            Kind.ANIMATED_COVERS -> {
+                val dir = LyronStorage.animatedCovers
+                val paths = if (dir.exists()) dir.walkTopDown().filter { it.isFile }.map { it.absolutePath }.toList() else emptyList()
+                val failed = deleteContentsCount(dir)
+                // Recria pasta vazia com .nomedia
+                try { LyronStorage.animatedCovers } catch (_: Exception) { }
                 if (paths.isNotEmpty()) {
                     try { MediaScannerConnection.scanFile(app, paths.toTypedArray(), null, null) } catch (_: Exception) { }
                 }

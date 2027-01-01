@@ -349,20 +349,29 @@ internal fun PlayerPage(
             var showPcmThemeMenu by remember { mutableStateOf(false) }
             var showPcmLayoutMenu by remember { mutableStateOf(false) }
             var pcmLayout by remember { mutableStateOf(pcmPrefs.getString(PcmWaveformOverlay.KEY_LAYOUT, "AROUND") ?: "AROUND") }
+            val menuCapture = LocalMenuCapture.current
+            androidx.compose.runtime.SideEffect { menuCapture?.active = showPcmThemeMenu || showPcmLayoutMenu }
+            val menuBackdrop = menuCapture?.layer ?: LocalGlassBackdrop.current
+            val menuOrigin = menuCapture?.origin ?: LocalGlassBackdropOrigin.current
             val pcmColor = WaveColors.get(context, WaveColors.PCM)
             val pcmAccent = WaveColors.solid(pcmColor, LocalAppColors.current.accent)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Waveform do popup", Modifier.weight(1f), fontSize = 14.sp)
                 Box {
                     androidx.compose.material3.TextButton(onClick = { showPcmThemeMenu = true }) { Text(pcmTheme.label) }
-                    DropdownMenu(
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        LocalGlassBackdrop provides menuBackdrop,
+                        LocalGlassBackdropOrigin provides menuOrigin
+                    ) {
+                    AppDropdownMenu(
                         expanded = showPcmThemeMenu,
                         onDismissRequest = { showPcmThemeMenu = false },
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
                         // Com altura limitada a lista rola e a última opção não fica fora da tela.
-                        modifier = Modifier.heightIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.55f).dp)
+                        maxMenuHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.55f).dp
                     ) {
                         WaveformTheme.values().forEach { theme ->
-                            DropdownMenuItem(
+                            LensMenuItem(
                                 text = {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(theme.label, Modifier.weight(1f), fontSize = 13.sp)
@@ -380,6 +389,7 @@ internal fun PlayerPage(
                             )
                         }
                     }
+                    }
                 }
             }
             WaveColorSelector(WaveColors.PCM, LocalAppColors.current.accent)
@@ -390,13 +400,22 @@ internal fun PlayerPage(
                     androidx.compose.material3.TextButton(onClick = { showPcmLayoutMenu = true }) {
                         Text(layouts.firstOrNull { it.first == pcmLayout }?.second ?: "Em volta da tela")
                     }
-                    DropdownMenu(expanded = showPcmLayoutMenu, onDismissRequest = { showPcmLayoutMenu = false }) {
-                        layouts.forEach { (key, label) ->
-                            DropdownMenuItem(text = { Text(label) }, onClick = {
-                                pcmLayout = key
-                                pcmPrefs.edit().putString(PcmWaveformOverlay.KEY_LAYOUT, key).apply()
-                                showPcmLayoutMenu = false
-                            })
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        LocalGlassBackdrop provides menuBackdrop,
+                        LocalGlassBackdropOrigin provides menuOrigin
+                    ) {
+                        AppDropdownMenu(
+                            expanded = showPcmLayoutMenu,
+                            onDismissRequest = { showPcmLayoutMenu = false },
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+                        ) {
+                            layouts.forEach { (key, label) ->
+                                LensMenuItem(text = { Text(label) }, onClick = {
+                                    pcmLayout = key
+                                    pcmPrefs.edit().putString(PcmWaveformOverlay.KEY_LAYOUT, key).apply()
+                                    showPcmLayoutMenu = false
+                                })
+                            }
                         }
                     }
                 }

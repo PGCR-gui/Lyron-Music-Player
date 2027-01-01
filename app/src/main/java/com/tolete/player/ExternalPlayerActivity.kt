@@ -181,7 +181,16 @@ class ExternalPlayerActivity : ComponentActivity() {
 
         metadataJob = lifecycleScope.launch {
             val track = try {
-                withContext(Dispatchers.IO) { readExternalTrack(uri, externalTitle) }
+                withContext(Dispatchers.IO) {
+                    // Música que já está na biblioteca toca como a faixa dela (caminho, playlists,
+                    // "abrir na biblioteca"); só o que não está vira uma faixa avulsa.
+                    val path = realPath(uri)
+                    findInLibrary(uri, path, com.tolete.player.data.LibraryCache(applicationContext).load().orEmpty())
+                        ?: readExternalTrack(uri, externalTitle).let { found ->
+                            if (path == null) found
+                            else found.copy(path = path, folder = path.substringBeforeLast('/').substringAfterLast('/'))
+                        }
+                }
             } catch (_: Exception) {
                 if (!isFinishing && externalUri == uri) {
                     resolvingMetadata = false
@@ -210,6 +219,52 @@ class ExternalPlayerActivity : ComponentActivity() {
         }
         startActivity(mainIntent)
         finish()
+    }
+
+    /** Caminho real do arquivo por trás do Uri, quando o provedor permite descobrir. */
+    private fun realPath(uri: Uri): String? {
+        val path = when {
+            uri.scheme == "file" -> uri.path
+            uri.authority == "com.android.externalstorage.documents" -> {
+                val docId = try { android.provider.DocumentsContract.getDocumentId(uri) } catch (_: Exception) { null }
+                docId?.takeIf { ':' in it }?.let {
+                    val volume = it.substringBefore(':')
+                    val root = if (volume == "primary") "/storage/emulated/0" else "/storage/$volume"
+                    "$root/${it.substringAfter(':')}"
+                }
+            }
+            else -> try {
+                // MediaStore (content://media/...) e a maioria dos gerenciadores de arquivos.
+                contentResolver.query(uri, arrayOf("_data"), null, null, null)?.use { cursor ->
+                    val index = cursor.getColumnIndex("_data")
+                    if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+        return path?.takeIf { it.startsWith("/") }
+    }
+
+    private fun findInLibrary(uri: Uri, path: String?, library: List<Track>): Track? {
+        library.firstOrNull { it.uri == uri }?.let { return it }
+        if (path != null) {
+            library.firstOrNull { it.path.equals(path, ignoreCase = true) }?.let { return it }
+        }
+        // Provedor que esconde o caminho: mesmo nome e mesmo tamanho, se houver um só.
+        val size = try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (index >= 0 && cursor.moveToFirst()) cursor.getLong(index) else 0L
+            } ?: 0L
+        } catch (_: Exception) {
+            0L
+        }
+        val name = queryDisplayName(uri) ?: return null
+        if (size <= 0L) return null
+        return library.filter {
+            it.fileSize == size && it.path.substringAfterLast('/').equals(name, ignoreCase = true)
+        }.singleOrNull()
     }
 
     private fun readExternalTrack(uri: Uri, suggestedTitle: String): Track {

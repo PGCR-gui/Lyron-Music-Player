@@ -407,7 +407,7 @@ class PlaybackService : MediaSessionService() {
                 // Alguns DACs/drivers não mixam duas AudioTracks; não sobreponha áudio USB.
                 // O preview é verificado novamente quando a faixa/timer progride.
                 // Com "parar ao fim da música" armado (timer de sono) não há crossfade: a música termina e pausa.
-                val canPrepare = allowed && !SleepTimer.stopAtEndArmed && !usbConnected && crossfadeDuration > 0L && player.isPlaying &&
+                val canPrepare = allowed && !CastManager.active && !SleepTimer.stopAtEndArmed && !usbConnected && crossfadeDuration > 0L && player.isPlaying &&
                     speedIsNormal && currentItem != null && nextItem != null &&
                     !isDsfMediaItem(currentItem) && !isDsfMediaItem(nextItem)
 
@@ -886,6 +886,7 @@ class PlaybackService : MediaSessionService() {
 
         currentAudioSessionId = player.audioSessionId
         exoPlayerRef = player
+        CastManager.attach(this, player)
 
         // Fidelidade roteia ao DAC USB (ou ao fone com fio) e reage a conectar/desconectar.
         // Também escuta troca fone↔alto-falante no modo normal para evitar pitch/velocidade errados.
@@ -1395,8 +1396,11 @@ class PlaybackService : MediaSessionService() {
                                     .takeIf { it >= 0 }
                             val mainLine = mainIdx?.let { cachedLines[it] }
                             val idle = lyricIdleAt(cachedLines, position)
-                            val solo = backingSoloAt(cachedLines, position) >= 0
+                            val soloIdx = backingSoloAt(cachedLines, position)
+                            val solo = soloIdx >= 0
                             val hideMain = idle != null || solo
+                            // Duração do trecho do efeito de linha, como no Now Playing.
+                            val stageRun = mainIdx?.let { com.tolete.player.ui.continuousStageRun(cachedLines, it) }
                             // Letra sem sincronização (nenhuma linha com timestamp): o popup não aparece, nem o expressivo.
                             if ((!solo && (mainLine == null || (idle == null && mainLine.text.isBlank() && mainLine.stageEffect == com.tolete.player.data.LyricStageEffect.NONE))) || cachedLines.none { it.timeMs >= 0L }) {
                                 LyricsPopupOverlay.hide()
@@ -1446,7 +1450,7 @@ class PlaybackService : MediaSessionService() {
                                         backing = cachedLines.lastOrNull {
                                             it.isBackground && !it.isTranslation && it.timeMs >= 0L && it.timeMs <= position &&
                                                 (it.endMs < 0L || position <= it.endMs + 800L)
-                                        }.takeIf { idle == null },
+                                        }.let { if (solo) cachedLines[soloIdx] else it }.takeIf { idle == null },
                                         positionMs = position,
                                         primaryColor = primary,
                                         secondaryColor = secondary,
@@ -1467,6 +1471,8 @@ class PlaybackService : MediaSessionService() {
                                         translationTypeface = LyricsPopupOverlay.resolveTypeface(applicationContext, prefs.getString("lyrics_translation_font_path", null)) ?: mainTf,
                                         translationBorderColor = (coverOv?.first ?: prefs.getInt("lyrics_translation_border_color", mainBorderColor)),
                                         translationBorderWidthDp = (coverOv?.second ?: prefs.getFloat("lyrics_translation_border_width", mainBorderWidth)),
+                                        stageStartMs = stageRun?.startTimeMs ?: -1L,
+                                        stageDurationMs = stageRun?.durationMs ?: 0L,
                                         extraMains = if (!hideMain) extraMains else emptyList(),
                                         idle = idle
                                     )
@@ -1506,8 +1512,9 @@ class PlaybackService : MediaSessionService() {
                                 val sl = mainLine?.takeIf { !hideMain && it.stageEffect != com.tolete.player.data.LyricStageEffect.NONE }
                                 if (sl != null) {
                                     LyricsPopupOverlay.updateStageFx(
-                                        applicationContext, sl.stageEffect, "${sl.timeMs}|${sl.text}",
-                                        (position - sl.timeMs).coerceAtLeast(0L)
+                                        applicationContext, sl.stageEffect, stageRun?.key ?: "${sl.timeMs}|${sl.text}",
+                                        (position - (stageRun?.startTimeMs ?: sl.timeMs)).coerceAtLeast(0L),
+                                        stageRun?.durationMs ?: 0L
                                     )
                                 } else {
                                     LyricsPopupOverlay.hideStageFx()
@@ -1527,7 +1534,7 @@ class PlaybackService : MediaSessionService() {
                                     backing = cachedLines.lastOrNull {
                                         it.isBackground && !it.isTranslation && it.timeMs >= 0L && it.timeMs <= position &&
                                             (it.endMs < 0L || position <= it.endMs + 800L)
-                                    }.takeIf { idle == null },
+                                    }.let { if (solo) cachedLines[soloIdx] else it }.takeIf { idle == null },
                                     positionMs = position,
                                     primaryColor = primary,
                                     secondaryColor = secondary,
@@ -1828,6 +1835,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        CastManager.detach()
         isPlayingNow = false
         ScrobbleNotifier.cancel(applicationContext)
         crossfadeMonitorJob?.cancel()

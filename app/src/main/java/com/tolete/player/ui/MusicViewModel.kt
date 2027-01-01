@@ -854,12 +854,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         } else tracks
-        val out = source.filter { t ->
+        val kept = source.filter { t ->
             if (minMs > 0 && t.duration > 0 && t.duration < minMs) { byDuration++; return@filter false }
             if (ignored.isNotEmpty() && isInIgnoredFolder(t.path, ignored)) { byFolder++; return@filter false }
             if (trackBl.isNotEmpty() && isBlacklisted(t, trackBl)) { byTrackBl++; return@filter false }
             true
         }
+        val out = withContext(Dispatchers.IO) { onePerFile(kept) }
         if (source.size != out.size) {
             android.util.Log.i(
                 "LyronFilter",
@@ -867,6 +868,93 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         return out
+    }
+
+    /** IDs descartados por serem o mesmo arquivo de outro: antigo -> o que ficou. */
+    private val duplicateIds = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** Caminho físico normalizado da faixa (o armazenamento do Android ignora maiúsculas). */
+    private fun physicalPath(t: Track): String? {
+        var path = t.path
+        if (!path.startsWith("/")) {
+            // Pasta escolhida pelo seletor do sistema: "primary:Music/x.mp3".
+            val docId = try { DocumentsContract.getDocumentId(t.uri) } catch (_: Exception) { return null }
+            if (':' !in docId) return null
+            val volume = docId.substringBefore(':')
+            val root = if (volume == "primary") "/storage/emulated/0" else "/storage/$volume"
+            path = "$root/${docId.substringAfter(':')}"
+        }
+        return path.replace(Regex("^/(sdcard|mnt/sdcard|storage/self/primary)/"), "/storage/emulated/0/")
+            .replace(Regex("/{2,}"), "/")
+            .lowercase()
+    }
+
+    /**
+     * Um arquivo, uma faixa: tira o que aponta para um arquivo que não existe mais e junta as
+     * cópias do mesmo arquivo vindas de fontes diferentes (índice do Android, varredura, pastas).
+     */
+    private fun onePerFile(tracks: List<Track>): List<Track> {
+        // Sem acesso total, "não existe" pode ser só falta de permissão: não remove nada por isso.
+        val canCheck = android.os.Build.VERSION.SDK_INT >= 30 && android.os.Environment.isExternalStorageManager()
+        fun rank(t: Track) = when {
+            t.sourceTree == "all_files" && t.uri.scheme == "content" -> 0
+            t.sourceTree == "all_files" -> 1
+            else -> 2
+        }
+        val chosen = HashMap<String, Track>()
+        val withoutPath = ArrayList<Track>()
+        for (t in tracks) {
+            if (canCheck && t.path.startsWith("/") && !java.io.File(t.path).exists()) continue
+            val key = physicalPath(t)
+            if (key == null) {
+                withoutPath.add(t)
+                continue
+            }
+            val other = chosen[key]
+            if (other == null) chosen[key] = t
+            else {
+                val (keep, drop) = if (rank(t) < rank(other)) t to other else other to t
+                chosen[key] = keep
+                if (drop.id != keep.id) duplicateIds[drop.id] = keep.id
+            }
+        }
+        val ids = chosen.values.mapTo(HashSet()) { it.id }
+        ids += withoutPath.map { it.id }
+        val seen = HashSet<String>()
+        return tracks.filter { it.id in ids && seen.add(it.id) }
+    }
+
+    /** Playlists e favoritas passam a apontar para a faixa que ficou (ou para o novo caminho). */
+    private fun relinkPlaylists(before: List<Track>, after: List<Track>) {
+        val present = after.mapTo(HashSet()) { it.id }
+        fun signature(t: Track) = t.path.substringAfterLast('/').lowercase() to t.fileSize
+        val bySignature = after.filter { it.fileSize > 0L }.groupBy(::signature)
+        val old = before.associateBy { it.id }
+        var changed = false
+        val next = _playlists.value.map { pl ->
+            val ids = pl.trackIds.map { id ->
+                if (id in present) id
+                else duplicateIds[id]?.takeIf { it in present }
+                    // Arquivo movido: mesmo nome e mesmo tamanho, se houver um só.
+                    ?: old[id]?.let { bySignature[signature(it)]?.singleOrNull()?.id }
+                    ?: id
+            }.distinct()
+            if (ids != pl.trackIds) {
+                changed = true
+                pl.copy(trackIds = ids)
+            } else pl
+        }
+        if (changed) {
+            _playlists.value = next
+            persistPlaylists()
+            FavoritesBridge.notifyChanged()
+        }
+    }
+
+    private fun setScannedLibrary(next: List<Track>) {
+        val before = _library.value
+        _library.value = next
+        relinkPlaylists(before, next)
     }
 
     private val durationProbeCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -938,7 +1026,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 scanUnindexedDsf = true
             )
             val fromFolders = _library.value.filter { it.sourceTree != "all_files" }
-            _library.value = filterLibrary(fromFolders + found)
+            setScannedLibrary(filterLibrary(fromFolders + found))
         }
     }
 
@@ -1506,7 +1594,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         saveFolders()
         launchScan { onTrack ->
             val found = scanner.scanTree(treeUri, key, onTrack)
-            _library.value = filterLibrary(_library.value + found)
+            setScannedLibrary(filterLibrary(_library.value + found))
         }
     }
 
@@ -1520,6 +1608,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         } catch (e: Exception) { /* já estava sem permissão */ }
         _library.value = _library.value.filter { it.sourceTree != uriString }
         viewModelScope.launch { scanMutex.withLock { cache.save(_library.value) } }
+        // Uma música que também está em outra pasta volta por ela.
+        if (_treeUris.value.isNotEmpty()) refreshLibrary()
     }
 
     /** Relê todas as pastas (reaproveita metadados de arquivos não alterados). */
@@ -1591,7 +1681,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     // uma pasta com problema não impede as outras
                 }
             }
-            _library.value = filterLibrary(result)
+            setScannedLibrary(filterLibrary(result))
         }
     }
 
@@ -1630,7 +1720,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 } catch (_: Exception) { }
             }
             if (result.isNotEmpty()) {
-                _library.value = filterLibrary(result)
+                setScannedLibrary(filterLibrary(result))
             }
         }
     }

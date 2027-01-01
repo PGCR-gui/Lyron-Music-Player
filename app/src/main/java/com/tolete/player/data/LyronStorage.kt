@@ -58,6 +58,7 @@ object LyronStorage {
         artistInfos
         albumInfos
         playlistsDir
+        animatedCovers
     }
 
     val root: File
@@ -90,6 +91,10 @@ object LyronStorage {
 
     val playlistsDir: File
         get() = File(root, "playlists").also { it.mkdirs() }
+
+    /** Capas animadas (MP4/WebM/GIF) salvas pelo Lyron ou pelo app baixador externo. */
+    val animatedCovers: File
+        get() = File(root, "Animated Covers").also { ensureDir(it) }
 
     val favoritesFile: File
         get() = File(root, "favorites.json")
